@@ -22,6 +22,16 @@
 
 > 一个纯前端、零后端的交互式产品演示 Chrome 插件：点几下就得到可托管的单文件交互 HTML、可嵌 README 的 GIF 和无水印 MP4；隐私脱敏是**真的重写像素**，不是盖一层 CSS。
 
+## See it running
+
+| | |
+| --- | --- |
+| **[Live demo](https://youbilin.github.io/click-demo-ext/acme-billing-demo.html)** | A real recording: 4 steps, camera moves, auto-redacted e-mail + Stripe key |
+| [Gallery](https://youbilin.github.io/click-demo-ext/) | Index of every published demo |
+| [`docs/demos/acme-billing-demo.html`](docs/demos/acme-billing-demo.html) | The same single file, in the repo, openable from `file://` |
+| [`docs/demos/acme-billing-embed.html`](docs/demos/acme-billing-embed.html) | Embed card variant |
+| [`docs/demos/acme-billing-demo.gif`](docs/demos/acme-billing-demo.gif) | The GIF export |
+
 ## Why this exists
 
 | | Arcade / Supademo | Scribe / Tango | ClickDemo |

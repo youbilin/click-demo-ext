@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
- * Renders a self-contained sample demo into dist/ without any browser.
+ * Builds the Pages gallery without a browser.
  *
- * Useful in CI and as a smoke test: it exercises the exact same exporter the
- * extension uses, then prints the size report so a regression in payload size is
- * visible in the build log.
+ * Node has no `captureVisibleTab`, so this script cannot produce frames. What it does
+ * produce is the gallery index that links to the checked-in real recordings under
+ * `docs/demos/` (recorded and exported by ClickDemo itself), plus a frame-less
+ * sample that still exercises the camera math.
  *
  * Run: node scripts/export-sample.mjs [--output dist/sample-demo.html]
  */
 
-import { mkdirSync, writeFileSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +21,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const outFlagIndex = process.argv.indexOf('--output');
 const outPath = resolve(ROOT, outFlagIndex > -1 ? process.argv[outFlagIndex + 1] : 'dist/sample-demo.html');
+const distDir = dirname(outPath);
 
 /**
  * A believable 4-step checkout flow. Labels intentionally contain PII so the
@@ -70,6 +72,10 @@ function buildSampleSession() {
   });
 }
 
+mkdirSync(distDir, { recursive: true });
+
+/* ------------------------- 1. frame-less sample --------------------------- */
+
 const session = buildSampleSession();
 const html = exportInteractiveHtml(session, {
   autoplay: true,
@@ -78,8 +84,6 @@ const html = exportInteractiveHtml(session, {
   // No frames in Node; the player shows its placeholder while the camera still
   // animates, which is exactly what a frame-less export looks like in the wild.
 });
-
-mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, html, 'utf8');
 
 const report = estimateExportSize(html);
@@ -89,13 +93,54 @@ console.log(`  steps     : ${session.steps.length}`);
 console.log(`  external  : 0 requests`);
 if (report.warning) console.log(`  warning   : ${report.warning}`);
 
-// A tiny gallery so the Pages deployment has an index even before real demos exist.
-const galleryPath = resolve(dirname(outPath), 'index.html');
+/* --------------------- 2. publish the real recordings --------------------- */
+
+const demosDir = resolve(ROOT, 'docs/demos');
+const published = [];
+
+if (existsSync(demosDir)) {
+  for (const name of readdirSync(demosDir).sort()) {
+    const source = resolve(demosDir, name);
+    if (!statSync(source).isFile()) continue;
+    const target = resolve(distDir, name);
+    if (source !== target) copyFileSync(source, target);
+    published.push({ name, bytes: statSync(target).size });
+  }
+  console.log(`\nCopied ${published.length} real recording(s) from docs/demos/:`);
+  for (const item of published) console.log(`  ${item.name} — ${(item.bytes / 1024).toFixed(0)} KB`);
+}
+
+/* --------------------------- 3. gallery index ----------------------------- */
+
+const entries = [];
+
+const realDemo = published.find((p) => p.name.endsWith('.html') && !p.name.includes('embed'));
+if (realDemo) {
+  entries.push({
+    title: 'Acme Billing — real recording',
+    description:
+      'Recorded with the extension in Chromium, auto-redacted (e-mail + Stripe key), exported to a single file. 4 steps, 0 network requests.',
+    href: realDemo.name,
+    steps: 4,
+    updated: new Date().toISOString().slice(0, 10),
+  });
+}
+
+entries.push({
+  title: session.title,
+  description: 'Node-generated sample: exercises the camera math without captured frames.',
+  href: 'sample-demo.html',
+  steps: session.steps.length,
+  updated: new Date().toISOString().slice(0, 10),
+});
+
+const galleryPath = resolve(distDir, 'index.html');
 writeFileSync(
   galleryPath,
-  exportGalleryHtml([
-    { title: session.title, description: 'Zero-dependency interactively narrated checkout flow.', href: 'sample-demo.html', steps: session.steps.length, updated: new Date().toISOString().slice(0, 10) },
-  ], { title: 'ClickDemo Gallery', lead: 'Demos recorded and exported entirely in the browser — no server, no upload.' }),
+  exportGalleryHtml(entries, {
+    title: 'ClickDemo Gallery',
+    lead: 'Demos recorded and exported entirely in the browser — no server, no upload.',
+  }),
   'utf8',
 );
-console.log(`Wrote ${galleryPath} (${statSync(galleryPath).size} bytes)`);
+console.log(`\nWrote ${galleryPath} (${statSync(galleryPath).size} bytes, ${entries.length} entries)`);
