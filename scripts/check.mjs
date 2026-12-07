@@ -10,12 +10,35 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, resolve, relative } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, resolve, relative, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { globSync } from 'node:fs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Recursive file walk with extension filtering.
+ *
+ * `fs.globSync` only exists from Node 22, and CI runs this on Node 20 too, so the
+ * walk is hand-rolled to keep the script version-independent.
+ */
+const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.e2e', 'coverage']);
+
+function walk(dir, extensions, { skipDirs = SKIP_DIRS } = {}) {
+  const out = [];
+  for (const name of readdirSync(dir).sort()) {
+    if (name.startsWith('.') && name !== '.github') continue;
+    const full = join(dir, name);
+    const stats = statSync(full);
+    if (stats.isDirectory()) {
+      if (skipDirs.has(name)) continue;
+      out.push(...walk(full, extensions, { skipDirs }));
+      continue;
+    }
+    if (extensions.some((ext) => name.endsWith(ext))) out.push(full);
+  }
+  return out;
+}
 
 let failures = 0;
 const fail = (msg) => {
@@ -26,9 +49,9 @@ const ok = (msg) => console.log(`✔ ${msg}`);
 
 /* ------------------------------ 1. JS parses ------------------------------ */
 
-const jsFiles = globSync(['src/**/*.js', 'test*/**/*.js', 'scripts/*.mjs'], { cwd: ROOT })
-  .map((p) => resolve(ROOT, p))
-  .filter((p) => statSync(p).isFile());
+const jsFiles = walk(ROOT, ['.js', '.mjs']).filter(
+  (file) => !relative(ROOT, file).startsWith('tests' + (process.platform === 'win32' ? '\\' : '/')),
+);
 
 for (const file of jsFiles) {
   try {
@@ -99,10 +122,9 @@ const SECRET_PATTERNS = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
 ];
 
-const scanned = globSync(['**/*.{js,mjs,json,html,css,md}'], {
-  cwd: ROOT,
-  exclude: ['node_modules/**', 'dist/**', '.git/**', 'test*/**'], // test fixtures contain deliberate fake keys
-}).map((p) => resolve(ROOT, p));
+const scanned = walk(ROOT, ['.js', '.mjs', '.json', '.html', '.css', '.md']).filter(
+  (file) => !relative(ROOT, file).startsWith('tests'),
+);
 
 let secretHits = 0;
 for (const file of scanned) {
