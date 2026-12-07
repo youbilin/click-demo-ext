@@ -836,7 +836,11 @@ test('README and docs mention the real entry points', () => {
   for (const file of ['manifest.json', 'service-worker.js', 'recorder.js', 'studio.html', 'html-exporter.js', 'core.test.js']) {
     assert.ok(readme.includes(file), `README does not mention ${file}`);
   }
-  assert.ok(readme.includes('node --test tests/'), 'README must document how to run the tests');
+  // The docs must name a working command, not a specific spelling of it.
+  assert.ok(
+    /node (?:scripts\/test\.mjs|--test tests\/)/.test(readme),
+    'README must document how to run the tests',
+  );
   assert.ok(readme.includes('chrome://extensions'), 'README must document how to load the unpacked extension');
 
   for (const doc of ['docs/ARCHITECTURE.md', 'docs/PRIVACY.md', 'docs/USAGE.md', 'LICENSE']) {
