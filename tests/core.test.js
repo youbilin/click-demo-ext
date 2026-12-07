@@ -428,6 +428,113 @@ test('blurRegion averages neighbours and leaves the outside intact', () => {
   assert.equal(after.data[outside], source.data[outside]);
 });
 
+/**
+ * Builds a "document" image: white page with dark text-like stripes, the exact case
+ * where a weak blur leaves the content guessable.
+ */
+function makeTextImage(width = 240, height = 60, { stripe = 7, inkHeight = 999 } = {}) {
+  return makeTestImage(width, height, (x, y) => {
+    const inInk = y < inkHeight && x % stripe < stripe - 3;
+    return inGray(inInk ? 18 : 246);
+  });
+}
+
+function inGray(v) {
+  return [v, v, v];
+}
+
+/** Variance of the red channel across a rect — a proxy for "is text still legible". */
+function varianceIn(image, rect) {
+  const { data, width } = image;
+  const values = [];
+  for (let y = rect.top; y < rect.top + rect.height; y += 1) {
+    for (let x = rect.left; x < rect.left + rect.width; x += 1) {
+      values.push(data[(y * width + x) * 4]);
+    }
+  }
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  return values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length;
+}
+
+/** Widest single-row swing inside a rect — text leaves high-contrast edges behind. */
+function maxRowContrast(image, rect) {
+  const { data, width } = image;
+  let worst = 0;
+  for (let y = rect.top; y < rect.top + rect.height; y += 1) {
+    let min = 255;
+    let max = 0;
+    for (let x = rect.left; x < rect.left + rect.width; x += 1) {
+      const v = data[(y * width + x) * 4];
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    worst = Math.max(worst, max - min);
+  }
+  return worst;
+}
+
+/**
+ * Threshold for "the text is no longer readable". Solid 18/246 stripes swing 228;
+ * after a real blur the interior settles into a narrow grey band, so anything under
+ * ~40 means the glyph shapes are gone. Blurred codec noise sits around 20–30.
+ */
+const LEGIBLE_CONTRAST = 40;
+
+test('blurRegion samples outside the rect so a short region still flattens the text', () => {
+  // Regression: the first implementation clamped neighbour sampling to the rect
+  // itself, so a 30 px-tall region with a 10 px radius averaged mostly its own
+  // pixels and the text stayed readable.
+  const W = 240;
+  const H = 60;
+  const box = { left: 8, top: 10, width: 224, height: 36 };
+  const radius = 10;
+
+  const before = makeTextImage(W, H);
+  const after = makeTextImage(W, H);
+
+  assert.ok(varianceIn(before, box) > 5000, 'fixture must look like text');
+  assert.ok(maxRowContrast(before, box) > 200, 'fixture must have real contrast');
+
+  blurRegion(after, box, { radius });
+
+  // Measure the interior only: within `radius` of an edge the blur legitimately
+  // pulls in a little surrounding page content, which is not a leak.
+  const interior = { left: box.left, top: box.top + radius, width: box.width, height: box.height - radius * 2 };
+  const varianceBefore = varianceIn(before, interior);
+  const varianceAfter = varianceIn(after, interior);
+  assert.ok(varianceAfter < varianceBefore / 50, `blur too weak: ${varianceBefore} → ${varianceAfter}`);
+
+  // And no single row may still show a text-like edge.
+  assert.ok(maxRowContrast(after, interior) < LEGIBLE_CONTRAST, `text edges survive: contrast ${maxRowContrast(after, interior)}`);
+
+  // Every pixel of the region must be rewritten (a partially blurred token leaks).
+  let untouched = 0;
+  for (let y = box.top; y < box.top + box.height; y += 1) {
+    for (let x = box.left; x < box.left + box.width; x += 1) {
+      const i = (y * W + x) * 4;
+      if (after.data[i] === before.data[i] && after.data[i + 1] === before.data[i + 1]) untouched += 1;
+    }
+  }
+  const total = box.width * box.height;
+  assert.ok(untouched < total * 0.02, `${untouched}/${total} pixels left identical`);
+});
+
+test('applyRedactions default blur radius destroys text-like content', () => {
+  const W = 240;
+  const H = 60;
+  const image = makeTextImage(W, H);
+  const region = { x: 8 / W, y: 10 / H, w: 224 / W, h: 36 / H, mode: 'blur' };
+  const interior = { left: 8, top: 20, width: 224, height: 16 };
+
+  const before = varianceIn(image, interior);
+  // The default path used by recorder auto-redaction and every export.
+  applyRedactions(image, [region]);
+  const after = varianceIn(image, interior);
+
+  assert.ok(after < before / 50, `default blur too weak: ${before} → ${after}`);
+  assert.ok(maxRowContrast(image, interior) < LEGIBLE_CONTRAST, "default blur must erase text edges");
+});
+
 test('applyRedactions handles pixelate, blur and solid modes together', () => {
   const width = 100;
   const height = 80;

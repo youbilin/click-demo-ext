@@ -316,7 +316,8 @@
       node = walker.nextNode();
     }
 
-    // Sensitive inputs never get their pixels exported.
+    // Sensitive / secret-bearing inputs: blur the whole control including its
+    // padding, so the value cannot peek out at the left or right edge.
     const inputScan = scanInputValues(scope);
     regions.push(...inputScan.regions);
     if (inputScan.hit) types.add('input');

@@ -331,6 +331,14 @@ async function selectSession(id) {
   playTimelineReset();
 }
 
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (state.session) renderStage().catch(() => {});
+  }, 120);
+});
+
 async function persistSession() {
   if (!state.session) return;
   const res = await api.send('SAVE_SESSION', { session: state.session });
@@ -382,17 +390,34 @@ el.title?.addEventListener('blur', () => persistSession());
 
 let stageCtx = null;
 
+/** Keeps the stage inside the first screen so the timeline stays visible. */
+const STAGE_MAX_HEIGHT_RATIO = 0.58;
+const STAGE_MIN_HEIGHT = 200;
+
 function syncCanvasSize() {
   const step = currentStep();
   const frame = frameSize(step);
   const aspect = frame.height ? frame.width / frame.height : 1.6;
 
-  // Keep the stage box at the recording's aspect ratio so nothing is stretched.
+  // A 1280x800 recording is 1.6:1; at full panel width that is taller than the
+  // viewport and pushes the step list below the fold. Cap the height and derive the
+  // width from the aspect ratio instead of letting `width: 100%` decide.
+  const available = Math.max(320, el.stage.parentElement?.clientWidth || el.stage.clientWidth || 900);
+  const maxHeight = Math.max(STAGE_MIN_HEIGHT, window.innerHeight * STAGE_MAX_HEIGHT_RATIO);
+  let width = available;
+  let height = width / aspect;
+  if (height > maxHeight) {
+    height = maxHeight;
+    width = height * aspect;
+  }
+
   el.stage.style.aspectRatio = String(aspect);
-  const rect = el.stage.getBoundingClientRect();
+  el.stage.style.width = `${Math.round(width)}px`;
+  el.stage.style.height = `${Math.round(height)}px`;
+
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = Math.max(1, Math.round(rect.width * dpr));
-  const h = Math.max(1, Math.round(rect.height * dpr));
+  const w = Math.max(1, Math.round(width * dpr));
+  const h = Math.max(1, Math.round(height * dpr));
   if (el.canvas.width !== w || el.canvas.height !== h) {
     el.canvas.width = w;
     el.canvas.height = h;
@@ -1054,6 +1079,8 @@ async function exportGif() {
     const fps = 12;
     const maxFrames = 140;
     const totalFrames = Math.min(maxFrames, Math.max(2, Math.round((timeline.totalMs / 1000) * fps)));
+    // GIF delays are in centiseconds and must be uniform, otherwise the animation
+    // plays at the wrong speed. Round once, then hand the same value to every frame.
     const frameDelayMs = Math.max(20, Math.round(timeline.totalMs / totalFrames));
 
     const encoder = new GifEncoder(gifW, gifH, { delayMs: frameDelayMs });
@@ -1071,7 +1098,12 @@ async function exportGif() {
     const bytes = encoder.finish();
     download(`${slugify(state.session.title)}.gif`, new Blob([bytes], { type: 'image/gif' }));
     setProgress(1, 'Done');
-    toast(`Exported GIF — ${Math.round(bytes.length / 1024)} KB, ${totalFrames} frames, no watermark.`, 'ok', 4600);
+    const seconds = (totalFrames * frameDelayMs) / 1000;
+    toast(
+      `Exported GIF — ${Math.round(bytes.length / 1024)} KB, ${totalFrames} frames, ${seconds.toFixed(1)}s, no watermark.`,
+      'ok',
+      4600,
+    );
   } catch (error) {
     toast(`GIF export failed: ${error?.message || error}`, 'error', 6000);
   } finally {

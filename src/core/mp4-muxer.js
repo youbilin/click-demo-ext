@@ -433,7 +433,9 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height) 
 
   const px = cx * width;
   const py = cy * height;
-  const s = Math.max(10, width / 90);
+  // Cursor size is a fraction of the frame, not a fixed pixel count, so the arrow
+  // looks identical in a 640 px GIF and a 1600 px MP4.
+  const s = Math.max(14, Math.round(width * 0.018));
   ctx.translate(px, py);
   ctx.beginPath();
   ctx.moveTo(0, 0);

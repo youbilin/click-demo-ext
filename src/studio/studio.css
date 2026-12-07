@@ -278,6 +278,7 @@ kbd {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 10;
+  margin: 0 auto;
   background: #0f172a;
   border: 1px solid var(--line-strong);
   border-radius: 14px;

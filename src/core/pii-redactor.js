@@ -242,32 +242,69 @@ export function pixelateRegion(image, rect, { blockSize = 10, color = null } = {
   return image;
 }
 
-/** Box blur over a rect, done on a copy so the pass is order independent. */
+/**
+ * Box blur over a rect, done on a copy so the pass is order independent.
+ *
+ * Sampling deliberately reaches *outside* the rect (neighbourhood pixels are pulled
+ * from the full image, clamped to the image bounds rather than to the rect). If it
+ * were clamped to the rect, a 30 px-tall region blurred with a 10 px radius would
+ * average mostly its own pixels and the text would survive — which is exactly what
+ * the pre-fix implementation did.
+ */
 export function blurRegion(image, rect, { radius = 8 } = {}) {
   const { data, width, height } = image;
   const box = clampRect(rect, width, height);
   if (!box) return image;
-  const r = clamp(Math.round(radius), 1, 40);
+  const r = clamp(Math.round(radius), 1, 60);
 
-  const copy = new Uint8ClampedArray(data);
+  // Box blur as two separable passes (horizontal, then vertical). A full 2D pass is
+  // O(w*h*r^2); separable is O(w*h*r) and produces the same average for a box kernel.
+  const tmp = new Uint8ClampedArray(data);
+
+  // Horizontal pass: tmp <- data
   for (let y = box.top; y < box.top + box.height; y += 1) {
+    const rowStart = y * width;
     for (let x = box.left; x < box.left + box.width; x += 1) {
       let sr = 0;
       let sg = 0;
       let sb = 0;
       let sa = 0;
       let n = 0;
-      for (let dy = -r; dy <= r; dy += 1) {
-        const yy = clamp(y + dy, box.top, box.top + box.height - 1);
-        for (let dx = -r; dx <= r; dx += 1) {
-          const xx = clamp(x + dx, box.left, box.left + box.width - 1);
-          const i = (yy * width + xx) * 4;
-          sr += copy[i];
-          sg += copy[i + 1];
-          sb += copy[i + 2];
-          sa += copy[i + 3];
-          n += 1;
-        }
+      const from = Math.max(0, x - r);
+      const to = Math.min(width - 1, x + r);
+      for (let sx = from; sx <= to; sx += 1) {
+        const i = (rowStart + sx) * 4;
+        sr += data[i];
+        sg += data[i + 1];
+        sb += data[i + 2];
+        sa += data[i + 3];
+        n += 1;
+      }
+      const i = (rowStart + x) * 4;
+      tmp[i] = sr / n;
+      tmp[i + 1] = sg / n;
+      tmp[i + 2] = sb / n;
+      tmp[i + 3] = sa / n;
+    }
+  }
+
+  // Vertical pass: data <- tmp
+  for (let x = box.left; x < box.left + box.width; x += 1) {
+    for (let y = box.top; y < box.top + box.height; y += 1) {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sa = 0;
+      let n = 0;
+      const from = Math.max(0, y - r);
+      const to = Math.min(height - 1, y + r);
+      for (let sy = from; sy <= to; sy += 1) {
+        const i = (sy * width + x) * 4;
+        sr += tmp[i];
+        sg += tmp[i + 1];
+        sb += tmp[i + 2];
+        sa += tmp[i + 3];
+        n += 1;
       }
       const i = (y * width + x) * 4;
       data[i] = sr / n;
@@ -289,7 +326,10 @@ export function applyRedactions(image, regions, options = {}) {
   for (const region of regions || []) {
     const rect = regionToRect(region, width, height);
     if (region.mode === 'blur') {
-      blurRegion(image, rect, { radius: options.blurRadius ?? Math.max(6, Math.round(Math.min(rect.width, rect.height) / 6)) });
+      // Radius proportional to the region's short edge: a fixed 8 px leaves 20 px
+      // display type readable, a third of the height does not.
+      const radius = options.blurRadius ?? Math.max(8, Math.round(Math.min(rect.width, rect.height) / 3));
+      blurRegion(image, rect, { radius });
     } else if (region.mode === 'solid') {
       pixelateRegion(image, rect, { blockSize: Math.max(rect.width, rect.height), color: options.solidColor ?? [17, 24, 39, 255] });
     } else {
