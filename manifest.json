@@ -1,15 +1,37 @@
 {
   "manifest_version": 3,
   "name": "ClickDemo - Interactive Product Demo Studio",
-  "version": "0.1.0",
-  "description": "Zero-backend Chrome extension to record clickable product demos with zoom effects, PII blur, and single-file HTML export.",
-  "permissions": ["activeTab", "storage", "scripting"],
+  "version": "1.0.0",
+  "description": "Record clickable product demos with Screen-Studio-style zoom, destructive PII redaction, and zero-dependency single-file HTML / GIF / MP4 export. 100% local.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "storage", "scripting", "unlimitedStorage"],
   "action": {
     "default_popup": "src/popup/popup.html",
-    "default_title": "ClickDemo Studio"
+    "default_title": "ClickDemo Studio",
+    "default_icon": {
+      "16": "assets/icons/icon-16.png",
+      "32": "assets/icons/icon-32.png",
+      "48": "assets/icons/icon-48.png",
+      "128": "assets/icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "32": "assets/icons/icon-32.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
   },
   "background": {
     "service_worker": "src/background/service-worker.js",
     "type": "module"
+  },
+  "commands": {
+    "toggle-recording": {
+      "suggested_key": {
+        "default": "Alt+Shift+R",
+        "mac": "Alt+Shift+R"
+      },
+      "description": "Start / stop recording the current tab"
+    }
   }
 }

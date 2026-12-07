@@ -1,12 +1,38 @@
 {
   "name": "click-demo-ext",
-  "version": "0.1.0",
-  "description": "Zero-backend interactive product demo Chrome extension (MV3 + IndexedDB)",
+  "version": "1.0.0",
+  "description": "Zero-backend interactive product demo Chrome extension (MV3 + IndexedDB): click-to-zoom recording, destructive PII redaction, single-file HTML / GIF / MP4 export.",
   "license": "MIT",
   "type": "module",
+  "private": false,
+  "keywords": [
+    "chrome-extension",
+    "manifest-v3",
+    "product-demo",
+    "screen-recording",
+    "indexeddb",
+    "privacy",
+    "gif-encoder",
+    "webcodecs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/youbilin/click-demo-ext.git"
+  },
+  "bugs": {
+    "url": "https://github.com/youbilin/click-demo-ext/issues"
+  },
+  "homepage": "https://youbilin.github.io/click-demo-ext/",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "test": "node --test tests/core.test.js",
-    "export:sample": "node src/core/html-exporter.js --sample"
+    "test": "node --test tests/",
+    "test:watch": "node --test --watch tests/",
+    "sample": "node scripts/export-sample.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "check": "node scripts/check.mjs",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {},
   "devDependencies": {}

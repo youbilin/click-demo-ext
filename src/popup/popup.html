@@ -2,18 +2,52 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>ClickDemo Studio</title>
+  <title>ClickDemo</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <main class="popup">
-    <h1>ClickDemo</h1>
-    <p id="status" class="status">Idle — 0 steps captured</p>
+    <header class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 2.5 19.5 12l-6.6 1.5L9.7 21z" fill="currentColor"/></svg>
+      </span>
+      <div class="brand-text">
+        <strong>ClickDemo</strong>
+        <span>Local demo studio</span>
+      </div>
+      <span id="badge" class="badge" hidden>REC</span>
+    </header>
+
+    <section class="status-card">
+      <p id="status" class="status" aria-live="polite">Idle</p>
+      <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0" id="meter">
+        <span id="meter-fill"></span>
+      </div>
+      <p id="hint" class="hint">Click “Start recording”, then click through your app. Everything stays on this machine.</p>
+    </section>
+
     <div class="actions">
-      <button id="start-btn" type="button">Start Recording</button>
-      <button id="stop-btn" type="button" class="secondary">Stop</button>
+      <button id="start-btn" type="button" class="primary">Start recording</button>
+      <button id="stop-btn" type="button" class="danger" hidden>Stop</button>
     </div>
-    <button id="studio-btn" type="button" class="ghost">Open Local Studio</button>
+
+    <div class="row">
+      <label class="switch">
+        <input id="auto-redact" type="checkbox" checked />
+        <span>Auto-redact PII</span>
+      </label>
+      <label class="switch">
+        <input id="capture-frames" type="checkbox" checked />
+        <span>Capture frames</span>
+      </label>
+    </div>
+
+    <button id="studio-btn" type="button" class="ghost">Open Studio →</button>
+
+    <footer class="foot">
+      <span id="storage" class="storage"></span>
+      <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd>
+    </footer>
   </main>
   <script type="module" src="popup.js"></script>
 </body>

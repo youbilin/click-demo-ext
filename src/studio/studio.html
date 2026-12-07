@@ -2,27 +2,173 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>ClickDemo Local Studio</title>
-  <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #0b1020; color: #f8fafc; padding: 24px; }
-    .layout { display: grid; grid-template-columns: 260px 1fr; gap: 20px; max-width: 1100px; margin: 0 auto; }
-    .panel { background: #111827; border: 1px solid #1f2937; border-radius: 10px; padding: 16px; }
-    button { background: #38bdf8; color: #0f172a; border: 0; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClickDemo Studio</title>
+  <link rel="stylesheet" href="studio.css" />
 </head>
 <body>
-  <div class="layout">
-    <aside class="panel">
-      <h2>Step Timeline</h2>
-      <ul id="step-list"></ul>
-      <label><input id="blur-toggle" type="checkbox" checked /> Auto-blur PII</label>
-    </aside>
-    <section class="panel">
-      <h1>Local Demo Studio</h1>
-      <p id="preview-summary">Preview and export zero-dependency clickable HTML demos stored locally in IndexedDB.</p>
-      <button id="export-html-btn" type="button">Export Single-File HTML</button>
-    </section>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 2.5 19.5 12l-6.6 1.5L9.7 21z" fill="currentColor"/></svg>
+      </span>
+      <strong>ClickDemo Studio</strong>
+      <span class="tag">100% local</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="new-demo-btn" class="btn" type="button">New recording</button>
+      <button id="import-btn" class="btn" type="button">Import JSON</button>
+      <input id="import-input" type="file" accept="application/json,.json" hidden />
+      <span id="storage-pill" class="pill"></span>
+    </div>
+  </header>
+
+  <div id="welcome" class="welcome" hidden>
+    <div class="welcome-inner">
+      <h2>Record your first demo</h2>
+      <ol>
+        <li>Open the site you want to explain in a normal tab.</li>
+        <li>Click the ClickDemo toolbar icon → <em>Start recording</em> (or press <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd>).</li>
+        <li>Click through the flow, then press <em>Stop</em>.</li>
+        <li>Come back here to blur anything private and export.</li>
+      </ol>
+      <p class="muted">Nothing is uploaded. Sessions live in this browser's IndexedDB only.</p>
+    </div>
   </div>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <h2>Demos</h2>
+        <button id="refresh-btn" class="icon-btn" type="button" title="Refresh list" aria-label="Refresh list">⟳</button>
+      </div>
+      <ul id="session-list" class="session-list"></ul>
+      <p id="empty-state" class="empty" hidden>No demos yet.</p>
+    </aside>
+
+    <section class="editor" id="editor" hidden>
+      <div class="editor-head">
+        <div class="title-block">
+          <input id="demo-title" class="title-input" type="text" maxlength="120" aria-label="Demo title" />
+          <div class="meta">
+            <span id="demo-meta" class="muted"></span>
+          </div>
+        </div>
+        <div class="editor-actions">
+          <button id="delete-btn" class="btn danger-ghost" type="button">Delete</button>
+          <button id="export-html-btn" class="btn primary" type="button">Export HTML</button>
+          <div class="menu-wrap">
+            <button id="export-more-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false">More ▾</button>
+            <div id="export-menu" class="menu" hidden>
+              <button type="button" data-export="html-embed">Embeddable card (HTML)</button>
+              <button type="button" data-export="gif">Animated GIF</button>
+              <button type="button" data-export="mp4">MP4 (WebCodecs)</button>
+              <button type="button" data-export="json">Session JSON</button>
+              <hr />
+              <label class="menu-field">
+                <span>Theme</span>
+                <select id="export-theme">
+                  <option value="auto">Auto</option>
+                  <option value="dark">Dark</option>
+                  <option value="light">Light</option>
+                </select>
+              </label>
+              <label class="menu-check"><input id="export-autoplay" type="checkbox" /> Autoplay</label>
+              <label class="menu-check"><input id="export-labels" type="checkbox" checked /> Show captions</label>
+              <label class="menu-check"><input id="export-verify" type="checkbox" checked /> Verify pixel redaction</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-wrap">
+        <div id="stage" class="stage">
+          <canvas id="stage-canvas" class="stage-frame"></canvas>
+          <div id="stage-empty" class="stage-empty" hidden>No frame for this step.</div>
+          <div id="hotspot" class="hotspot"></div>
+          <svg id="stage-cursor" class="stage-cursor" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 2.5 19.5 12l-6.6 1.5L9.7 21z" fill="#fff" stroke="#0f172a" stroke-width="1.4" stroke-linejoin="round"/>
+          </svg>
+          <div id="region-layer" class="region-layer"></div>
+          <div id="draw-preview" class="draw-preview" hidden></div>
+          <div id="draw-hint" class="draw-hint" hidden>Drag to add a redaction region · Esc cancels</div>
+          <div id="caption" class="caption"><span class="caption-badge">1</span><span id="caption-text"></span></div>
+        </div>
+
+        <div class="transport">
+          <button id="play-btn" class="btn" type="button">Play</button>
+          <button id="prev-btn" class="icon-btn" type="button" aria-label="Previous step">◀</button>
+          <span id="step-counter" class="counter">0 / 0</span>
+          <button id="next-btn" class="icon-btn" type="button" aria-label="Next step">▶</button>
+          <div class="scrub"><div id="scrub-fill" class="scrub-fill"></div></div>
+          <span id="duration" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="panels">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Steps</h3>
+            <div class="panel-tools">
+              <button id="add-blur-btn" class="btn tiny" type="button" title="Draw a blur region on the preview">+ Blur region</button>
+              <button id="zoom-in-btn" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+              <button id="zoom-out-btn" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+            </div>
+          </div>
+          <ol id="timeline" class="timeline"></ol>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Step details</h3>
+          </div>
+          <div id="inspector" class="inspector">
+            <label class="field">
+              <span>Caption</span>
+              <input id="step-label" type="text" maxlength="240" />
+            </label>
+            <label class="field">
+              <span>Note (optional)</span>
+              <textarea id="step-note" rows="2" maxlength="600"></textarea>
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span>Zoom</span>
+                <input id="step-scale" type="range" min="1" max="2.6" step="0.05" />
+              </label>
+              <label class="field">
+                <span>Duration (ms)</span>
+                <input id="step-duration" type="number" min="200" max="6000" step="50" />
+              </label>
+            </div>
+            <div class="field-row">
+              <button id="regen-btn" class="btn small" type="button">Re-capture frame</button>
+              <button id="reset-redaction-btn" class="btn small" type="button">Clear regions</button>
+            </div>
+            <div class="regions">
+              <h4>Redaction regions <span id="region-count" class="muted"></span></h4>
+              <div class="region-actions">
+                <button class="btn tiny" type="button" data-add-region="pixelate">+ Pixelate</button>
+                <button class="btn tiny" type="button" data-add-region="blur">+ Blur</button>
+                <button class="btn tiny" type="button" data-add-region="solid">+ Solid</button>
+              </div>
+              <ul id="region-list" class="region-list"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="progress" class="progress" hidden>
+    <div class="progress-card">
+      <p id="progress-label">Working…</p>
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <button id="progress-cancel" class="btn small" type="button">Cancel</button>
+    </div>
+  </div>
+
   <script type="module" src="studio.js"></script>
 </body>
 </html>
