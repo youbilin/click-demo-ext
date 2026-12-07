@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "ClickDemo - Interactive Product Demo Studio",
+  "version": "0.1.0",
+  "description": "Zero-backend Chrome extension to record clickable product demos with zoom effects, PII blur, and single-file HTML export.",
+  "permissions": ["activeTab", "storage", "scripting"],
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "ClickDemo Studio"
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.js",
+    "type": "module"
+  }
+}

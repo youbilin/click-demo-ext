@@ -1,0 +1,13 @@
+{
+  "name": "click-demo-ext",
+  "version": "0.1.0",
+  "description": "Zero-backend interactive product demo Chrome extension (MV3 + IndexedDB)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/core.test.js",
+    "export:sample": "node src/core/html-exporter.js --sample"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
