@@ -58,7 +58,7 @@ import {
 } from '../src/core/storage.js';
 import { exportGalleryHtml, exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../src/core/html-exporter.js';
 import { GifEncoder, encodeGif } from '../src/core/gif-encoder.js';
-import { muxMp4, drawTimelineFrame } from '../src/core/mp4-muxer.js';
+import { chooseAvcLevel, fitFrameSize, muxMp4, drawTimelineFrame } from '../src/core/mp4-muxer.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -304,6 +304,7 @@ test('pii-redactor detects emails, API keys, tokens, cards and phones', () => {
   const sample = [
     'Owner: alice@acme.dev',
     'Token: sk-liveSecretKey9988',
+    'Stripe: sk_live_51H8xQ2eZvKYlo2Cabc123',
     'Gh: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
     'Card: 4242 4242 4242 4242',
     'Phone: 13800138000',
@@ -315,10 +316,15 @@ test('pii-redactor detects emails, API keys, tokens, cards and phones', () => {
   for (const expected of ['email', 'api_key', 'card', 'phone', 'ssn', 'private_ip']) {
     assert.ok(types.has(expected), `expected to detect ${expected}`);
   }
+  // Both Stripe key spellings must be caught.
+  const keys = detectPiiMatches(sample).filter((m) => m.type === 'api_key').map((m) => m.value);
+  assert.ok(keys.some((k) => k.startsWith('sk-live')), 'legacy hyphen key');
+  assert.ok(keys.some((k) => k.startsWith('sk_live_')), 'modern underscore key');
 
   const redacted = redactText(sample);
   assert.ok(!redacted.includes('alice@acme.dev'));
   assert.ok(!redacted.includes('sk-liveSecretKey9988'));
+  assert.ok(!redacted.includes('sk_live_51H8xQ2eZvKYlo2Cabc123'));
   assert.ok(!redacted.includes('4242 4242 4242 4242'));
   assert.ok(!redacted.includes('13800138000'));
   assert.ok(!redacted.includes('123-45-6789'));
@@ -621,6 +627,41 @@ test('GIF encoder writes a valid header, frame count and trailer', () => {
 
   assert.ok(bytes.length > 200);
   assert.ok(new GifEncoder(4, 4).frames.length === 0);
+});
+
+test('chooseAvcLevel picks a level that can carry the frame size', () => {
+  // 1280x800 = 1,024,000 px > level 3.1's 921,600 budget — the exact configuration
+  // WebCodecs rejects, which is why this helper exists.
+  const hd = chooseAvcLevel(1280, 800);
+  assert.notEqual(hd.codec, 'avc1.42001f');
+  assert.ok(hd.maxCodedArea >= 1280 * 800);
+
+  // 640x360 comfortably fits level 3.1.
+  assert.equal(chooseAvcLevel(640, 360).codec, 'avc1.42001f');
+
+  // 1920x1080 needs level 4.x.
+  const fhd = chooseAvcLevel(1920, 1080);
+  assert.ok(fhd.maxCodedArea >= 1920 * 1080);
+  assert.ok(parseInt(fhd.codec.slice(-2), 16) > 0x1f);
+
+  // Every level must produce a well-formed 7-part codec string.
+  for (const [w, h] of [[320, 240], [640, 360], [1280, 800], [1920, 1080], [2560, 1440]]) {
+    assert.match(chooseAvcLevel(w, h).codec, /^avc1\.[0-9a-f]{6}$/, `${w}x${h}`);
+  }
+});
+
+test('fitFrameSize keeps dimensions even and inside the area cap', () => {
+  const big = fitFrameSize(3840, 2160);
+  assert.equal(big.width % 2, 0);
+  assert.equal(big.height % 2, 0);
+  assert.ok(big.width * big.height <= 1920 * 1080 + 4);
+
+  const odd = fitFrameSize(1281, 801);
+  assert.equal(odd.width % 2, 0);
+  assert.equal(odd.height % 2, 0);
+
+  const tiny = fitFrameSize(1, 1);
+  assert.ok(tiny.width >= 2 && tiny.height >= 2);
 });
 
 test('MP4 muxer writes ftyp, mdat and moov boxes in the right order', () => {

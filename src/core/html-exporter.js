@@ -21,7 +21,9 @@ const BASE_CSS = `
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
+html { min-height: 100%; }
 body {
+  min-height: 100vh;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   background: var(--cd-bg, #0b1020);
   color: var(--cd-fg, #e6edf7);
@@ -657,13 +659,24 @@ export function exportSessionJson(session) {
 
 /** Rough size report used by the Studio before downloading. */
 export function estimateExportSize(html) {
-  const bytes = Buffer.byteLength(html, 'utf8');
+  const bytes = byteLength(html);
   return {
     bytes,
     kb: Math.round(bytes / 1024),
     mb: Number((bytes / (1024 * 1024)).toFixed(2)),
     warning: bytes > 12 * 1024 * 1024 ? 'Large export — reduce step count or lower the WebP quality.' : null,
   };
+}
+
+/**
+ * UTF-8 byte length that works in both Node.js and the browser (the Studio calls
+ * this before every download, and `Buffer` does not exist in a page context).
+ */
+function byteLength(text) {
+  const value = String(text ?? '');
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(value).length;
+  if (typeof Buffer !== 'undefined') return Buffer.byteLength(value, 'utf8');
+  return unescape(encodeURIComponent(value)).length;
 }
 
 const isMain = typeof process !== 'undefined' && process.argv?.[1]?.includes('html-exporter');

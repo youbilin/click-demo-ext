@@ -20,8 +20,11 @@ import { clamp, regionToRect } from './model.js';
 export const REDACTION_MODES = ['pixelate', 'blur', 'solid'];
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+// Both Stripe key families are in the wild: modern `sk_live_…` / `sk_test_…` /
+// `sk_proj_…` / `rk_live_…` (underscore) and the legacy `sk-…` / `sk-proj-…`
+// (hyphen). Matching only one of them silently lets the other through.
 const API_KEY =
-  /\b(?:sk-(?:proj-|live_|test_)?[A-Za-z0-9_-]{12,}|sk_live_[A-Za-z0-9]{10,}|pk_live_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g;
+  /\b(?:(?:sk|rk)_(?:live|test|proj)_[A-Za-z0-9]{10,}|sk-(?:proj-|live_|test_)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/g;
 const CARD = /\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2}|6(?:011|5\d{2}))[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,4}\b/g;
 const PHONE_CN = /\b(?:\+?86[-\s]?)?1[3-9]\d{9}\b/g;

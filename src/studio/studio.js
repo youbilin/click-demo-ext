@@ -1107,6 +1107,7 @@ async function exportMp4() {
       height: evenH,
       fps: 30,
       frames: sceneImages,
+      shouldCancel: () => state.cancelExport,
       onProgress: (p) => setProgress(p, `Encoding MP4… ${Math.round(p * 100)}%`),
     });
 

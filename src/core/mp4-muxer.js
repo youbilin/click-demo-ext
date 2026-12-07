@@ -66,6 +66,67 @@ function matrix() {
 }
 
 /**
+ * Picks the lowest H.264 profile/level that can actually carry this frame size.
+ *
+ * WebCodecs rejects a configuration whose coded area exceeds the level's MACROBLOCK
+ * budget — AVC level 3.1 caps out at 921,600 pixels (1280x720), which a 1280x800
+ * capture already exceeds. Levels are cumulative, so we walk up until the budget
+ * and the macroblock-per-frame count both fit.
+ *
+ * @returns {{ codec: string, maxMacroblocksPerFrame: number, maxCodedArea: number }}
+ */
+export function chooseAvcLevel(width, height) {
+  const MB = 16;
+  const mbW = Math.ceil(width / MB);
+  const mbH = Math.ceil(height / MB);
+  const mbPerFrame = mbW * mbH;
+  const codedArea = width * height;
+
+  // [level, maxMacroblocksPerFrame, maxCodedArea] from the H.264 spec (Table A-1).
+  const LEVELS = [
+    [0x1f, 3600, 921_600], // 3.1
+    [0x20, 8192, 2_097_152], // 3.2
+    [0x28, 8192, 2_097_152], // 4.0
+    [0x2a, 8704, 2_228_224], // 4.1
+    [0x32, 22080, 5_652_480], // 4.2
+    [0x33, 36864, 9_437_184], // 5.0
+    [0x34, 36864, 9_437_184], // 5.1
+  ];
+
+  const fit = LEVELS.find(([, maxMb, maxArea]) => mbPerFrame <= maxMb && codedArea <= maxArea);
+  const level = fit ? fit[0] : 0x1f;
+  // Codec strings are `avc1.PPCCLL`: profile idc, constraint flags, level idc, each
+  // as two hex digits. Baseline profile (0x42) with no constraint flags, so the
+  // sequence is always `avc1.4200` + the level byte.
+  return {
+    codec: `avc1.4200${level.toString(16).padStart(2, '0')}`,
+    maxMacroblocksPerFrame: fit ? fit[1] : 3600,
+    maxCodedArea: fit ? fit[2] : 921_600,
+  };
+}
+
+/**
+ * Shrinks a requested size until it fits the encoder's hard limits and is even in
+ * both dimensions (4:2:0 chroma requires it).
+ */
+export function fitFrameSize(width, height, limit = 1920) {
+  let w = Math.max(2, Math.round(width));
+  let h = Math.max(2, Math.round(height));
+  const scale = Math.min(1, limit / Math.max(w, h));
+  w = Math.max(2, Math.round(w * scale));
+  h = Math.max(2, Math.round(h * scale));
+
+  // Stay under 1920x1080-equivalent coded area even after rounding.
+  const AREA_CAP = 1920 * 1080;
+  if (w * h > AREA_CAP) {
+    const shrink = Math.sqrt(AREA_CAP / (w * h));
+    w = Math.round(w * shrink);
+    h = Math.round(h * shrink);
+  }
+  return { width: w - (w % 2), height: h - (h % 2) };
+}
+
+/**
  * @param {object} options
  * @param {number} options.width
  * @param {number} options.height
@@ -200,8 +261,11 @@ function ascii(text) {
  */
 export async function renderMp4(timeline, options = {}) {
   if (typeof VideoEncoder === 'undefined') throw new Error('WebCodecs VideoEncoder is unavailable');
-  const width = options.width || 1280;
-  const height = options.height || 800;
+
+  const requested = fitFrameSize(options.width || 1280, options.height || 800);
+  const { codec } = chooseAvcLevel(requested.width, requested.height);
+  const width = requested.width;
+  const height = requested.height;
   const fps = options.fps || 30;
   const frames = options.frames || {};
   const canvas = options.canvas || (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : document.createElement('canvas'));
@@ -231,22 +295,41 @@ export async function renderMp4(timeline, options = {}) {
     },
   });
 
-  encoder.configure({
-    codec: 'avc1.42001f',
+  // Ask the platform what it actually supports before committing to a config.
+  const config = {
+    codec,
     width,
     height,
-    bitrate: options.bitrate || 4_000_000,
+    bitrate: options.bitrate || Math.min(12_000_000, Math.round(width * height * fps * 0.12)),
     framerate: fps,
     latencyMode: 'quality',
-  });
+    avc: { format: 'avc' },
+  };
+
+  if (typeof VideoEncoder.isConfigSupported === 'function') {
+    const support = await VideoEncoder.isConfigSupported(config);
+    if (!support.supported) {
+      // Fall back to a smaller, universally supported canvas rather than failing.
+      const smaller = fitFrameSize(width, Math.round((height * 960) / width));
+      config.width = smaller.width;
+      config.height = smaller.height;
+      canvas.width = smaller.width;
+      canvas.height = smaller.height;
+    }
+  }
+
+  encoder.configure(config);
+  const outW = config.width;
+  const outH = config.height;
 
   const totalFrames = Math.max(1, Math.round((timeline.totalMs / 1000) * fps));
   const frameMicros = Math.round(1_000_000 / fps);
 
   for (let f = 0; f < totalFrames; f += 1) {
     if (encoderError) throw encoderError;
+    if (options.shouldCancel?.()) throw new Error('cancelled');
     const tMs = (f * 1000) / fps;
-    drawTimelineFrame(ctx, timeline, frames, tMs, width, height);
+    drawTimelineFrame(ctx, timeline, frames, tMs, outW, outH);
 
     const frame = new VideoFrame(canvas, { timestamp: f * frameMicros, duration: frameMicros });
     encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
@@ -265,18 +348,19 @@ export async function renderMp4(timeline, options = {}) {
   if (!samples.length) throw new Error('No encoded samples');
 
   if (options.onProgress) options.onProgress(0.96);
-  const mp4 = muxMp4({ width, height, fps, avcC: avcC || defaultAvcC(), samples });
+  const mp4 = muxMp4({ width: outW, height: outH, fps, avcC: avcC || defaultAvcC(), samples });
   if (options.onProgress) options.onProgress(1);
   return mp4;
 }
 
 /**
- * AVC baseline profile 3.1 configuration record used only when the encoder never
- * reported one (it always does in Chrome, but Node-side tests need a stub).
+ * AVC configuration record from the encoder. The hard-coded fallback below is only
+ * used by Node-side tests where no encoder exists; a real export always supplies
+ * the `avcC` that WebCodecs reported.
  */
 function defaultAvcC() {
   return Uint8Array.from([
-    0x01, 0x42, 0x00, 0x1f, 0xff, 0xe1, 0x00, 0x0c, 0x67, 0x42, 0x00, 0x1f, 0xd9, 0x00, 0x50, 0x1e,
+    0x01, 0x42, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x0c, 0x67, 0x42, 0x00, 0x28, 0xd9, 0x00, 0x50, 0x1e,
     0xd0, 0x40, 0x01, 0x00, 0x04, 0x68, 0xce, 0x3c, 0x80,
   ]);
 }

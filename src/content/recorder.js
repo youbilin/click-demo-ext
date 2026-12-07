@@ -98,14 +98,67 @@
 
   function describeTarget(el) {
     if (!el) return 'Click target';
-    const tag = el.tagName.toLowerCase();
+
+    // Form controls: the visible text lives in an associated <label>, not in the
+    // element itself, so "input" is never a useful caption.
+    const control = el.closest('input, textarea, select');
+    if (control) {
+      const name = fieldName(control);
+      const kind = (control.getAttribute('type') || control.tagName).toLowerCase();
+      const verb = kind === 'select' ? 'Choose' : 'Fill in';
+      return name ? `${verb} ${name}`.slice(0, 80) : `${verb} a field`.slice(0, 80);
+    }
+
     const text = visibleText(el);
     if (text) return text.slice(0, 80);
-    const placeholder = el.getAttribute('placeholder');
-    if (placeholder) return `Input: ${placeholder}`.slice(0, 80);
-    const href = el.getAttribute('href');
-    if (href) return `${tag} → ${href}`.slice(0, 80);
-    return tag;
+    const placeholder = el.getAttribute?.('placeholder');
+    if (placeholder) return `Fill in ${placeholder}`.slice(0, 80);
+    const href = el.getAttribute?.('href');
+    if (href) return `${el.tagName.toLowerCase()} → ${href}`.slice(0, 80);
+    const aria = el.getAttribute?.('aria-label');
+    if (aria) return aria.slice(0, 80);
+    return el.tagName?.toLowerCase() || 'Click target';
+  }
+
+  /** Best-effort human name for a form control. */
+  function fieldName(control) {
+    if (!control) return '';
+    const clean = (value) => String(value || '').replace(/\s+/g, ' ').replace(/\*$/, '').trim();
+
+    const aria = clean(control.getAttribute('aria-label'));
+    if (aria) return aria;
+
+    // <label for="id">
+    if (control.id) {
+      const explicit = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+      const text = clean(explicit?.textContent);
+      if (text) return text;
+    }
+
+    // Wrapping <label>
+    const wrapping = control.closest('label');
+    if (wrapping) {
+      const text = clean(wrapping.textContent);
+      if (text && text.length < 60) return text;
+    }
+
+    // A sibling/parent <label> without `for` (very common in React apps)
+    const sibling = control.previousElementSibling;
+    if (sibling && sibling.tagName === 'LABEL') {
+      const text = clean(sibling.textContent);
+      if (text) return text;
+    }
+    const parentLabel = control.parentElement?.querySelector?.('label');
+    if (parentLabel) {
+      const text = clean(parentLabel.textContent);
+      if (text && text.length < 60) return text;
+    }
+
+    const placeholder = clean(control.getAttribute('placeholder'));
+    if (placeholder) return placeholder;
+    const name = clean(control.getAttribute('name'));
+    if (name) return name.replace(/[_-]+/g, ' ');
+    return '';
   }
 
   /** Confidence that we can turn the click into a readable narration line. */
@@ -155,7 +208,7 @@
   // needs to locate *where* on screen the text lives; masking happens in core.
   const SCAN_RULES = [
     /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/,
-    /\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/,
+    /\b(?:(?:sk|rk)_(?:live|test|proj)_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/,
     /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/,
     /\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2})[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,4}\b/,
     /\b(?:\+?86[-\s]?)?1[3-9]\d{9}\b/,
@@ -165,6 +218,49 @@
 
   const SCAN_NODE_LIMIT = 900;
   const SCAN_RECT_LIMIT = 24;
+  const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email']);
+
+  /**
+   * Form values live in the `value` property, not in a text node, so a TreeWalker
+   * over text nodes cannot see `sk_live_…` sitting in an input. These are walked
+   * separately.
+   */
+  function scanInputValues(scope) {
+    const vp = viewport();
+    const regions = [];
+    let inputs;
+    try {
+      inputs = scope.querySelectorAll('input, textarea');
+    } catch {
+      return { regions, hit: false };
+    }
+
+    let hit = false;
+    for (const input of Array.from(inputs).slice(0, 60)) {
+      if (regions.length >= SCAN_RECT_LIMIT) break;
+      if (input.closest('[data-clickdemo-overlay]')) continue;
+      const type = (input.getAttribute('type') || 'text').toLowerCase();
+      const value = String(input.value ?? '');
+      const sensitive = isSensitiveInput(input);
+      const looksSensitive = SCAN_RULES.some((rule) => rule.test(value));
+      if (!value.trim() || (!sensitive && !TEXT_INPUT_TYPES.has(type) && !looksSensitive)) continue;
+      if (!sensitive && !looksSensitive) continue;
+
+      const rect = rectOf(input);
+      if (!rect || rect.width < 2 || rect.height < 2) continue;
+      if (rect.bottom < 0 || rect.top > vp.height) continue;
+
+      const x = Math.max(0, rect.left) / vp.width;
+      const y = Math.max(0, rect.top) / vp.height;
+      const w = Math.min(vp.width, rect.left + rect.width) / vp.width - x;
+      const h = Math.min(vp.height, rect.top + rect.height) / vp.height - y;
+      if (w <= 0 || h <= 0) continue;
+
+      regions.push({ x, y, w, h, mode: 'blur', source: 'auto' });
+      hit = true;
+    }
+    return { regions, hit };
+  }
 
   /**
    * Walks the visible text nodes and returns normalized rects for anything that
@@ -221,21 +317,9 @@
     }
 
     // Sensitive inputs never get their pixels exported.
-    const sensitiveInputs = document.querySelectorAll('input[type="password"], input[type="email"], input[type="tel"], input[autocomplete*="cc-"]');
-    for (const input of Array.from(sensitiveInputs).slice(0, 12)) {
-      const rect = rectOf(input);
-      if (!rect) continue;
-      regions.push({
-        x: Math.max(0, rect.left) / vp.width,
-        y: Math.max(0, rect.top) / vp.height,
-        w: Math.min(vp.width, rect.left + rect.width) / vp.width - Math.max(0, rect.left) / vp.width,
-        h: Math.min(vp.height, rect.top + rect.height) / vp.height - Math.max(0, rect.top) / vp.height,
-        mode: 'blur',
-        source: 'auto',
-      });
-      types.add('input');
-      if (regions.length >= SCAN_RECT_LIMIT + 12) break;
-    }
+    const inputScan = scanInputValues(scope);
+    regions.push(...inputScan.regions);
+    if (inputScan.hit) types.add('input');
 
     return { regions, types: [...types] };
   }
