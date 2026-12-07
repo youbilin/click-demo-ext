@@ -343,6 +343,8 @@ kbd {
   transition: left 300ms ease, top 300ms ease;
 }
 
+/* The layer itself is click-through so the stage keeps receiving the drag gestures
+   that create new regions; the boxes opt back in individually. */
 .region-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 
 .region-box {

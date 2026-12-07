@@ -1,0 +1,12 @@
+{
+  "name": "click-demo-ext-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser end-to-end harness. Kept out of the extension package.",
+  "scripts": {
+    "test": "node run-e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

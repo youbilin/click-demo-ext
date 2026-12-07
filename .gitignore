@@ -5,3 +5,10 @@ dist/
 .DS_Store
 .coverage/
 *.log
+
+# Browser end-to-end harness: the source is committed, the generated fixture,
+# profile and artifacts are not (they are recreated by `node .e2e/run-e2e.mjs`).
+.e2e/fixture/
+.e2e/profile/
+.e2e/profile-*/
+.e2e/artifacts/

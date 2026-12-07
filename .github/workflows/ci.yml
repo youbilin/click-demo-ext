@@ -1,0 +1,153 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Unit tests
+        run: node --test tests/
+
+      - name: Repository checks
+        run: node scripts/check.mjs
+
+      - name: Sample export still builds
+        run: node scripts/export-sample.mjs
+
+      - name: Upload sample export
+        if: matrix.node == 22
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-export
+          path: dist/
+          retention-days: 14
+
+  browser:
+    name: Browser E2E
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright + Chromium
+        working-directory: .e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run the extension in a real browser
+        working-directory: .e2e
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node run-e2e.mjs
+
+      - name: Upload browser artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: .e2e/artifacts/
+          retention-days: 14
+          if-no-files-found: warn
+
+  package:
+    name: Web Store package
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build zip
+        run: node scripts/package.mjs
+
+      - name: Verify the zip contains a loadable extension
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile, json, sys
+          z = zipfile.ZipFile('dist/click-demo-ext-1.0.0.zip')
+          names = set(z.namelist())
+          required = {
+              'manifest.json',
+              'src/background/service-worker.js',
+              'src/content/recorder.js',
+              'src/popup/popup.html',
+              'src/studio/studio.html',
+              'assets/icons/icon-128.png',
+          }
+          missing = required - names
+          if missing:
+              sys.exit(f'missing from zip: {sorted(missing)}')
+          manifest = json.loads(z.read('manifest.json'))
+          assert manifest['manifest_version'] == 3, 'not MV3'
+          assert 'host_permissions' not in manifest, 'must stay activeTab-only'
+          # Every path the manifest points at must be inside the archive.
+          refs = [manifest['action']['default_popup'], manifest['background']['service_worker']]
+          refs += list(manifest['icons'].values())
+          for ref in refs:
+              if ref not in names:
+                  sys.exit(f'manifest references {ref} which is not in the zip')
+          print(f'zip OK — {len(names)} entries, {len(z.read("manifest.json"))} byte manifest')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: click-demo-ext-zip
+          path: dist/*.zip
+
+  pages:
+    name: Deploy demo site
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the gallery
+        run: |
+          node scripts/export-sample.mjs
+          cp docs/assets/demo.gif dist/demo.gif || true
+          cp docs/assets/studio.png dist/studio.png || true
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

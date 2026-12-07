@@ -588,6 +588,9 @@ function activeCamera() {
 el.stage?.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
   if (state.drawing) return;
+  // Clicking an existing region box removes it — that path is handled by the box's
+  // own listener, so a drag must not start from it.
+  if (event.target.closest?.('.region-box')) return;
   const point = stagePointFromEvent(event);
   state.drawing = { ...point, startX: point.x, startY: point.y, camera: activeCamera() };
   el.drawPreview.hidden = false;
