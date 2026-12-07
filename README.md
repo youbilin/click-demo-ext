@@ -86,7 +86,7 @@ click-demo-ext/
 
 ```bash
 # 1) 单元测试（Node.js >= 20，零外部依赖）
-node --test tests/
+node scripts/test.mjs
 
 # 2) 生成样例单文件交互 HTML（输出到 dist/）
 node scripts/export-sample.mjs

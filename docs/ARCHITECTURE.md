@@ -42,7 +42,7 @@
 | `src/studio/studio.js` | Workbench UI, canvas preview, export orchestration | browser |
 
 "Pure" means it runs unchanged under Node.js, which is why 32 of the tests can run
-with `node --test tests/` and zero dependencies.
+with `node scripts/test.mjs` and zero dependencies.
 
 ## 3. Coordinate model
 
