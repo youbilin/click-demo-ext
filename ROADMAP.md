@@ -1,88 +1,111 @@
 # ClickDemo 开发实施路线图（ROADMAP）
 
+> 状态约定：**✅ 已完成** · **🚧 进行中** · **⏳ 计划中**
+
 ## 1. 核心架构与数据流转
 
-ClickDemo 采用 **“Chrome MV3 本地采集 + IndexedDB 零后端持久化 + 客户端动效/脱敏引擎 + 单文件/无水印媒体导出”** 的纯前端架构：
+ClickDemo 采用 **「Chrome MV3 本地采集 + IndexedDB 零后端持久化 + 客户端动效/脱敏引擎 + 单文件/无水印媒体导出」** 的纯前端架构：
 
 ```text
 [用户在任意 Web 应用点击操作]
    │
    ▼ (activeTab 按需注入，不申请 <all_urls> 全局监控)
 [1. Content Recorder (src/content/recorder.js)]
-   │  采集 clientX/Y, devicePixelRatio, DOM 边界框, 可见文本摘要
+   │  采集 clientX/Y, devicePixelRatio, DOM 边界框, 可见文本摘要, 屏上 PII 矩形
    ▼
 [2. MV3 Service Worker (src/background/service-worker.js)]
    │  状态存入 chrome.storage.session（防 30s 休眠丢失）
-   │  调用 captureVisibleTab 抓取高清帧 ──▶ 写入 IndexedDB (src/core/storage.js)
+   │  调用 captureVisibleTab 抓取高清帧
+   │  → OffscreenCanvas 逐像素脱敏 → WebP 0.82 ──▶ 写入 IndexedDB (src/core/storage.js)
    ▼
 [3. Local Demo Studio (src/studio/)]
-   ├──▶ [PII 脱敏引擎]  正则自动扫描邮箱/Token + 点选指定 DOM 区域高斯模糊
-   ├──▶ [动效引擎]      Screen Studio 风格平滑光标插值 + 点击焦点缩放关键帧
+   ├──▶ [PII 脱敏引擎]  文本+输入框自动识别 + 拖拽框选，逐像素重绘
+   ├──▶ [动效引擎]      贝塞尔相机关键帧 + 三次样条光标轨迹 + 点击涟漪
    ▼
 [4. 零外部依赖导出器]
-   ├──▶ 单文件交互 HTML（可点热点导航，嵌入产品官网 / 文档站 / GitHub Pages）
-   └──▶ 无水印 MP4 / GIF（WebCodecs / Canvas 客户端纯本地合成）
+   ├──▶ 单文件交互 HTML（可点热点导航，嵌入官网 / 文档站 / GitHub Pages）
+   ├──▶ 嵌入卡片 HTML（iframe，去壳）
+   ├──▶ 无水印 GIF（自研 GIF89a 编码器 / Canvas 纯本地合成）
+   └──▶ 无水印 MP4（WebCodecs H.264 + 自研 ISO-BMFF 封装）
 ```
 
 ### 关键模块职责
-- **`src/background/service-worker.js`**：负责协调弹窗状态、按需注入 `recorder.js`，并通过 `chrome.storage.session` 保证录制状态跨休眠不丢失。
-- **`src/core/pii-redactor.js`**：先在纯文本与热点元数据中拦截邮箱/密钥，再配合 Studio 中的边界框列表为隐私区域叠加不可逆模糊遮罩。
-- **`src/core/motion-engine.js`**：根据点击坐标与 `devicePixelRatio` 计算平滑的缩放原点（`transform-origin`）、放大倍率与过渡曲线。
-- **`src/core/html-exporter.js`**：将脱敏后的图像帧与交互热点打包为单个零 CDN 依赖的 HTML 文件。
+
+- **`src/background/service-worker.js`**：协调弹窗状态、按需注入 `recorder.js`，通过 `chrome.storage.session` 保证录制状态跨休眠不丢失；每步抓帧后调用 `reconcileStepToFrame` 用真实帧尺寸校正归一化坐标。
+- **`src/core/pii-redactor.js`**：先在纯文本与输入框值中拦截邮箱/密钥，再用分离式两遍箱式模糊、马赛克或纯色填充**重写像素**。
+- **`src/core/motion-engine.js`**：计算 camera（`translate + scale`）、缓动曲线、光标样条与整条播放时间轴。
+- **`src/core/html-exporter.js`**：把脱敏后的帧与播放器运行时内联为单个零 CDN 依赖的 HTML 文件。
 
 ---
 
 ## 2. 分阶段实施计划
 
-### P0：最小可用 MVP（Week 1–2，可用闭环）
-- **具体任务**：
-  1. 在 `service-worker.js` 中接入 `chrome.tabs.captureVisibleTab`，在每次点击前后自动抓帧并连同热点坐标存入 IndexedDB。
-  2. 在 `studio.html/studio.js` 中完成步骤时间轴（增删步、修改热点文案气泡）与本地预览播放器。
-  3. 完善 `html-exporter.js`，将真实抓拍帧（WebP 压缩）与可点击热点脉冲圈一起打包进单文件 HTML，支持键盘左右键与点击热点跳转。
-- **验收标准**：
-  - 安装未打包插件后，在任意 SaaS 网页录制 5 步点击操作，打开 Studio 可回放带点击聚焦缩放的交互演示，并导出一份双击即开的独立 HTML 文件。
+### P0：最小可用 MVP ✅
 
-### P1：核心亮点（Week 3，Screen Studio 质感 + 隐私模糊）
-- **具体任务**：
-  1. 升级 `motion-engine.js`：增加贝塞尔平滑光标轨迹动画、点击波纹反馈与自定义缩放倍率/时长。
-  2. 升级 `pii-redactor.js` 与 Studio 画布：支持自动识别邮箱/API Key/手机号并一键打码，同时支持用户在截图上框选或点选 DOM 元素追加永久高斯模糊（真正像素擦除，而非仅 CSS 遮盖导出原图）。
-  3. 增加 **README / 文档站嵌入卡片模式**（支持生成精简预览卡片与自适应 iframe 片段）。
-- **验收标准**：
-  - 导出的单文件 HTML 内已脱敏区域的原始像素被 Canvas 彻底重绘覆盖，查看源码无法还原被模糊的敏感数据。
+- **已完成**：
+  1. `service-worker.js` 接入 `chrome.tabs.captureVisibleTab`，每次点击抓帧、脱敏、压缩为 WebP 并连同热点坐标存入 IndexedDB。
+  2. `studio.html/studio.js` 完成步骤时间轴（增删步、排序、修改热点文案、调整缩放/时长）与本地预览播放器。
+  3. `html-exporter.js` 将真实抓拍帧与可点击热点一起打包进单文件 HTML，支持键盘方向键、Home/End、空格与步骤 chip 跳转。
+- **验收**：安装未打包插件后录制多步点击，Studio 可回放带聚焦缩放的交互演示，并导出一份双击即开的独立 HTML。**已通过 `.e2e/run-e2e.mjs` 在真实 Chromium 中验证。**
 
-### P2：完善与发布（Week 4，MP4/GIF 导出与商店上架）
-- **具体任务**：
-  1. 基于浏览器原生 Canvas + WebCodecs（或轻量客户端编码器）离线渲染带平滑缩放与光标动画的无水印 MP4 与 GitHub README 友好的 GIF。
-  2. 补齐扩展图标集、快捷键（Alt+Shift+R 启停录制）与完整使用文档，上架 Chrome Web Store，并部署纯静态在线示例站（GitHub Pages）。
-- **验收标准**：
-  - 导出的 GIF 可直接贴入 GitHub README 流畅播放；Chrome Web Store 审核通过且权限说明清晰透明。
+### P1：核心亮点 ✅
+
+- **已完成**：
+  1. `motion-engine.js`：三次贝塞尔缓动、光标样条轨迹、点击涟漪、可调缩放倍率与时长。
+  2. `pii-redactor.js` + Studio 画布：自动识别邮箱/API Key/手机号/卡号/JWT/私网 IP，并支持在预览上拖拽框选追加马赛克/模糊/纯色；**导出前用 Canvas 像素级重写**，而非 CSS 遮盖。
+  3. **嵌入卡片模式**：`exportInteractiveHtml(..., { mode: 'embed' })`，去掉标题与步骤条，适合 iframe。
+- **验收**：导出 HTML 内已脱敏区域的原始像素被彻底覆盖。测试断言：源图行对比度 228 → 处理后 < 40；`redactionCoverage` 覆盖率 > 50%。
+
+### P2：完善与发布 🚧
+
+- **已完成**：
+  1. 无水印 GIF（自研 GIF89a：固定调色板 + 32³ 最近色 LUT + LZW）与无水印 MP4（WebCodecs + 自研 ISO-BMFF，按分辨率自动选 AVC level）。
+  2. 图标集（零依赖 PNG 生成器）、`Alt+Shift+R` 快捷键、完整使用文档。
+  3. GitHub Actions CI（Node 20/22/24 单测 + xvfb 下的真实浏览器 E2E + 商店 zip 校验）与 GitHub Pages 示例站。
+- **⏳ 待办**：
+  1. GIF/MP4 质量预设（当前固定 640px / 12fps 与 1280px / 30fps）。
+  2. 上架 Chrome Web Store（zip 已可用：`node scripts/package.mjs`）。
+  3. Firefox / Edge 构建（需替换 `chrome.*` 命名空间并调整 MV3 后台模型）。
+  4. i18n（当前 UI 文案为英文，文档中英混排）。
+- **验收**：导出的 GIF 可直接贴入 GitHub README 流畅播放；商店审核通过且权限说明清晰透明。**前者已验证（120 帧、10.0s、830KB，Pillow 解码确认 78 帧互不相同）。**
 
 ---
 
 ## 3. 高星增长点与差异化定位
 
-- **长青与抗收编双料冠军**：在量化评估中，本方向“抗上游 AI 厂商收编与长青度”拿下了全场最高的 **9.5/10**——大模型升级不会替 SaaS 团队免费做好交互式点击产品导览，且完全脱离 AI API 依赖。
+- **长青与抗收编**：大模型升级不会替 SaaS 团队免费做好交互式点击产品导览，且完全脱离 AI API 依赖。
 - **差异化卖点**：
-  - 对比 `openscreen`（3.4 万★，2026-10 已归档）：放弃重型桌面端，彻底免除跨 OS 录屏/签名/音频灾难。
+  - 对比 `openscreen`（3.4 万★，已归档）：放弃重型桌面端，彻底免除跨 OS 录屏/签名/音频灾难。
   - 对比 `mimik`（~800★，偏静态图文手册）：主打 **Screen Studio 级交互缩放动效 + 可点击热区引导**。
   - 对比商业 SaaS（Arcade / Supademo $27/人/月）：**免费解锁全部 PII 模糊与无水印导出**。
 - **病毒式传播飞轮**：
-  - **用产品自身做官网 Demo**：使用 ClickDemo 自己录制一段“15 秒制作一份带聚焦缩放和隐私打码的产品演示”并嵌入 GitHub Pages 首屏——每一个用它录制发布新品的独立开发者，都会在传播自己产品时顺带成为 ClickDemo 的分发节点。
+  - **用产品自身做官网 Demo**：本仓库的 README 首图就是 ClickDemo 自己录制、脱敏、导出、再用 Pillow 转成的 GIF——每一个用它录制发布新品的独立开发者，都会在传播自己产品时顺带成为 ClickDemo 的分发节点。
   - 推广阵地精准命中 `Product Hunt`、`r/selfhosted`、`r/SideProject`、`Show HN` 与 `V2EX`。
 
 ---
 
-## 4. 技术难点与避坑指南
+## 4. 技术难点与避坑指南（含实战结论）
 
-1. **Chrome MV3 Service Worker 30 秒休眠丢失录制状态**：
-   - *风险*：如果将 `recording` 状态和步骤暂存在全局变量 `let steps = []`，用户停顿 30 秒看页面时 Worker 休眠重启会导致录制中断。
-   - *对策*：所有状态必须读写 `chrome.storage.session` + `IndexedDB`，切忌依赖 Worker 内存全局变量。
-2. **高 DPI 屏幕（Retina / Windows 125%–200% 缩放）热点错位**：
-   - *风险*：`captureVisibleTab` 返回物理像素截图，而 `event.clientX/Y` 是 CSS 逻辑像素，直接叠加缩放会导致热点偏离按钮。
-   - *对策*：在 `recorder.js` 采集坐标时同步记录 `window.devicePixelRatio` 与 `innerWidth/innerHeight`，所有坐标一律归一化为百分比（`0%–100%`）存储与回放。
-3. **单文件 HTML 体积膨胀控制**：
-   - *风险*：连续录制 15 步全屏 PNG 可能导致导出 HTML 超过 20MB，无法顺利托管或打开卡顿。
-   - *对策*：抓帧后立即在客户端 OffscreenCanvas / Canvas 转为高性价比 WebP（质量 `0.82`），对未发生局部变化的静态区域按需降采样，控制 10 步演示在 `1–3MB` 以内。
-4. **隐私模糊必须“真破坏原图像素”**：
-   - *风险*：若仅在导出 HTML 里叠一层 `backdrop-filter: blur()`，别人打开 DevTools 删掉遮罩就能看见原图敏感信息。
-   - *对策*：导出前必须用 Canvas 对模糊框选区域执行像素级马赛克/高斯重绘再编码生成脱敏帧，确保原图数据不进入导出产物。
+1. **MV3 Service Worker 30 秒休眠丢失录制状态** ✅
+   - *风险*：把 `recording` 状态和步骤暂存在 `let steps = []`，用户停顿 30 秒看页面时 Worker 休眠重启会导致录制中断。
+   - *对策*：所有状态读写 `chrome.storage.session` + IndexedDB，不依赖 Worker 内存全局变量。**已实现并有测试覆盖。**
+
+2. **高 DPI 屏幕（Retina / Windows 125%–200%）热点错位** ✅
+   - *风险*：`captureVisibleTab` 返回物理像素截图，`event.clientX/Y` 是 CSS 逻辑像素。
+   - *对策*：坐标一律归一化为 `0..1`。**实战补充**：`window.innerHeight` 与实际抓帧高度可能相差 16px（滚动条/浏览器 chrome 取整），因此抓帧后必须用 `frameWidth / viewportWidth` 推出缩放比再校正 Y 轴（`reconcileStepToFrame`）。已在 DPR 1、1.5、2 三档实测通过。
+
+3. **单文件 HTML 体积膨胀控制** ✅
+   - *对策*：抓帧后立即用 OffscreenCanvas 转 WebP（质量 0.82），4 步 1280×800 演示导出约 165 KB；10 步典型 1–3 MB。
+
+4. **隐私模糊必须「真破坏原图像素」** ✅
+   - *风险*：只叠一层 `backdrop-filter: blur()`，删掉遮罩就能看见原图。
+   - *对策*：导出前用 Canvas 对框选区域执行像素级重绘再编码。
+   - *实战教训*：第一版 `blurRegion` 把邻域采样 clamp 在矩形内部，导致 40px 高的框配 10px 半径时几乎只平均自己，**文字仍然可读**。修正为「采样可越界 + 半径随框高缩放 + 分离式两遍模糊」，并新增回归测试断言行对比度必须塌陷。
+
+5. **WebCodecs 的 AVC level 限制** ✅
+   - *风险*：写死 `avc1.42001f`（Level 3.1）在 1280×800 下直接抛错——1,024,000 像素超过 921,600 的宏块上限。
+   - *对策*：`chooseAvcLevel()` 按分辨率遍历等级表选最低可行 level，并用 `VideoEncoder.isConfigSupported` 兜底降级。
+
+6. **`Buffer` 在浏览器里不存在** ✅
+   - *风险*：`estimateExportSize` 用了 `Buffer.byteLength`，Studio（页面上下文）里直接抛 `Buffer is not defined`。
+   - *对策*：改用 `TextEncoder`，Node 与浏览器同源。

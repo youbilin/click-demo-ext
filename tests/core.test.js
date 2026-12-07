@@ -831,11 +831,14 @@ test('drawTimelineFrame renders without throwing on a stub 2D context', () => {
 
 test('README and docs mention the real entry points', () => {
   const readme = readFileSync(resolve(ROOT, 'README.md'), 'utf8');
-  // The tree view wraps long paths, so assert on the leaf names the reader must be
-  // able to find rather than on full slash-joined paths.
-  for (const file of ['manifest.json', 'service-worker.js', 'recorder.js', 'studio.html', 'html-exporter.js', 'core.test.js']) {
+  // The docs must let a reader find the code: the module table names every core file
+  // and the install steps name the manifest directory.
+  for (const file of ['model.js', 'motion-engine.js', 'pii-redactor.js', 'storage.js', 'html-exporter.js', 'gif-encoder.js', 'mp4-muxer.js', 'service-worker.js', 'recorder.js']) {
     assert.ok(readme.includes(file), `README does not mention ${file}`);
   }
+  assert.ok(/manifest/i.test(readme), 'README must mention the manifest');
+  assert.ok(readme.includes('src/studio/'), 'README must point at the Studio source');
+
   // The docs must name a working command, not a specific spelling of it.
   assert.ok(
     /node (?:scripts\/test\.mjs|--test tests\/)/.test(readme),
