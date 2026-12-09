@@ -1270,3 +1270,20 @@ kbd {
   align-self: center;
   border-style: dashed;
 }
+
+.shortcut-warning {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #fecdd3;
+  background: rgba(244, 63, 94, 0.14);
+  border: 1px solid rgba(244, 63, 94, 0.42);
+}
+
+:root[data-theme="light"] .shortcut-warning {
+  color: #9f1239;
+  background: #fff1f2;
+  border-color: #fda4af;
+}

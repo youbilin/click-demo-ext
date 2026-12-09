@@ -1,9 +1,10 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use image::{imageops::FilterType, ImageBuffer, ImageFormat, Rgba};
+use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ColorType, ImageBuffer, ImageFormat, Rgba};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 
 pub const DEFAULT_MAX_CAPTURE_WIDTH: u32 = 1920;
+pub const DEFAULT_JPEG_QUALITY: u8 = 86;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -138,6 +139,37 @@ pub fn encode_exact_rgba_to_webp_data_url(
         "data:image/webp;base64,{}",
         BASE64.encode(out.into_inner())
     ))
+}
+
+/// Encodes an RGBA buffer into compact lossy JPEG (`quality` 60..95).
+/// Compared to pure-Rust lossless WebP, q=86 JPEG is 60-80% smaller for desktop UI screenshots.
+pub fn encode_exact_rgba_to_jpeg_data_url(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+) -> Result<String, String> {
+    let expected = (width as usize) * (height as usize) * 4;
+    if rgba.len() != expected {
+        return Err("Invalid RGBA buffer size for JPEG encoding".to_string());
+    }
+    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let mut buf = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut buf, quality.clamp(50, 96));
+    encoder
+        .encode(&rgb, width, height, ColorType::Rgb8.into())
+        .map_err(|e| format!("Failed to encode JPEG frame: {e}"))?;
+    Ok(format!("data:image/jpeg;base64,{}", BASE64.encode(buf)))
+}
+
+/// Default compact frame encoder used by desktop recording and OCR write-back.
+pub fn encode_rgba_for_storage(rgba: &[u8], width: u32, height: u32) -> Result<String, String> {
+    encode_exact_rgba_to_jpeg_data_url(rgba, width, height, DEFAULT_JPEG_QUALITY)
 }
 
 #[cfg(target_os = "windows")]
@@ -713,5 +745,39 @@ mod tests {
             .unwrap();
         assert_eq!(&decoded[0..4], b"RIFF");
         assert_eq!(&decoded[8..12], b"WEBP");
+    }
+
+    #[test]
+    fn encodes_rgba_to_compact_jpeg_smaller_than_lossless_webp() {
+        let w = 160u32;
+        let h = 120u32;
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        let mut seed = 0x1234_5678u32;
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let jitter = ((seed >> 24) & 0x3f) as u8;
+                rgba.push(((x as u8).wrapping_add(jitter)) as u8);
+                rgba.push(((y as u8).wrapping_add(jitter.wrapping_mul(2))) as u8);
+                rgba.push((((x + y) as u8).wrapping_add(jitter)) as u8);
+                rgba.push(255);
+            }
+        }
+        let jpg_url = encode_rgba_for_storage(&rgba, w, h).unwrap();
+        let webp_url = encode_exact_rgba_to_webp_data_url(&rgba, w, h).unwrap();
+        assert!(jpg_url.starts_with("data:image/jpeg;base64,"));
+        let decoded = BASE64
+            .decode(jpg_url.strip_prefix("data:image/jpeg;base64,").unwrap())
+            .unwrap();
+        assert_eq!(&decoded[0..2], &[0xFF, 0xD8]);
+        let roundtrip = image::load_from_memory(&decoded).unwrap();
+        assert_eq!(roundtrip.width(), w);
+        assert_eq!(roundtrip.height(), h);
+        assert!(
+            jpg_url.len() < webp_url.len(),
+            "expected compact JPEG ({}) to be smaller than lossless WebP ({})",
+            jpg_url.len(),
+            webp_url.len()
+        );
     }
 }

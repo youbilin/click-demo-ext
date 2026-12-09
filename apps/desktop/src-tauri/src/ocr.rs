@@ -1,4 +1,4 @@
-use crate::capture::encode_exact_rgba_to_webp_data_url;
+use crate::capture::encode_rgba_for_storage;
 use crate::AppState;
 use crossbeam_channel::{bounded, Sender};
 use regex::Regex;
@@ -391,25 +391,43 @@ struct OcrJob {
     app: AppHandle,
     session_id: String,
     step_id: String,
-    rgba: Vec<u8>,
-    width: u32,
-    height: u32,
 }
 
 static OCR_TX: OnceLock<Sender<OcrJob>> = OnceLock::new();
 
 fn spawn_ocr_worker() -> Sender<OcrJob> {
-    let (tx, rx) = bounded::<OcrJob>(32);
+    let (tx, rx) = bounded::<OcrJob>(64);
     let _ = thread::Builder::new()
         .name("clickvideo-ocr-worker".to_string())
         .spawn(move || {
-            while let Ok(mut job) = rx.recv() {
-                let ocr_lines = run_windows_ocr(&job.rgba, job.width, job.height).unwrap_or_default();
-                let regions = detect_pii_regions_from_ocr(&ocr_lines, job.width, job.height);
+            while let Ok(job) = rx.recv() {
+                // Load compressed image bytes lazily from disk so queued jobs hold ~0 RAM.
+                let frame_bytes = {
+                    let state = job.app.state::<AppState>();
+                    state
+                        .workspace
+                        .lock()
+                        .ok()
+                        .and_then(|ws| ws.get_frame_raw_bytes(&job.session_id, &job.step_id).ok())
+                        .flatten()
+                        .map(|(_, bytes)| bytes)
+                };
+                let Some(bytes) = frame_bytes else {
+                    continue;
+                };
+                let Ok(decoded) = image::load_from_memory(&bytes) else {
+                    continue;
+                };
+                let rgba_img = decoded.to_rgba8();
+                let (width, height) = rgba_img.dimensions();
+                let mut rgba = rgba_img.into_raw();
+
+                let ocr_lines = run_windows_ocr(&rgba, width, height).unwrap_or_default();
+                let regions = detect_pii_regions_from_ocr(&ocr_lines, width, height);
 
                 let new_data_url = if !regions.is_empty() {
-                    blur_rgba_regions_in_place(&mut job.rgba, job.width, job.height, &regions);
-                    encode_exact_rgba_to_webp_data_url(&job.rgba, job.width, job.height).ok()
+                    blur_rgba_regions_in_place(&mut rgba, width, height, &regions);
+                    encode_rgba_for_storage(&rgba, width, height).ok()
                 } else {
                     None
                 };
@@ -476,23 +494,14 @@ fn spawn_ocr_worker() -> Sender<OcrJob> {
     tx
 }
 
-/// Enqueues a captured step frame onto the serial background OCR PII scanner.
-pub fn enqueue_step_ocr(
-    app: AppHandle,
-    session_id: String,
-    step_id: String,
-    rgba: Vec<u8>,
-    width: u32,
-    height: u32,
-) {
+/// Enqueues a lightweight `(session_id, step_id)` reference onto the serial
+/// background OCR PII scanner (zero large RGBA buffers retained in memory).
+pub fn enqueue_step_ocr(app: AppHandle, session_id: String, step_id: String) {
     let tx = OCR_TX.get_or_init(spawn_ocr_worker);
     let _ = tx.try_send(OcrJob {
         app,
         session_id,
         step_id,
-        rgba,
-        width,
-        height,
     });
 }
 

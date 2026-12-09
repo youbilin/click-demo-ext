@@ -1,5 +1,5 @@
 use crate::capture::{
-    capture_rect_rgba_scaled, encode_exact_rgba_to_webp_data_url, get_cursor_position,
+    capture_rect_rgba_scaled, encode_rgba_for_storage, get_cursor_position,
     get_window_rect_live, window_info_at_point, PhysicalRect, DEFAULT_MAX_CAPTURE_WIDTH,
 };
 use crate::input_hook::{now_millis, InputHookHandle, MouseButtonKind, RawInputEvent};
@@ -372,7 +372,7 @@ fn run_capture_worker(
                 else {
                     continue;
                 };
-                let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h) else {
+                let Ok(data_url) = encode_rgba_for_storage(&rgba, out_w, out_h) else {
                     continue;
                 };
                 let idx = step_count_atomic.load(Ordering::SeqCst);
@@ -446,14 +446,7 @@ fn run_capture_worker(
                     step_count_atomic.store(new_count, Ordering::SeqCst);
                     last_click = None;
                     if auto_redact {
-                        enqueue_step_ocr(
-                            app.clone(),
-                            session_id.clone(),
-                            step_id,
-                            rgba,
-                            out_w,
-                            out_h,
-                        );
+                        enqueue_step_ocr(app.clone(), session_id.clone(), step_id);
                     }
                     let _ = app.emit(
                         "clickdemo://step-captured",
@@ -591,7 +584,7 @@ fn run_capture_worker(
                             }
                         }
 
-                        let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h)
+                        let Ok(data_url) = encode_rgba_for_storage(&rgba, out_w, out_h)
                         else {
                             continue;
                         };
@@ -711,14 +704,7 @@ fn run_capture_worker(
                                 last_click = None;
                             }
                             if auto_redact {
-                                enqueue_step_ocr(
-                                    app.clone(),
-                                    session_id.clone(),
-                                    step_id,
-                                    rgba,
-                                    out_w,
-                                    out_h,
-                                );
+                                enqueue_step_ocr(app.clone(), session_id.clone(), step_id);
                             }
                             let _ = app.emit(
                                 "clickdemo://step-captured",
@@ -751,7 +737,7 @@ fn run_capture_worker(
                         else {
                             continue;
                         };
-                        let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h)
+                        let Ok(data_url) = encode_rgba_for_storage(&rgba, out_w, out_h)
                         else {
                             continue;
                         };
@@ -843,14 +829,7 @@ fn run_capture_worker(
                             step_count_atomic.store(new_count, Ordering::SeqCst);
                             last_click = None;
                             if auto_redact {
-                                enqueue_step_ocr(
-                                    app.clone(),
-                                    session_id.clone(),
-                                    step_id,
-                                    rgba,
-                                    out_w,
-                                    out_h,
-                                );
+                                enqueue_step_ocr(app.clone(), session_id.clone(), step_id);
                             }
                             let _ = app.emit(
                                 "clickdemo://step-captured",
@@ -881,7 +860,7 @@ fn run_capture_worker(
                         else {
                             continue;
                         };
-                        let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h)
+                        let Ok(data_url) = encode_rgba_for_storage(&rgba, out_w, out_h)
                         else {
                             continue;
                         };
@@ -973,14 +952,7 @@ fn run_capture_worker(
                             step_count_atomic.store(new_count, Ordering::SeqCst);
                             last_click = None;
                             if auto_redact {
-                                enqueue_step_ocr(
-                                    app.clone(),
-                                    session_id.clone(),
-                                    step_id,
-                                    rgba,
-                                    out_w,
-                                    out_h,
-                                );
+                                enqueue_step_ocr(app.clone(), session_id.clone(), step_id);
                             }
                             let _ = app.emit(
                                 "clickdemo://step-captured",

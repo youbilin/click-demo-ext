@@ -587,6 +587,73 @@ impl WorkspaceStore {
         Ok(out)
     }
 
+    /// Returns lightweight custom-protocol frame URLs (`http://clickvideo.localhost/frame/<sid>/<step>?v=<mtime>`)
+    /// so Studio can load frames lazily with zero Base64 JSON IPC overhead.
+    pub fn get_session_frame_urls(
+        &self,
+        session_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let mut out = std::collections::BTreeMap::new();
+        let clean_sid = sanitize_id_segment(session_id)?;
+        let Some(project_dir) = self.find_project_dir_by_session_id(&clean_sid)? else {
+            return Ok(out);
+        };
+        let frames_dir = project_dir.join("frames");
+        if !frames_dir.is_dir() {
+            return Ok(out);
+        }
+        for entry in fs::read_dir(&frames_dir).map_err(|e| format!("Failed to read frames: {e}"))? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if mime_for_path(&path).is_none() {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let ver = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            out.insert(
+                stem.to_string(),
+                format!("http://clickvideo.localhost/frame/{clean_sid}/{stem}?v={ver}"),
+            );
+        }
+        Ok(out)
+    }
+
+    /// Reads raw binary image bytes and MIME type for a specific `(session_id, step_id)` frame.
+    pub fn get_frame_raw_bytes(
+        &self,
+        session_id: &str,
+        step_id: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
+        let clean_sid = sanitize_id_segment(session_id)?;
+        let clean_step = sanitize_id_segment(step_id)?;
+        let Some(project_dir) = self.find_project_dir_by_session_id(&clean_sid)? else {
+            return Ok(None);
+        };
+        let frames_dir = project_dir.join("frames");
+        if !frames_dir.is_dir() {
+            return Ok(None);
+        }
+        for (ext, mime) in IMAGE_EXTENSIONS {
+            let candidate = frames_dir.join(format!("{clean_step}.{ext}"));
+            if candidate.is_file() {
+                let bytes =
+                    fs::read(&candidate).map_err(|e| format!("Failed to read frame bytes: {e}"))?;
+                return Ok(Some(((*mime).to_string(), bytes)));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn get_frame(&self, frame_id: &str) -> Result<Option<FrameRecord>, String> {
         let clean_id = sanitize_id_segment(frame_id)?;
         let ws = self.workspace_path();
@@ -923,6 +990,39 @@ mod tests {
         assert_eq!(updated_cfg.record_shortcut, "Ctrl+Shift+9");
         assert_eq!(store.list_sessions().unwrap().len(), 0);
         assert!(ws_b.is_dir());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn exposes_custom_protocol_frame_urls_and_raw_bytes_without_base64_ipc() {
+        let root = make_temp_root("proto");
+        let ws = root.join("ClickVideo");
+        let store = WorkspaceStore::new_with_paths(root.join("cfg.json"), ws).unwrap();
+
+        let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        store
+            .save_session(json!({
+                "id": "sess_proto",
+                "title": "Proto Test",
+                "updatedAt": 1,
+                "steps": [{ "id": "step_1", "label": "Click" }]
+            }))
+            .unwrap();
+        store
+            .save_frame("sess_proto", "step_1", tiny_png, None)
+            .unwrap();
+
+        let urls = store.get_session_frame_urls("sess_proto").unwrap();
+        let url = urls.get("step_1").unwrap();
+        assert!(url.starts_with("http://clickvideo.localhost/frame/sess_proto/step_1?v="));
+
+        let (mime, raw) = store
+            .get_frame_raw_bytes("sess_proto", "step_1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(&raw[0..4], &[0x89, b'P', b'N', b'G']);
 
         let _ = fs::remove_dir_all(root);
     }

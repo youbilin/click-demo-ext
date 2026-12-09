@@ -192,6 +192,7 @@ const el = {
   dsCloseTray: $('ds-close-tray'),
   dsAutostart: $('ds-autostart'),
   dsShortcut: $('ds-shortcut'),
+  dsShortcutWarning: $('ds-shortcut-warning'),
   welcomeNote: document.querySelector('#welcome [data-i18n="welcomeNote"]'),
   welcomeExtension: $('welcome-extension'),
   welcomeDesktop: $('welcome-desktop'),
@@ -400,6 +401,9 @@ function formatDuration(ms) {
 function loadImage(url) {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    if (typeof url === 'string' && !/^data:/i.test(url)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('image decode failed'));
     img.src = url;
@@ -585,7 +589,7 @@ async function applySnapshot(snap) {
   state.dirty = true;
   // Re-save any frame restored by undo if it was deleted from IndexedDB.
   for (const step of state.session.steps || []) {
-    if (state.frames[step.id] && !step.frameId) {
+    if (typeof state.frames[step.id] === 'string' && state.frames[step.id].startsWith('data:') && !step.frameId) {
       const saved = await api.send('SAVE_FRAME', {
         sessionId: state.session.id,
         stepId: step.id,
@@ -2912,12 +2916,21 @@ document.addEventListener('visibilitychange', () => {
 
 /* ------------------------- desktop workspace modal ------------------------- */
 
-function fillDesktopConfigForm(cfg) {
+function fillDesktopConfigForm(cfg, warnings = []) {
   if (!cfg) return;
   if (el.dsWorkspaceDir) el.dsWorkspaceDir.value = cfg.workspaceDir || '';
   if (el.dsCloseTray) el.dsCloseTray.checked = cfg.closeToTray !== false;
   if (el.dsAutostart) el.dsAutostart.checked = Boolean(cfg.autostart);
   if (el.dsShortcut) el.dsShortcut.value = cfg.recordShortcut || 'Alt+Shift+R';
+  if (el.dsShortcutWarning) {
+    if (Array.isArray(warnings) && warnings.length) {
+      el.dsShortcutWarning.hidden = false;
+      el.dsShortcutWarning.textContent = tr('shortcutConflictBanner', { list: warnings.join(' · ') });
+    } else {
+      el.dsShortcutWarning.hidden = true;
+      el.dsShortcutWarning.textContent = '';
+    }
+  }
 }
 
 async function openDesktopSettingsModal() {
@@ -2927,7 +2940,7 @@ async function openDesktopSettingsModal() {
     toast(res?.message || 'Could not load desktop settings.', 'error');
     return;
   }
-  fillDesktopConfigForm(res.config);
+  fillDesktopConfigForm(res.config, res.shortcutWarnings || []);
   el.desktopModal.hidden = false;
 }
 
@@ -3070,6 +3083,9 @@ async function boot() {
   if (!ping.ok) {
     toast(tr('popupHintWorkerDown'), 'error', 5000);
   } else {
+    if (Array.isArray(ping.shortcutWarnings) && ping.shortcutWarnings.length) {
+      toast(tr('toastShortcutConflict', { list: ping.shortcutWarnings.join(' · ') }), 'error', 6500);
+    }
     const settingsRes = await api.send('GET_SETTINGS');
     if (settingsRes?.ok && settingsRes.settings?.lang) {
       applyStudioLang(settingsRes.settings.lang);

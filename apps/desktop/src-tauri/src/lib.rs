@@ -28,24 +28,36 @@ pub struct AppState {
     pub recording: RecordingController,
     pub is_quitting: AtomicBool,
     pub tray_items: Mutex<Option<TrayMenuHandles>>,
+    pub shortcut_warnings: Mutex<Vec<String>>,
 }
 
 #[tauri::command]
 fn desktop_ping(state: State<'_, AppState>) -> Value {
     let config = state.workspace.lock().map(|ws| ws.config()).ok();
+    let warnings = state
+        .shortcut_warnings
+        .lock()
+        .map(|w| w.clone())
+        .unwrap_or_default();
     json!({
         "ok": true,
         "desktop": true,
         "brand": "ClickVideo",
         "platform": std::env::consts::OS,
         "config": config,
+        "shortcutWarnings": warnings,
     })
 }
 
 #[tauri::command]
 fn desktop_get_config(state: State<'_, AppState>) -> Value {
+    let warnings = state
+        .shortcut_warnings
+        .lock()
+        .map(|w| w.clone())
+        .unwrap_or_default();
     match state.workspace.lock() {
-        Ok(ws) => json!({ "ok": true, "config": ws.config() }),
+        Ok(ws) => json!({ "ok": true, "config": ws.config(), "shortcutWarnings": warnings }),
         Err(e) => json!({ "ok": false, "reason": "lock_error", "message": e.to_string() }),
     }
 }
@@ -71,6 +83,9 @@ fn desktop_set_config(
         if let Err(err) = reregister_shortcut(&app, &prev.record_shortcut, next_shortcut) {
             return json!({ "ok": false, "reason": "shortcut_error", "message": err });
         }
+        if let Ok(mut w) = state.shortcut_warnings.lock() {
+            w.retain(|msg| !msg.contains(&prev.record_shortcut));
+        }
     }
 
     if let Some(ref next_cap_shortcut) = patch.capture_result_shortcut {
@@ -78,6 +93,9 @@ fn desktop_set_config(
             reregister_shortcut(&app, &prev.capture_result_shortcut, next_cap_shortcut)
         {
             return json!({ "ok": false, "reason": "shortcut_error", "message": err });
+        }
+        if let Ok(mut w) = state.shortcut_warnings.lock() {
+            w.retain(|msg| !msg.contains(&prev.capture_result_shortcut));
         }
     }
 
@@ -464,6 +482,19 @@ fn workspace_get_session_frames(state: State<'_, AppState>, id: String) -> Value
 }
 
 #[tauri::command]
+fn workspace_get_session_frame_urls(state: State<'_, AppState>, id: String) -> Value {
+    match state
+        .workspace
+        .lock()
+        .and_then(|ws| Ok(ws.get_session_frame_urls(&id)))
+    {
+        Ok(Ok(frames)) => json!({ "ok": true, "frames": frames }),
+        Ok(Err(err)) => json!({ "ok": false, "reason": "fs_error", "message": err }),
+        Err(e) => json!({ "ok": false, "reason": "lock_error", "message": e.to_string() }),
+    }
+}
+
+#[tauri::command]
 fn workspace_get_frame(state: State<'_, AppState>, id: String) -> Value {
     match state.workspace.lock().and_then(|ws| Ok(ws.get_frame(&id))) {
         Ok(Ok(Some(frame))) => json!({ "ok": true, "frame": frame }),
@@ -565,6 +596,37 @@ pub fn run() {
     let initial_config = store.config();
 
     tauri::Builder::default()
+        .register_uri_scheme_protocol("clickvideo", |ctx, request| {
+            let path = request.uri().path();
+            let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+            if segments.len() == 3 && segments[0] == "frame" {
+                let sid = segments[1];
+                let step_id = segments[2];
+                let state = ctx.app_handle().state::<AppState>();
+                let found = state
+                    .workspace
+                    .lock()
+                    .ok()
+                    .and_then(|ws| ws.get_frame_raw_bytes(sid, step_id).ok())
+                    .flatten();
+                if let Some((mime, bytes)) = found {
+                    if let Ok(resp) = tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", mime)
+                        .header("Access-Control-Allow-Origin", "*")
+                        .header("Cache-Control", "no-store")
+                        .body(bytes)
+                    {
+                        return resp;
+                    }
+                }
+            }
+            tauri::http::Response::builder()
+                .status(404)
+                .header("Access-Control-Allow-Origin", "*")
+                .body(Vec::new())
+                .unwrap()
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
@@ -614,6 +676,7 @@ pub fn run() {
             recording: RecordingController::default(),
             is_quitting: AtomicBool::new(false),
             tray_items: Mutex::new(None),
+            shortcut_warnings: Mutex::new(Vec::new()),
         })
         .setup(move |app| {
             let handle = app.handle();
@@ -621,11 +684,19 @@ pub fn run() {
             if let Ok(mut guard) = app.state::<AppState>().tray_items.lock() {
                 *guard = Some(tray_handles);
             }
+            let mut warnings = Vec::new();
             if let Err(err) = register_shortcut(handle, &initial_config.record_shortcut) {
                 eprintln!("[ClickVideo] record shortcut warning: {err}");
+                warnings.push(format!("{} ({err})", initial_config.record_shortcut));
             }
             if let Err(err) = register_shortcut(handle, &initial_config.capture_result_shortcut) {
                 eprintln!("[ClickVideo] result shortcut warning: {err}");
+                warnings.push(format!("{} ({err})", initial_config.capture_result_shortcut));
+            }
+            if !warnings.is_empty() {
+                if let Ok(mut guard) = app.state::<AppState>().shortcut_warnings.lock() {
+                    *guard = warnings;
+                }
             }
             Ok(())
         })
@@ -677,6 +748,7 @@ pub fn run() {
             workspace_storage_usage,
             workspace_get_session,
             workspace_get_session_frames,
+            workspace_get_session_frame_urls,
             workspace_get_frame,
             workspace_save_session,
             workspace_delete_session,

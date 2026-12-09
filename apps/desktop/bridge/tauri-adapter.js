@@ -194,8 +194,14 @@ export function createTauriAdapter({ invoke, listen } = {}) {
             return await call('workspace_storage_usage');
           case 'GET_SESSION':
             return await call('workspace_get_session', { id: extra.id });
-          case 'GET_SESSION_FRAMES':
+          case 'GET_SESSION_FRAMES': {
+            const useProtocol = typeof window !== 'undefined' && Boolean(window.__TAURI__) && !invoke;
+            if (useProtocol) {
+              const protoRes = await call('workspace_get_session_frame_urls', { id: extra.id });
+              if (protoRes?.ok && protoRes.frames) return protoRes;
+            }
             return await call('workspace_get_session_frames', { id: extra.id });
+          }
           case 'GET_FRAME':
             return await call('workspace_get_frame', { id: extra.id });
           case 'SAVE_SESSION':

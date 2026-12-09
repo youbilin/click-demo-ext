@@ -274,6 +274,8 @@ export const MESSAGES = {
     toastRecordingComplete: 'Recording saved ({n} step{s}) — ready to edit and export.',
     toastRecordingEmpty: 'No steps were captured — empty recording discarded.',
     toastOcrUpdated: 'Background OCR auto-redacted {n} sensitive region(s).',
+    toastShortcutConflict: 'Global shortcut conflict: {list}. Change it in Workspace settings.',
+    shortcutConflictBanner: '⚠ Shortcut occupied by another app: {list}. Enter a new shortcut and click Save.',
 
     // Theme, Views, Vector Annotations & Blog Trio
     themeToggleTitle: 'Switch theme (System / Light / Dark)',
@@ -583,6 +585,8 @@ export const MESSAGES = {
     toastRecordingComplete: '录制完成，已保存 {n} 步 — 可直接回放、标注与导出。',
     toastRecordingEmpty: '未捕获到操作步骤，已自动清理空录制。',
     toastOcrUpdated: '后台离线 OCR 已自动打码 {n} 处敏感信息。',
+    toastShortcutConflict: '全局快捷键被其他软件占用：{list}，可在右上角「工作区设置」一键改键。',
+    shortcutConflictBanner: '⚠ 快捷键被其他程序占用：{list}。请修改为其他组合键后保存。',
 
     // Theme, Views, Vector Annotations & Blog Trio
     themeToggleTitle: '切换浅色 / 深色 / 跟随系统主题',
