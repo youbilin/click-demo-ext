@@ -116,6 +116,7 @@ pub struct RecordingSnapshot {
     pub max_steps: usize,
     pub capture_mode: Option<String>,
     pub message: String,
+    pub can_retry: bool,
 }
 
 impl Default for RecordingSnapshot {
@@ -129,6 +130,7 @@ impl Default for RecordingSnapshot {
             max_steps: MAX_STEPS,
             capture_mode: None,
             message: String::new(),
+            can_retry: false,
         }
     }
 }
@@ -137,7 +139,15 @@ enum WorkerMsg {
     Input(RawInputEvent),
     CaptureResult,
     UndoLast,
+    RetrySave,
     Stop,
+}
+
+#[derive(Clone)]
+enum PendingSave {
+    Capture { step: Value, data_url: String, width: u32, height: u32 },
+    DoubleClick(usize),
+    Undo,
 }
 
 struct ActiveRecording {
@@ -182,12 +192,16 @@ pub fn frame_fingerprint(rgba: &[u8], width: u32, height: u32) -> u64 {
 
 pub struct RecordingController {
     active: Mutex<Option<ActiveRecording>>,
+    pending_save: Mutex<Option<PendingSave>>,
+    storage_error: Mutex<String>,
 }
 
 impl Default for RecordingController {
     fn default() -> Self {
         Self {
             active: Mutex::new(None),
+            pending_save: Mutex::new(None),
+            storage_error: Mutex::new(String::new()),
         }
     }
 }
@@ -287,117 +301,78 @@ fn persist_appended_step(
     step: Value,
     out_w: u32,
     out_h: u32,
+    data_url: &str,
 ) -> Option<(usize, usize)> {
-    let state = app.state::<AppState>();
-    let Ok(ws) = state.workspace.lock() else {
-        return None;
-    };
-    let mut latest = ws
-        .get_session(session_id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| fallback_session.clone());
-    let pushed = if let Some(steps) = latest.get_mut("steps").and_then(Value::as_array_mut) {
-        let step_index = steps.len();
-        steps.push(step);
-        Some((step_index, steps.len()))
-    } else {
-        None
-    };
-    if let Some((step_index, new_count)) = pushed {
-        latest["viewport"] = json!({ "width": out_w, "height": out_h });
-        latest["updatedAt"] = json!(now_millis());
-        let _ = ws.save_session(latest.clone());
-        *fallback_session = latest;
-        Some((step_index, new_count))
-    } else {
-        None
+    let result = (|| -> Result<(Value, usize, usize), String> {
+        let state = app.state::<AppState>();
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        ws.save_capture_step(session_id, step.clone(), data_url, out_w, out_h)
+    })();
+    match result {
+        Ok((saved, index, count)) => { *fallback_session = saved; Some((index, count)) }
+        Err(error) => {
+            app.state::<AppState>().recording.save_failed(app, PendingSave::Capture {
+                step, data_url: data_url.to_string(), width: out_w, height: out_h,
+            }, error);
+            None
+        }
     }
 }
 
 fn persist_double_click_merge(
-    app: &AppHandle,
-    session_id: &str,
-    fallback_session: &mut Value,
-    step_index: usize,
+    app: &AppHandle, session_id: &str, fallback_session: &mut Value, step_index: usize,
 ) -> Option<(usize, String)> {
-    let state = app.state::<AppState>();
-    let Ok(ws) = state.workspace.lock() else {
-        return None;
-    };
-    let mut latest = ws
-        .get_session(session_id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| fallback_session.clone());
-    let merged_info = if let Some(steps) = latest.get_mut("steps").and_then(Value::as_array_mut) {
-        if let Some(prev_step) = steps.get_mut(step_index) {
-            let app_name = prev_step
-                .pointer("/desktop/appName")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let ctrl_name = prev_step
-                .pointer("/desktop/controlName")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let new_label = build_step_label(
-                "double-click",
-                &app_name,
-                ctrl_name.as_deref(),
-                None,
-            );
-            prev_step["kind"] = json!("double-click");
-            prev_step["label"] = json!(new_label);
-            Some((steps.len(), new_label))
-        } else {
+    let result = (|| -> Result<(Value, usize, String), String> {
+        let state = app.state::<AppState>();
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        let mut latest = ws.get_session(session_id)?.ok_or("Recording project is missing")?;
+        let steps = latest.get_mut("steps").and_then(Value::as_array_mut).ok_or("Recording is missing steps")?;
+        let prev = steps.get_mut(step_index).ok_or("Previous click is missing")?;
+        let app_name = prev.pointer("/desktop/appName").and_then(Value::as_str).unwrap_or("");
+        let control = prev.pointer("/desktop/controlName").and_then(Value::as_str);
+        let label = build_step_label("double-click", app_name, control, None);
+        prev["kind"] = json!("double-click");
+        prev["label"] = json!(label);
+        let count = steps.len();
+        latest["updatedAt"] = json!(now_millis());
+        let saved = ws.save_session(latest)?;
+        Ok((saved, count, label))
+    })();
+    match result {
+        Ok((saved, count, label)) => { *fallback_session = saved; Some((count, label)) }
+        Err(error) => {
+            app.state::<AppState>().recording.save_failed(app, PendingSave::DoubleClick(step_index), error);
             None
         }
-    } else {
-        None
-    };
-    if let Some((total_steps, new_label)) = merged_info {
-        latest["updatedAt"] = json!(now_millis());
-        let _ = ws.save_session(latest.clone());
-        *fallback_session = latest;
-        Some((total_steps, new_label))
-    } else {
-        None
     }
 }
 
-fn persist_undo_last_step(
-    app: &AppHandle,
-    session_id: &str,
-    fallback_session: &mut Value,
-) -> Option<usize> {
-    let state = app.state::<AppState>();
-    let Ok(ws) = state.workspace.lock() else {
-        return None;
-    };
-    let mut latest = ws
-        .get_session(session_id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| fallback_session.clone());
-    let popped = latest
-        .get_mut("steps")
-        .and_then(Value::as_array_mut)
-        .and_then(|steps| steps.pop().map(|removed| (removed, steps.len())));
-    let Some((removed_step, new_count)) = popped else {
-        return None;
-    };
-    if let Some(step_id) = removed_step.get("id").and_then(Value::as_str) {
-        let frame_id = removed_step
-            .get("frameId")
-            .and_then(Value::as_str)
-            .unwrap_or(step_id);
-        let _ = ws.delete_frame(frame_id, Some(session_id), Some(step_id));
+fn persist_undo_last_step(app: &AppHandle, session_id: &str, fallback_session: &mut Value) -> Option<usize> {
+    let result = (|| -> Result<Option<(Value, usize)>, String> {
+        let state = app.state::<AppState>();
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        let mut latest = ws.get_session(session_id)?.ok_or("Recording project is missing")?;
+        let steps = latest.get_mut("steps").and_then(Value::as_array_mut).ok_or("Recording is missing steps")?;
+        let Some(removed) = steps.pop() else { return Ok(None) };
+        let count = steps.len();
+        latest["updatedAt"] = json!(now_millis());
+        // Commit metadata before deleting the now-unreferenced image.
+        let saved = ws.save_session(latest)?;
+        if let Some(step_id) = removed["id"].as_str() {
+            if let Err(error) = ws.delete_frame(step_id, Some(session_id), Some(step_id)) {
+                eprintln!("[storage] Deferred orphan cleanup: {error}");
+            }
+        }
+        Ok(Some((saved, count)))
+    })();
+    match result {
+        Ok(Some((saved, count))) => { *fallback_session = saved; Some(count) }
+        Ok(None) => None,
+        Err(error) => {
+            app.state::<AppState>().recording.save_failed(app, PendingSave::Undo, error);
+            None
+        }
     }
-    latest["updatedAt"] = json!(now_millis());
-    let _ = ws.save_session(latest.clone());
-    *fallback_session = latest;
-    Some(new_count)
 }
 
 fn is_double_click(prev: &LastClick, x: i32, y: i32, ts: u64) -> bool {
@@ -419,8 +394,34 @@ fn run_capture_worker(
     let mut last_click: Option<LastClick> = None;
 
     while let Ok(msg) = rx.recv() {
+        if !matches!(&msg, WorkerMsg::Stop | WorkerMsg::RetrySave)
+            && app.state::<AppState>().recording.has_pending_save() { continue; }
         match msg {
             WorkerMsg::Stop => break,
+            WorkerMsg::RetrySave => {
+                let pending = app.state::<AppState>().recording.pending_save.lock().ok().and_then(|mut p| p.take());
+                let count = match pending {
+                    Some(PendingSave::Capture { step, data_url, width, height }) => {
+                        let step_id = step["id"].as_str().unwrap_or("").to_string();
+                        let needs_ocr = step["ocrStatus"].as_str() == Some("pending");
+                        let saved = persist_appended_step(&app, &session_id, &mut session, step, width, height, &data_url);
+                        if saved.is_some() && needs_ocr { enqueue_step_ocr(app.clone(), session_id.clone(), step_id); }
+                        saved.map(|(_, count)| count)
+                    }
+                    Some(PendingSave::DoubleClick(index)) => persist_double_click_merge(&app, &session_id, &mut session, index).map(|(count, _)| count),
+                    Some(PendingSave::Undo) => persist_undo_last_step(&app, &session_id, &mut session),
+                    None => None,
+                };
+                if let Some(count) = count {
+                    step_count_atomic.store(count, Ordering::SeqCst);
+                    last_click = None;
+                    let controller = &app.state::<AppState>().recording;
+                    if let Ok(mut error) = controller.storage_error.lock() { error.clear(); }
+                    paused.store(false, Ordering::SeqCst);
+                    let _ = app.emit("clickdemo://step-captured", json!({ "sessionId": session_id, "stepCount": count, "retried": true }));
+                    let _ = app.emit("clickdemo://recording-status", controller.snapshot());
+                }
+            },
             WorkerMsg::UndoLast => {
                 if let Some(new_count) = persist_undo_last_step(&app, &session_id, &mut session) {
                     step_count_atomic.store(new_count, Ordering::SeqCst);
@@ -459,16 +460,7 @@ fn run_capture_worker(
                 let idx = step_count_atomic.load(Ordering::SeqCst);
                 let step_id = make_id("step", idx + 1);
                 let auto_redact = read_auto_redact_enabled(&app);
-                let saved_frame_id = {
-                    let state = app.state::<AppState>();
-                    let Ok(ws) = state.workspace.lock() else {
-                        continue;
-                    };
-                    ws.save_frame(&session_id, &step_id, &data_url, None).ok()
-                };
-                let Some(frame_id) = saved_frame_id else {
-                    continue;
-                };
+                let frame_id = step_id.clone();
 
                 let (app_name, window_title) = match &target {
                     CaptureTarget::Window {
@@ -523,6 +515,7 @@ fn run_capture_worker(
                     step,
                     out_w,
                     out_h,
+                            &data_url,
                 ) {
                     step_count_atomic.store(new_count, Ordering::SeqCst);
                     last_click = None;
@@ -732,16 +725,7 @@ fn run_capture_worker(
                         let idx = step_count_atomic.load(Ordering::SeqCst);
                         let step_id = make_id("step", idx + 1);
 
-                        let saved_frame_id = {
-                            let state = app.state::<AppState>();
-                            let Ok(ws) = state.workspace.lock() else {
-                                continue;
-                            };
-                            ws.save_frame(&session_id, &step_id, &data_url, None).ok()
-                        };
-                        let Some(frame_id) = saved_frame_id else {
-                            continue;
-                        };
+                        let frame_id = step_id.clone();
 
                         let nrect_json = nrect.map(|r| {
                             json!({
@@ -807,6 +791,7 @@ fn run_capture_worker(
                             step,
                             out_w,
                             out_h,
+                            &data_url,
                         ) {
                             step_count_atomic.store(new_count, Ordering::SeqCst);
                             if button == MouseButtonKind::Left {
@@ -882,16 +867,7 @@ fn run_capture_worker(
                         let idx = step_count_atomic.load(Ordering::SeqCst);
                         let step_id = make_id("step", idx + 1);
                         let auto_redact = read_auto_redact_enabled(&app);
-                        let saved_frame_id = {
-                            let state = app.state::<AppState>();
-                            let Ok(ws) = state.workspace.lock() else {
-                                continue;
-                            };
-                            ws.save_frame(&session_id, &step_id, &data_url, None).ok()
-                        };
-                        let Some(frame_id) = saved_frame_id else {
-                            continue;
-                        };
+                        let frame_id = step_id.clone();
 
                         let step = json!({
                             "id": step_id,
@@ -942,6 +918,7 @@ fn run_capture_worker(
                             step,
                             out_w,
                             out_h,
+                            &data_url,
                         ) {
                             step_count_atomic.store(new_count, Ordering::SeqCst);
                             last_click = None;
@@ -1005,16 +982,7 @@ fn run_capture_worker(
                         let idx = step_count_atomic.load(Ordering::SeqCst);
                         let step_id = make_id("step", idx + 1);
                         let auto_redact = read_auto_redact_enabled(&app);
-                        let saved_frame_id = {
-                            let state = app.state::<AppState>();
-                            let Ok(ws) = state.workspace.lock() else {
-                                continue;
-                            };
-                            ws.save_frame(&session_id, &step_id, &data_url, None).ok()
-                        };
-                        let Some(frame_id) = saved_frame_id else {
-                            continue;
-                        };
+                        let frame_id = step_id.clone();
 
                         let step = json!({
                             "id": step_id,
@@ -1065,6 +1033,7 @@ fn run_capture_worker(
                             step,
                             out_w,
                             out_h,
+                            &data_url,
                         ) {
                             step_count_atomic.store(new_count, Ordering::SeqCst);
                             last_click = None;
@@ -1092,6 +1061,21 @@ fn run_capture_worker(
 }
 
 impl RecordingController {
+    fn has_pending_save(&self) -> bool {
+        self.pending_save.lock().map(|pending| pending.is_some()).unwrap_or(false)
+    }
+
+    fn save_failed(&self, app: &AppHandle, pending: PendingSave, error: String) {
+        if let Ok(mut value) = self.pending_save.lock() { *value = Some(pending); }
+        if let Ok(mut value) = self.storage_error.lock() { *value = format!("Save failed. Retry after freeing storage. {error}"); }
+        if let Ok(active) = self.active.lock() {
+            if let Some(active) = active.as_ref() { active.paused.store(true, Ordering::SeqCst); }
+        }
+        let snap = self.snapshot();
+        let _ = app.emit("clickdemo://recording-error", json!({ "message": snap.message, "retryable": true, "sessionId": snap.session_id }));
+        let _ = app.emit("clickdemo://recording-status", snap);
+    }
+
     pub fn is_recording(&self) -> bool {
         self.active
             .lock()
@@ -1118,7 +1102,8 @@ impl RecordingController {
                     step_count: act.step_count.load(Ordering::SeqCst),
                     max_steps: MAX_STEPS,
                     capture_mode: Some(act.capture_mode.clone()),
-                    message: String::new(),
+                    message: self.storage_error.lock().map(|error| error.clone()).unwrap_or_default(),
+                    can_retry: self.has_pending_save(),
                 }
             }
             None => RecordingSnapshot::default(),
@@ -1143,6 +1128,8 @@ impl RecordingController {
         }
 
         let now = now_millis();
+        if let Ok(mut pending) = self.pending_save.lock() { *pending = None; }
+        if let Ok(mut error) = self.storage_error.lock() { error.clear(); }
         let session_id = make_id("session", 1);
         let initial_session = json!({
             "id": session_id,
@@ -1155,6 +1142,7 @@ impl RecordingController {
             "director": Value::Null,
             "createdAt": now,
             "updatedAt": now,
+            "recordingState": "recording",
             "viewport": {
                 "width": initial_rect.width.min(DEFAULT_MAX_CAPTURE_WIDTH as i32),
                 "height": initial_rect.height,
@@ -1231,7 +1219,11 @@ impl RecordingController {
     pub fn set_paused(&self, app: &AppHandle, next_paused: bool) -> RecordingSnapshot {
         if let Ok(guard) = self.active.lock() {
             if let Some(act) = guard.as_ref() {
-                act.paused.store(next_paused, Ordering::SeqCst);
+                if !next_paused && self.has_pending_save() {
+                    let _ = act.worker_tx.try_send(WorkerMsg::RetrySave);
+                } else {
+                    act.paused.store(next_paused, Ordering::SeqCst);
+                }
             }
         }
         let snap = self.snapshot();
@@ -1274,6 +1266,7 @@ impl RecordingController {
         if let Some(hook) = active.hook.take() {
             hook.stop();
         }
+        if self.has_pending_save() { let _ = active.worker_tx.send(WorkerMsg::RetrySave); }
         let _ = active.worker_tx.send(WorkerMsg::Stop);
         let final_steps = active
             .worker_join
@@ -1282,10 +1275,20 @@ impl RecordingController {
             .unwrap_or_else(|| active.step_count.load(Ordering::SeqCst));
 
         let session_id = active.session_id.clone();
-        let discarded = final_steps == 0;
+        let pending = self.has_pending_save();
+        let discarded = final_steps == 0 && !pending;
         if discarded {
             if let Ok(ws) = app.state::<AppState>().workspace.lock() {
                 let _ = ws.delete_session(&session_id);
+            }
+        } else if !pending {
+            if let Ok(ws) = app.state::<AppState>().workspace.lock() {
+                if let Ok(Some(mut session)) = ws.get_session(&session_id) {
+                    session["recordingState"] = json!("complete");
+                    if let Err(error) = ws.save_session(session) {
+                        if let Ok(mut message) = self.storage_error.lock() { *message = error; }
+                    }
+                }
             }
         }
 
@@ -1300,7 +1303,10 @@ impl RecordingController {
             step_count: final_steps,
             max_steps: MAX_STEPS,
             capture_mode: Some(active.capture_mode),
-            message: if discarded {
+            can_retry: false,
+            message: if pending {
+                format!("Saved {final_steps} step(s). One step could not be saved. Review this project before continuing.")
+            } else if discarded {
                 "No steps captured — empty recording discarded.".to_string()
             } else {
                 format!("Saved {final_steps} step(s).")
@@ -1313,6 +1319,8 @@ impl RecordingController {
                 "sessionId": if discarded { Value::Null } else { json!(session_id) },
                 "stepCount": final_steps,
                 "discarded": discarded,
+                "pendingSave": pending,
+                "warning": if pending { self.storage_error.lock().map(|e| e.clone()).unwrap_or_default() } else { String::new() },
             }),
         );
         snap

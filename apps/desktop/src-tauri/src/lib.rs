@@ -34,6 +34,7 @@ pub struct AppState {
 #[tauri::command]
 fn desktop_ping(state: State<'_, AppState>) -> Value {
     let config = state.workspace.lock().map(|ws| ws.config()).ok();
+    let recovery = state.workspace.lock().map(|ws| ws.recovery_report()).ok();
     let warnings = state
         .shortcut_warnings
         .lock()
@@ -46,6 +47,7 @@ fn desktop_ping(state: State<'_, AppState>) -> Value {
         "platform": std::env::consts::OS,
         "config": config,
         "shortcutWarnings": warnings,
+        "recovery": recovery,
     })
 }
 
@@ -546,6 +548,17 @@ fn workspace_save_session(state: State<'_, AppState>, session: Value) -> Value {
 }
 
 #[tauri::command]
+fn workspace_cleanup_storage(state: State<'_, AppState>) -> Value {
+    match state.workspace.lock() {
+        Ok(ws) => match ws.cleanup_orphans() {
+            Ok(cleanup) => json!({ "ok": true, "cleanup": cleanup }),
+            Err(error) => json!({ "ok": false, "message": error }),
+        },
+        Err(error) => json!({ "ok": false, "message": error.to_string() }),
+    }
+}
+
+#[tauri::command]
 fn workspace_delete_session(state: State<'_, AppState>, id: String) -> Value {
     match state
         .workspace
@@ -778,6 +791,7 @@ pub fn run() {
             workspace_list_project_versions,
             workspace_commit_project,
             workspace_storage_usage,
+            workspace_cleanup_storage,
             workspace_get_session,
             workspace_get_session_frames,
             workspace_get_session_frame_urls,

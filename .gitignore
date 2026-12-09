@@ -19,3 +19,4 @@ dist/
 apps/extension/dist-unpacked/
 apps/desktop/dist-web/
 apps/desktop/src-tauri/target/
+.ace-tool/

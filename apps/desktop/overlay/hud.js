@@ -39,6 +39,8 @@ let lang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
 let paused = false;
 let stepCount = 0;
 let flashTimer = 0;
+let canRetry = false;
+let saveMessage = '';
 
 function applyLocale() {
   const c = COPY[lang] || COPY.en;
@@ -49,15 +51,18 @@ function applyLocale() {
 
 function render() {
   const c = COPY[lang] || COPY.en;
-  el.stepBadge.textContent = c.step(stepCount);
+  el.stepBadge.textContent = canRetry ? (lang === 'zh' ? '保存失败' : 'Save failed') : c.step(stepCount);
+  el.capsule.title = saveMessage;
   el.capsule.classList.toggle('is-paused', paused);
-  if (el.pauseLabel) el.pauseLabel.textContent = paused ? c.resume : c.pause;
+  if (el.pauseLabel) el.pauseLabel.textContent = canRetry ? (lang === 'zh' ? '重试保存' : 'Retry save') : paused ? c.resume : c.pause;
   if (el.pauseIcon) {
     el.pauseIcon.innerHTML = paused
       ? '<polygon points="6.5,4.5 16,10 6.5,15.5"/>'
       : '<rect x="5" y="4.5" width="3.2" height="11" rx="1"/><rect x="11.8" y="4.5" width="3.2" height="11" rx="1"/>';
   }
   if (el.undoBtn) el.undoBtn.disabled = stepCount <= 0;
+  if (el.snapBtn) el.snapBtn.disabled = canRetry;
+  if (el.undoBtn && canRetry) el.undoBtn.disabled = true;
 }
 
 function flashCapture() {
@@ -85,6 +90,8 @@ el.pauseBtn.addEventListener('click', async () => {
   const res = await invoke?.(cmd).catch(() => null);
   if (res?.ok && res.snapshot) {
     paused = Boolean(res.snapshot.paused);
+    canRetry = Boolean(res.snapshot.canRetry);
+    saveMessage = res.snapshot.message || '';
     stepCount = Number(res.snapshot.stepCount) || stepCount;
     render();
   }
@@ -105,6 +112,8 @@ async function boot() {
   applyLocale();
   if (statusRes?.ok && statusRes.snapshot) {
     paused = Boolean(statusRes.snapshot.paused);
+    canRetry = Boolean(statusRes.snapshot.canRetry);
+    saveMessage = statusRes.snapshot.message || '';
     stepCount = Number(statusRes.snapshot.stepCount) || 0;
   }
   render();
@@ -121,6 +130,8 @@ async function boot() {
   listen?.('clickdemo://recording-status', (event) => {
     const snap = event?.payload || {};
     paused = Boolean(snap.paused);
+    canRetry = Boolean(snap.canRetry);
+    saveMessage = snap.message || '';
     if (Number.isFinite(Number(snap.stepCount))) stepCount = Number(snap.stepCount);
     render();
   });

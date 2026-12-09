@@ -11,7 +11,7 @@
  * Local image renderer isolated in mcp/package.json. 100% local. Never writes non-JSON-RPC output to stdout.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
@@ -172,13 +172,31 @@ function loadProject(projectPath) {
     projectDir = dirname(abs);
   }
 
-  const raw = JSON.parse(readFileSync(sessionFile, 'utf8'));
+  const sourceText = readFileSync(sessionFile, 'utf8');
+  const raw = JSON.parse(sourceText);
   const session = sanitizeImportedSession(raw);
   session.director = normalizeDirector(session.director, { stageStyle: session.stageStyle });
   const frames = format === 'folder'
     ? readFolderFrames(projectDir, session)
     : (raw?.frames && typeof raw.frames === 'object' ? { ...raw.frames } : {});
-  return { abs: format === 'folder' ? projectDir : abs, format, projectDir, session, frames, versioned: isVersionedBundle(raw, session) };
+  return { abs: format === 'folder' ? projectDir : abs, format, projectDir, sessionFile, sourceText, session, frames, versioned: isVersionedBundle(raw, session) };
+}
+
+function atomicWrite(path, bytes) {
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
+  let fd;
+  try {
+    fd = openSync(temp, 'w');
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(temp, path);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    if (existsSync(temp)) rmSync(temp);
+  }
 }
 
 function saveProject(target, session, frames) {
@@ -191,11 +209,14 @@ function saveProject(target, session, frames) {
       }
     : target;
 
+  if (info.sourceText !== undefined && readFileSync(info.sessionFile, 'utf8') !== info.sourceText) {
+    throw new Error('The project changed on disk. Reopen it before saving.');
+  }
+
   if (session.revisionId && (info.format === 'folder' || info.versioned)) session = advanceProject({ ...session, updatedAt: Date.now() });
 
   if (info.format === 'folder') {
     mkdirSync(info.projectDir, { recursive: true });
-    writeFileSync(join(info.projectDir, 'session.json'), exportSessionJson(session), 'utf8');
     const framesDir = join(info.projectDir, 'frames');
     mkdirSync(framesDir, { recursive: true });
     for (const [key, dataUrl] of Object.entries(frames || {})) {
@@ -213,13 +234,16 @@ function saveProject(target, session, frames) {
           /* overwrite if existing file cannot be read */
         }
       }
-      writeFileSync(filePath, nextBytes);
+      atomicWrite(filePath, nextBytes);
     }
+    const sessionFile = join(info.projectDir, 'session.json');
+    if (existsSync(sessionFile)) atomicWrite(join(info.projectDir, 'session.previous.json'), readFileSync(sessionFile));
+    atomicWrite(sessionFile, exportSessionJson(session));
     return;
   }
 
   mkdirSync(dirname(info.abs), { recursive: true });
-  writeFileSync(info.abs, exportSessionJson(session, { frames, projectHistory: info.versioned }), 'utf8');
+  atomicWrite(info.abs, exportSessionJson(session, { frames, projectHistory: info.versioned }));
 }
 
 function findStepIndex(session, { stepIndex, stepId } = {}) {

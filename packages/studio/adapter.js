@@ -19,6 +19,7 @@ import {
   saveFrame,
   saveSession,
   storageUsage,
+  cleanupUnusedFrames,
 } from '../core/storage.js';
 
 const SETTINGS_STORAGE_KEY = 'clickdemo_settings';
@@ -201,6 +202,8 @@ export function createStandaloneWebAdapter(options = {}) {
           }
           case 'STORAGE_USAGE':
             return { ok: true, usage: await storageUsage() };
+          case 'CLEANUP_STORAGE':
+            return { ok: true, cleanup: await cleanupUnusedFrames() };
           case 'GET_SESSION': {
             const session = await loadSession(extra.id);
             if (!session) return { ok: false, reason: 'not_found' };
@@ -248,21 +251,7 @@ export function createStandaloneWebAdapter(options = {}) {
             return { ok: true };
           case 'IMPORT_BUNDLE': {
             const { session, frames } = parseImportedBundle(extra.bundle || {});
-            for (const step of session.steps) {
-              const dataUrl = frames[step.id];
-              if (!dataUrl) continue;
-              const mimeMatch = /^data:(image\/[a-z+]+);/i.exec(dataUrl);
-              const frameId = await saveFrame({
-                sessionId: session.id,
-                stepId: step.id,
-                dataUrl,
-                width: step.viewport?.width || session.viewport?.width || 1280,
-                height: step.viewport?.height || session.viewport?.height || 800,
-                mime: mimeMatch ? mimeMatch[1] : 'image/webp',
-              });
-              step.frameId = frameId;
-            }
-            const saved = await saveSession(session);
+            const saved = await commitProject({ entries: [{ session, frames }] });
             return { ok: true, session: saved, frameCount: Object.keys(frames).length };
           }
           case 'EXPORT_MARKDOWN_BUNDLE': {

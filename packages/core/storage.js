@@ -117,6 +117,17 @@ export function createMemoryBackend() {
       for (const frame of frames.values()) bytes += frame.byteLength || frame.bytes?.byteLength || 0;
       return { sessions: sessions.size, frames: frames.size, bytes };
     },
+    async cleanupOrphans() {
+      const used = new Set([...sessions.values()].flatMap((session) => session.steps.map((step) => step.frameId).filter(Boolean)));
+      let removed = 0, bytes = 0;
+      for (const [id, frame] of frames) {
+        if (used.has(id)) continue;
+        frames.delete(id);
+        removed++;
+        bytes += frame.byteLength || frame.bytes?.byteLength || 0;
+      }
+      return { removed, bytes };
+    },
     async clear() {
       sessions.clear();
       frames.clear();
@@ -326,6 +337,30 @@ function createIndexedDbBackend() {
       const bytes = frames.reduce((sum, f) => sum + (f.bytes?.byteLength || 0), 0);
       return { sessions: sessions.length, frames: frames.length, bytes };
     },
+    async cleanupOrphans() {
+      const database = await db();
+      const tx = database.transaction([STORE_SESSIONS, STORE_FRAMES], 'readwrite');
+      const done = transactionDone(tx);
+      const rows = await idbRequest(tx.objectStore(STORE_SESSIONS).getAll());
+      const used = new Set(rows.flatMap((session) => session.steps.map((step) => step.frameId).filter(Boolean)));
+      let removed = 0, bytes = 0;
+      await new Promise((resolve, reject) => {
+        const request = tx.objectStore(STORE_FRAMES).openCursor();
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) { resolve(); return; }
+          if (!used.has(cursor.key)) {
+            removed++;
+            bytes += cursor.value.byteLength || cursor.value.bytes?.byteLength || 0;
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+      });
+      await done;
+      return { removed, bytes };
+    },
     async clear() {
       const database = await db();
       const tx = database.transaction([STORE_SESSIONS, STORE_FRAMES], 'readwrite');
@@ -457,6 +492,12 @@ export async function storageUsage() {
     }
   }
   return stats;
+}
+
+export async function cleanupUnusedFrames() {
+  const backend = getBackend();
+  if (!backend.cleanupOrphans) throw new Error('Storage cleanup is unavailable on this platform.');
+  return backend.cleanupOrphans();
 }
 
 /* ----------------------------- helpers ----------------------------- */

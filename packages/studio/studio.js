@@ -3776,6 +3776,7 @@ el.importInput?.addEventListener('change', async (event) => {
 
 // Auto-refresh the demo list when a recording finishes in the host runtime.
 getPlatformAdapter().subscribeRecordingComplete((sessionId, meta = {}) => {
+  if (meta.warning) toast(meta.warning, 'error', 8000);
   if (meta?.discarded) {
     toast(tr('toastRecordingEmpty'), 'ok', 4200);
     return;
@@ -3836,6 +3837,9 @@ async function boot() {
     if (el.welcomeNote) el.welcomeNote.setAttribute('data-i18n', 'welcomeNoteDesktop');
   }
   adapter.subscribeDesktopEvents?.({
+    onRecordingError(payload) {
+      toast(payload?.message || tr('saveFailed'), 'error', 8000);
+    },
     onWindowHidden() {
       if (state.playing) stopPlayback();
       state.images.clear();
@@ -3921,6 +3925,10 @@ async function boot() {
   if (!ping.ok) {
     toast(tr('popupHintWorkerDown'), 'error', 5000);
   } else {
+    if (ping.recovery?.recoveredProjects?.length || ping.recovery?.interruptedProjects?.length) {
+      toast(tr('recordingRecovered'), 'ok', 6500);
+    }
+    if (ping.recovery?.warnings?.length) toast(ping.recovery.warnings.join(' · '), 'error', 8000);
     if (Array.isArray(ping.shortcutWarnings) && ping.shortcutWarnings.length) {
       toast(tr('toastShortcutConflict', { list: ping.shortcutWarnings.join(' · ') }), 'error', 6500);
     }

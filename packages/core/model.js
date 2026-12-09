@@ -280,6 +280,8 @@ export function createStep(input = {}) {
     durationMs: clamp(input.durationMs ?? 900, 200, 6000),
     holdMs: Number.isFinite(Number(input.holdMs)) && Number(input.holdMs) > 0 ? clamp(input.holdMs, 400, 12000) : null,
     frameId: input.frameId || null,
+    captureStatus: ['ready', 'missing', 'disabled'].includes(input.captureStatus) ? input.captureStatus : (input.frameId ? 'ready' : null),
+    captureError: typeof input.captureError === 'string' ? input.captureError.slice(0, 240) : '',
     piiTypes: Array.isArray(input.piiTypes) ? input.piiTypes.slice(0, 8) : [],
     regions: Array.isArray(input.regions) ? input.regions.map(normalizeRegion) : [],
     desktop: normalizeDesktopMeta(input.desktop),
@@ -321,6 +323,7 @@ export function createSession(input = {}) {
     revisionId: projectKey(input.revisionId),
     ancestors: Array.isArray(input.ancestors) ? [...new Set(input.ancestors.map(projectKey).filter(Boolean))].slice(-2048) : [],
     historyOf: projectKey(input.historyOf),
+    recordingState: ['recording', 'paused', 'complete', 'interrupted'].includes(input.recordingState) ? input.recordingState : null,
     createdAt: Number(input.createdAt) || now,
     updatedAt: Number(input.updatedAt) || now,
     viewport: {

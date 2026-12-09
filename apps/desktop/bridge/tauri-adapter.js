@@ -152,6 +152,11 @@ export function createTauriStorageBackend({ invoke } = {}) {
       const res = await call('workspace_storage_usage');
       return res?.ok ? res.usage : { sessions: 0, frames: 0, bytes: 0 };
     },
+    async cleanupOrphans() {
+      const res = await call('workspace_cleanup_storage');
+      if (!res?.ok) throw new Error(res?.message || 'Storage cleanup failed.');
+      return res.cleanup;
+    },
     async clear() {
       const res = await call('workspace_clear');
       if (!res?.ok) throw new Error(res?.message || 'workspace_clear failed');
@@ -192,6 +197,8 @@ export function createTauriAdapter({ invoke, listen } = {}) {
             return await call('workspace_list_sessions');
           case 'STORAGE_USAGE':
             return await call('workspace_storage_usage');
+          case 'CLEANUP_STORAGE':
+            return await call('workspace_cleanup_storage');
           case 'GET_SESSION':
             return await call('workspace_get_session', { id: extra.id });
           case 'GET_SESSION_FRAMES': {
@@ -313,12 +320,13 @@ export function createTauriAdapter({ invoke, listen } = {}) {
         onComplete(payload?.sessionId || null, payload || {});
       });
     },
-    subscribeDesktopEvents({ onWindowHidden, onHotkeyToggle, onWorkspaceChanged, onStepOcrUpdated } = {}) {
+    subscribeDesktopEvents({ onWindowHidden, onHotkeyToggle, onWorkspaceChanged, onStepOcrUpdated, onRecordingError } = {}) {
       const unsubs = [
         subscribe('clickdemo://window-hidden', () => onWindowHidden?.()),
         subscribe('clickdemo://hotkey-toggle-recording', (payload) => onHotkeyToggle?.(payload)),
         subscribe('clickdemo://workspace-changed', (payload) => onWorkspaceChanged?.(payload)),
         subscribe('clickdemo://step-ocr-updated', (payload) => onStepOcrUpdated?.(payload)),
+        subscribe('clickdemo://recording-error', (payload) => onRecordingError?.(payload)),
       ];
       return () => {
         for (const unsub of unsubs) unsub();

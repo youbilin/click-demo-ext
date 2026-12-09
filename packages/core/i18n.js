@@ -13,6 +13,9 @@ export function detectLang(preferred) {
 
 export const MESSAGES = {
   en: {
+    retrySave: 'Retry save',
+    saveFailed: 'Save failed. Your completed steps are safe. Retry before continuing.',
+    recordingRecovered: 'Recovered an interrupted recording. Your completed steps are ready to edit.',
     sourceDesktop: 'Desktop',
     sourceBrowser: 'Browser',
     projectHistory: 'Versions',
@@ -515,6 +518,9 @@ export const MESSAGES = {
   },
 
   zh: {
+    retrySave: '重试保存',
+    saveFailed: '保存失败，已完成的步骤仍在本地。请重试后继续。',
+    recordingRecovered: '已恢复中断的录制，已保存的步骤可以继续编辑。',
     sourceDesktop: '桌面',
     sourceBrowser: '浏览器',
     projectHistory: '版本历史',

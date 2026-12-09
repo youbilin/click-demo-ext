@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,6 +68,15 @@ pub struct StorageUsage {
 pub struct WorkspaceStore {
     config_file: PathBuf,
     config: DesktopConfig,
+    recovery: RecoveryReport,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryReport {
+    pub recovered_projects: Vec<String>,
+    pub interrupted_projects: Vec<String>,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -189,7 +199,10 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|n| n.to_str())
         .unwrap_or("data");
     let tmp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| format!("Failed to write temp file: {e}"))?;
+    let mut file = fs::File::create(&tmp).map_err(|e| format!("Failed to create temp file: {e}"))?;
+    file.write_all(bytes).and_then(|_| file.sync_all())
+        .map_err(|e| format!("Failed to flush temp file: {e}"))?;
+    drop(file);
     if let Err(err) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("Failed to replace target file: {err}"));
@@ -279,17 +292,92 @@ impl WorkspaceStore {
                 }
             }
         }
-        let store = Self {
+        let mut store = Self {
             config_file,
             config,
+            recovery: RecoveryReport::default(),
         };
         store.ensure_workspace_dir()?;
         store.persist_config()?;
+        store.recover_workspace();
         Ok(store)
     }
 
     pub fn config(&self) -> DesktopConfig {
         self.config.clone()
+    }
+
+    pub fn recovery_report(&self) -> RecoveryReport {
+        self.recovery.clone()
+    }
+
+    /// Replay only our durable capture journal; retain broken files for manual recovery.
+    fn recover_workspace(&mut self) {
+        let Ok(entries) = fs::read_dir(self.workspace_path()) else { return };
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() { continue; }
+            let file = dir.join("session.json");
+            let backup = dir.join("session.previous.json");
+            let read_session = |path: &Path| -> Option<Value> {
+                let value: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+                sanitize_id_segment(value.get("id")?.as_str()?).ok()?;
+                value.get("steps")?.as_array()?;
+                Some(value)
+            };
+            let mut session = read_session(&file);
+            if session.is_none() && file.exists() {
+                if let Some(previous) = read_session(&backup) {
+                    let result = serde_json::to_vec_pretty(&previous).map_err(|e| e.to_string())
+                        .and_then(|bytes| atomic_write(&file, &bytes));
+                    if result.is_ok() {
+                        self.recovery.recovered_projects.push(previous["id"].as_str().unwrap_or("").into());
+                        session = Some(previous);
+                    }
+                }
+            }
+            let Some(mut session) = session else {
+                if file.exists() { self.recovery.warnings.push(format!("Could not recover {}", dir.display())); }
+                continue;
+            };
+            let id = session["id"].as_str().unwrap_or("").to_string();
+            let journal = dir.join(".capture-pending.json");
+            if journal.is_file() {
+                let replay = (|| -> Result<Value, String> {
+                    let pending: Value = serde_json::from_slice(&fs::read(&journal).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                    if pending["session"]["id"].as_str() != Some(id.as_str()) { return Err("Capture journal project mismatch".into()); }
+                    let step_id = pending["stepId"].as_str().ok_or("Capture journal is missing a step")?;
+                    sanitize_id_segment(step_id)?;
+                    let committed = session["steps"].as_array().is_some_and(|steps| steps.iter().any(|step| step["id"].as_str() == Some(step_id)));
+                    if committed {
+                        fs::remove_file(&journal).map_err(|e| e.to_string())?;
+                        return Ok(session.clone());
+                    }
+                    if pending["baseUpdatedAt"] != session["updatedAt"] {
+                        return Err("Project changed after the interrupted capture; review the retained journal".into());
+                    }
+                    let data_url = pending["dataUrl"].as_str().ok_or("Capture journal is missing its image")?;
+                    self.save_frame(&id, step_id, data_url, None)?;
+                    let mut next = pending["session"].clone();
+                    merge_finished_ocr(&mut next, &session);
+                    let saved = self.save_session(next)?;
+                    fs::remove_file(&journal).map_err(|e| e.to_string())?;
+                    Ok(saved)
+                })();
+                match replay {
+                    Ok(saved) => { session = saved; self.recovery.recovered_projects.push(id.clone()); }
+                    Err(error) => self.recovery.warnings.push(format!("{id}: {error}")),
+                }
+            }
+            if matches!(session["recordingState"].as_str(), Some("recording" | "paused")) {
+                session["recordingState"] = json!("interrupted");
+                match self.save_session(session) {
+                    Ok(_) => self.recovery.interrupted_projects.push(id),
+                    Err(error) => self.recovery.warnings.push(error),
+                }
+            }
+        }
     }
 
     pub fn workspace_path(&self) -> PathBuf {
@@ -531,8 +619,47 @@ impl WorkspaceStore {
             .map_err(|e| format!("Failed to create frames directory: {e}"))?;
         let json = serde_json::to_vec_pretty(&session)
             .map_err(|e| format!("Failed to serialize session: {e}"))?;
-        atomic_write(&project_dir.join("session.json"), &json)?;
+        let session_file = project_dir.join("session.json");
+        if let Ok(previous) = fs::read(&session_file) {
+            if serde_json::from_slice::<Value>(&previous).is_ok() {
+                atomic_write(&project_dir.join("session.previous.json"), &previous)?;
+            }
+        }
+        atomic_write(&session_file, &json)?;
         Ok(session)
+    }
+
+    /// The journal is flushed before the frame and metadata; retries are idempotent.
+    pub fn save_capture_step(&self, session_id: &str, mut step: Value, data_url: &str, width: u32, height: u32)
+        -> Result<(Value, usize, usize), String> {
+        parse_image_data_url(data_url)?;
+        let mut latest = self.get_session(session_id)?.ok_or("Recording project is missing")?;
+        let base_updated_at = latest["updatedAt"].as_u64().unwrap_or(0);
+        let step_id = step.get("id").and_then(Value::as_str).ok_or("Step is missing its ID")?.to_string();
+        sanitize_id_segment(&step_id)?;
+        let steps = latest.get_mut("steps").and_then(Value::as_array_mut).ok_or("Recording is missing steps")?;
+        if let Some(index) = steps.iter().position(|row| row["id"].as_str() == Some(&step_id)) {
+            let count = steps.len();
+            return Ok((latest, index, count));
+        }
+        if steps.len() >= crate::session::MAX_STEPS { return Err("Recording step limit reached".into()); }
+        step["frameId"] = json!(step_id);
+        step["captureStatus"] = json!("ready");
+        let index = steps.len();
+        steps.push(step);
+        let count = steps.len();
+        latest["viewport"] = json!({ "width": width, "height": height });
+        latest["updatedAt"] = json!(now_millis().max(base_updated_at.saturating_add(1)));
+        latest["recordingState"] = json!("recording");
+        let dir = self.find_project_dir_by_session_id(session_id)?.ok_or("Recording folder is missing")?;
+        let journal = dir.join(".capture-pending.json");
+        let pending = json!({ "session": latest, "stepId": step_id, "dataUrl": data_url, "baseUpdatedAt": base_updated_at });
+        atomic_write(&journal, &serde_json::to_vec(&pending).map_err(|e| e.to_string())?)?;
+        self.save_frame(session_id, &step_id, data_url, None)?;
+        let saved = self.save_session(latest)?;
+        // If cleanup fails, recovery recognizes the already committed step on next launch.
+        let _ = fs::remove_file(journal);
+        Ok((saved, index, count))
     }
 
     pub fn pending_ocr_steps(&self) -> Result<Vec<(String, String)>, String> {
@@ -935,6 +1062,44 @@ impl WorkspaceStore {
         Ok(true)
     }
 
+    /// Preserve active projects, checkpoints, the last metadata backup and pending captures.
+    pub fn cleanup_orphans(&self) -> Result<Value, String> {
+        let mut removed = 0u64;
+        let mut bytes = 0u64;
+        for entry in fs::read_dir(self.workspace_path()).map_err(|e| e.to_string())?.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() || !dir.join("session.json").is_file() { continue; }
+            let mut used = std::collections::HashSet::<String>::new();
+            let mut valid = true;
+            for name in ["session.json", "session.previous.json", ".capture-pending.json"] {
+                let file = dir.join(name);
+                if !file.exists() { continue; }
+                let parsed = fs::read(file).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+                let Some(value) = parsed else { valid = false; break };
+                let session = if name == ".capture-pending.json" { &value["session"] } else { &value };
+                let Some(steps) = session["steps"].as_array() else { valid = false; break };
+                for step in steps {
+                    for key in ["id", "frameId"] {
+                        if let Some(id) = step[key].as_str() { used.insert(id.to_string()); }
+                    }
+                }
+            }
+            if !valid { continue; }
+            let Ok(frames) = fs::read_dir(dir.join("frames")) else { continue };
+            for frame in frames.flatten() {
+                let path = frame.path();
+                if !path.is_file() || mime_for_path(&path).is_none() { continue; }
+                let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
+                if used.contains(stem) { continue; }
+                let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+                fs::remove_file(&path).map_err(|e| e.to_string())?;
+                removed += 1;
+                bytes += size;
+            }
+        }
+        Ok(json!({ "removed": removed, "bytes": bytes }))
+    }
+
     pub fn storage_usage(&self) -> Result<StorageUsage, String> {
         let ws = self.workspace_path();
         let mut sessions = 0usize;
@@ -1070,6 +1235,69 @@ mod tests {
     }
 
     const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn failed_capture_keeps_metadata_unchanged_and_replays_after_restart() {
+        let root = make_temp_root("capture_recovery");
+        let store = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        let base = json!({ "id": "capture", "updatedAt": 1, "recordingState": "recording", "steps": [] });
+        store.save_session(base.clone()).unwrap();
+        let dir = store.find_project_dir_by_session_id("capture").unwrap().unwrap();
+        fs::rename(dir.join("frames"), dir.join("frames-held")).unwrap();
+        fs::write(dir.join("frames"), b"blocked").unwrap();
+        let step = json!({ "id": "click", "ocrStatus": "pending" });
+        assert!(store.save_capture_step("capture", step, TINY_PNG_DATA_URL, 1, 1).is_err());
+        assert_eq!(store.get_session("capture").unwrap().unwrap(), base);
+        assert!(dir.join(".capture-pending.json").is_file());
+        fs::remove_file(dir.join("frames")).unwrap();
+        fs::rename(dir.join("frames-held"), dir.join("frames")).unwrap();
+        let restarted = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        let saved = restarted.get_session("capture").unwrap().unwrap();
+        assert_eq!(saved["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(saved["recordingState"], "interrupted");
+        assert_eq!(restarted.get_session_frames("capture").unwrap()["click"], TINY_PNG_DATA_URL);
+        assert!(!dir.join(".capture-pending.json").exists());
+        assert_eq!(restarted.recovery_report().recovered_projects, vec!["capture"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn recovery_retains_committed_ocr_pixels_and_restores_corrupt_metadata_backup() {
+        let root = make_temp_root("backup_recovery");
+        let store = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        store.save_session(json!({ "id": "safe", "updatedAt": 1, "steps": [] })).unwrap();
+        store.save_capture_step("safe", json!({ "id": "click", "ocrStatus": "done" }), TINY_PNG_DATA_URL, 1, 1).unwrap();
+        let dir = store.find_project_dir_by_session_id("safe").unwrap().unwrap();
+        let safe_pixels = format!("data:image/png;base64,{}", BASE64.encode(b"redacted pixels"));
+        store.save_frame("safe", "click", &safe_pixels, None).unwrap();
+        let current = store.get_session("safe").unwrap().unwrap();
+        atomic_write(&dir.join(".capture-pending.json"), &serde_json::to_vec(&json!({
+            "session": current, "stepId": "click", "dataUrl": TINY_PNG_DATA_URL, "baseUpdatedAt": 1
+        })).unwrap()).unwrap();
+        let restarted = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        assert_eq!(restarted.get_session_frames("safe").unwrap()["click"], safe_pixels);
+        let current = restarted.get_session("safe").unwrap().unwrap();
+        restarted.save_session(current.clone()).unwrap();
+        fs::write(dir.join("session.json"), b"{broken").unwrap();
+        let recovered = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        assert_eq!(recovered.get_session("safe").unwrap().unwrap(), current);
+        assert!(recovered.recovery_report().recovered_projects.contains(&"safe".into()));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cleanup_preserves_project_backup_images_and_removes_only_orphans() {
+        let root = make_temp_root("cleanup");
+        let store = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        store.save_session(json!({ "id": "cleanup", "steps": [{ "id": "old", "frameId": "old" }] })).unwrap();
+        for id in ["old", "current", "orphan"] { store.save_frame("cleanup", id, TINY_PNG_DATA_URL, None).unwrap(); }
+        store.save_session(json!({ "id": "cleanup", "steps": [{ "id": "current", "frameId": "current" }] })).unwrap();
+        let result = store.cleanup_orphans().unwrap();
+        assert_eq!(result["removed"], 1);
+        let frames = store.get_session_frames("cleanup").unwrap();
+        assert!(frames.contains_key("old") && frames.contains_key("current") && !frames.contains_key("orphan"));
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn project_commit_rolls_back_staged_frames_and_keeps_a_checkpoint_on_update() {

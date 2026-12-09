@@ -23,6 +23,8 @@
   let hoverTrail = [];
   let lastPoint = null;
   let overlay = null;
+  let saveFailed = false;
+  let retrySaveBtn = null;
 
   /* ---------------------------- selector builder ---------------------------- */
 
@@ -669,7 +671,24 @@
       }
     });
 
-    pillEl.append(grip, hoverToggleBtn, stopBtn);
+    retrySaveBtn = document.createElement('button');
+    retrySaveBtn.type = 'button';
+    retrySaveBtn.className = 'cd-stop';
+    retrySaveBtn.textContent = 'Retry save';
+    retrySaveBtn.hidden = true;
+    retrySaveBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retrySaveBtn.disabled = true;
+      chrome.runtime.sendMessage({ type: 'RETRY_RECORDING_SAVE' }, (response) => {
+        retrySaveBtn.disabled = false;
+        if (chrome.runtime.lastError || !response?.ok) return;
+        saveFailed = false;
+        retrySaveBtn.hidden = true;
+        setOverlayCount(response.stepCount || 0);
+      });
+    });
+    pillEl.append(grip, hoverToggleBtn, retrySaveBtn, stopBtn);
     shadow.append(style, hoverBoxEl, pulseEl, pillEl);
     document.documentElement.appendChild(overlay);
     return overlay;
@@ -807,6 +826,8 @@
   }
 
   function sendStepWithCleanFrame(payload) {
+    if (saveFailed) return;
+    payload.id ||= `step_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     hideOverlayForCapture();
     let restored = false;
     const restore = () => {
@@ -825,8 +846,18 @@
         chrome.runtime.sendMessage({ type: 'RECORD_STEP', payload }, (response) => {
           clearTimeout(safety);
           restore();
-          if (chrome.runtime.lastError) return;
+          if (chrome.runtime.lastError) {
+            if (countLabelEl) countLabelEl.textContent = 'Recorder disconnected — check Studio';
+            return;
+          }
+          if (response?.reason === 'storage_failed') {
+            saveFailed = true;
+            if (countLabelEl) countLabelEl.textContent = 'Save failed';
+            if (retrySaveBtn) retrySaveBtn.hidden = false;
+            return;
+          }
           if (response && typeof response.stepCount === 'number') setOverlayCount(response.stepCount);
+          if (response?.warning && countLabelEl) countLabelEl.textContent += ' · frame needs repair';
           if (response && response.ok === false && response.reason === 'not_recording') {
             teardown();
             return;
@@ -1216,6 +1247,11 @@
       if (chrome.runtime.lastError) return;
       if (res?.ok && res.recording && typeof res.stepCount === 'number') {
         setOverlayCount(res.stepCount);
+        if (res.pendingSave) {
+          saveFailed = true;
+          if (countLabelEl) countLabelEl.textContent = 'Save failed';
+          if (retrySaveBtn) retrySaveBtn.hidden = false;
+        }
         if (res.stepCount > 0) {
           // Arriving on a new page mid-recording means the last click navigated here!
           changedSinceLastStep = true;

@@ -10,6 +10,7 @@ const els = {
   meterFill: document.getElementById('meter-fill'),
   start: document.getElementById('start-btn'),
   stop: document.getElementById('stop-btn'),
+  retry: document.getElementById('retry-btn'),
   studio: document.getElementById('studio-btn'),
   autoRedact: document.getElementById('auto-redact'),
   captureFrames: document.getElementById('capture-frames'),
@@ -118,8 +119,9 @@ function render(state) {
       : t(currentLang, 'popupIdle', { n: count, s: pluralS(count) });
   }
   if (els.hint) {
-    els.hint.textContent = recording ? t(currentLang, 'popupHintRec') : t(currentLang, 'popupHintIdle');
+    els.hint.textContent = lastState.storageError || (recording ? t(currentLang, 'popupHintRec') : t(currentLang, 'popupHintIdle'));
   }
+  if (els.retry) els.retry.hidden = !lastState.pendingSave;
   if (els.badge) els.badge.hidden = !recording;
   if (els.start) els.start.hidden = recording;
   if (els.stop) els.stop.hidden = !recording;
@@ -167,9 +169,9 @@ els.start?.addEventListener('click', async () => {
     if (!res?.ok) {
       if (els.hint) {
         els.hint.textContent =
-          res?.reason === 'inject_failed'
+          res?.message || (res?.reason === 'inject_failed'
             ? t(currentLang, 'popupHintInjectFail')
-            : t(currentLang, 'popupHintStartFail');
+            : t(currentLang, 'popupHintStartFail'));
       }
       return;
     }
@@ -187,13 +189,22 @@ els.stop?.addEventListener('click', async () => {
     await refresh();
     if (els.hint) {
       const count = res?.stepCount || 0;
-      els.hint.textContent = res?.discarded
+      els.hint.textContent = !res?.ok ? (res?.message || t(currentLang, 'saveFailed')) : res?.discarded
         ? t(currentLang, 'popupHintDiscarded')
         : t(currentLang, 'popupHintSaved', { n: count, s: pluralS(count) });
     }
   } finally {
     els.stop.disabled = false;
   }
+});
+
+els.retry?.addEventListener('click', async () => {
+  els.retry.disabled = true;
+  try {
+    const res = await messaging.send('RETRY_RECORDING_SAVE');
+    await refresh();
+    if (!res?.ok && els.hint) els.hint.textContent = res?.message || t(currentLang, 'saveFailed');
+  } finally { els.retry.disabled = false; }
 });
 
 els.studio?.addEventListener('click', async () => {

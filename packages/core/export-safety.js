@@ -19,7 +19,7 @@ export async function prepareExportFrames(session, source, options = {}) {
     options.checkCancelled?.();
     const url = exportFrameUrl(step, index, source);
     if (!url) {
-      if (step.frameId) throw new Error(`Screenshot missing for step ${index + 1}.`);
+      if (step.frameId || step.captureStatus === 'missing') throw new Error(`Screenshot missing for step ${index + 1}. Repair this step before exporting.`);
       continue;
     }
     const regions = (step.regions || []).filter((region) => !region.baked);

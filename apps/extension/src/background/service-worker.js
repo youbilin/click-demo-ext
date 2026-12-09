@@ -30,15 +30,19 @@ import {
   deleteFrame,
   loadSessionFrames,
   storageUsage,
+  cleanupUnusedFrames,
   parseImportedBundle,
 } from '../core/storage.js';
 import { processCapturedFrame } from '../core/frame-tools.js';
 import { redactText, detectPiiTypes } from '../core/pii-redactor.js';
 import { suggestScaleForStep } from '../core/motion-engine.js';
+import { commitRecordingChange, recoverInterruptedRecordings, retryStorageWrite } from '../core/recording-storage.js';
 
 const STATE_KEY = 'clickdemo_recording_state';
 const SETTINGS_KEY = 'clickdemo_settings';
 const ACTIVE_SESSION_KEY = 'clickdemo_active_session_id';
+const PENDING_SAVE_KEY = 'clickdemo_pending_capture';
+let volatilePendingSave = null;
 
 // Serialize concurrent RECORD_STEP messages so rapid clicks never overwrite each other.
 let recordQueue = Promise.resolve();
@@ -163,7 +167,11 @@ async function setSettings(patch) {
 
 async function updateBadge(state) {
   try {
-    if (state.recording) {
+    if (state.storageError) {
+      await chrome.action.setBadgeText({ text: '!' });
+      await chrome.action.setBadgeBackgroundColor({ color: '#d97706' });
+      await chrome.action.setTitle({ title: 'ClickVideo — save failed; open the recorder to retry' });
+    } else if (state.recording) {
       await chrome.action.setBadgeText({ text: String(Math.min(99, state.stepCount || 0)) });
       await chrome.action.setBadgeBackgroundColor({ color: '#f43f5e' });
       await chrome.action.setTitle({ title: `ClickDemo — recording (${state.stepCount || 0} steps)` });
@@ -178,7 +186,40 @@ async function updateBadge(state) {
 
 /* ------------------------------- recording ------------------------------- */
 
+async function saveRecordingCapture(base, next, step, dataUrl) {
+  const pending = { base, session: next, stepId: step.id, frames: dataUrl ? { [step.id]: dataUrl } : {} };
+  volatilePendingSave = pending;
+  try {
+    await chrome.storage.session.set({ [PENDING_SAVE_KEY]: pending });
+    return await retryPendingRecordingSave();
+  } catch (error) {
+    const message = `Could not save this step. Retry after freeing storage. ${String(error?.message || error)}`;
+    await setState({ storageError: message, pendingSave: true }).catch(() => updateBadge({ storageError: message }));
+    return { ok: false, reason: 'storage_failed', message, pendingSave: true, stepCount: base.steps.length };
+  }
+}
+
+async function retryPendingRecordingSave() {
+  const stored = await chrome.storage.session.get(PENDING_SAVE_KEY);
+  const pending = stored[PENDING_SAVE_KEY] || volatilePendingSave;
+  if (!pending) return { ok: true, skipped: true };
+  const current = await loadSession(pending.base.id);
+  if (!current) throw new Error('Recording project is missing.');
+  const state = await getState();
+  pending.session.recordingState = state.recording ? 'recording' : 'complete';
+  // A worker can restart after the transaction committed but before its acknowledgement.
+  const saved = current.steps.some((step) => step.id === pending.stepId) ? current
+    : await retryStorageWrite(() => commitRecordingChange(pending.base, pending.session, pending.frames));
+  await chrome.storage.session.remove(PENDING_SAVE_KEY);
+  volatilePendingSave = null;
+  await setState({ stepCount: saved.steps.length, storageError: '', pendingSave: false });
+  const step = saved.steps.find((row) => row.id === pending.stepId);
+  return { ok: true, session: saved, stepCount: saved.steps.length, frameId: step?.frameId || null, piiTypes: step?.piiTypes || [], warning: step?.captureError || '' };
+}
+
 async function startRecording(tabId) {
+  const previous = await getState();
+  if (previous.pendingSave) return { ok: false, reason: 'storage_failed', message: previous.storageError || 'Retry the pending save before starting another recording.' };
   if (!tabId) return { ok: false, reason: 'missing_tab' };
   const settings = await getSettings();
   const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -189,9 +230,12 @@ async function startRecording(tabId) {
     siteUrl: tab?.url || '',
     motion: settings.motion || 'smooth',
     viewport: { width: tab?.width || 1280, height: tab?.height || 800 },
+    recordingState: 'recording',
   });
   await saveSession(session);
-  await setState({ recording: true, sessionId: session.id, stepCount: 0, tabId, startedAt: Date.now(), settings });
+  await setState({ recording: true, sessionId: session.id, stepCount: 0, tabId, startedAt: Date.now(), settings, storageError: '', pendingSave: false });
+  volatilePendingSave = null;
+  await chrome.storage.session.remove(PENDING_SAVE_KEY);
   await chrome.storage.session.set({ [ACTIVE_SESSION_KEY]: session.id });
 
   if (tabId) {
@@ -248,7 +292,7 @@ async function finishRecording(initialState, reason) {
   // Capture the final result screen if the page visually changed after the last click
   // (e.g. confirmation toast, opened settings view, navigated result page), just like
   // Arcade / Supademo / Tango so the demo shows the outcome of the final click.
-  if (state.tabId && session && session.steps.length > 0 && session.steps.length < MAX_STEPS && settings.captureFrames) {
+  if (!state.pendingSave && state.tabId && session && session.steps.length > 0 && session.steps.length < MAX_STEPS && settings.captureFrames) {
     try {
       const [evalRes] = await chrome.scripting.executeScript({
         target: { tabId: state.tabId },
@@ -286,14 +330,9 @@ async function finishRecording(initialState, reason) {
             });
             if (added) {
               const step = next.steps[next.steps.length - 1];
-              step.frameId = await saveFrame({
-                sessionId: next.id,
-                stepId: step.id,
-                dataUrl: processed.dataUrl,
-                width: processed.width,
-                height: processed.height,
-              });
-              session = next;
+              step.captureStatus = 'ready';
+              const saved = await saveRecordingCapture(session, next, step, processed.dataUrl);
+              if (saved.ok) session = saved.session;
             }
           }
         }
@@ -319,14 +358,14 @@ async function finishRecording(initialState, reason) {
   }
   preCaptureById.clear();
 
-  if (session) {
+  const finishedState = await getState();
+  if (session && !finishedState.pendingSave) {
     if (!session.steps.length) {
       await deleteSession(session.id).catch(() => {});
       await setState({ sessionId: null, stepCount: 0 });
       return { ok: true, sessionId: null, stepCount: 0, discarded: true, settings };
     }
-    session.updatedAt = Date.now();
-    await saveSession(session);
+    session = await retryStorageWrite(() => commitRecordingChange(session, { ...session, recordingState: 'complete' }));
   }
   if (reason === 'cross_origin') {
     try {
@@ -340,7 +379,7 @@ async function finishRecording(initialState, reason) {
       /* ignore */
     }
   }
-  return { ok: true, sessionId: state.sessionId, stepCount: session?.steps?.length || 0, settings };
+  return { ok: !finishedState.pendingSave, sessionId: state.sessionId, stepCount: session?.steps?.length || 0, settings, pendingSave: Boolean(finishedState.pendingSave), message: finishedState.storageError || '' };
 }
 
 /**
@@ -414,6 +453,10 @@ async function recordStepInternal(payload, sender) {
 
   const session = await loadSession(state.sessionId);
   if (!session) return { ok: false, reason: 'session_missing' };
+  if (state.pendingSave) return { ok: false, reason: 'storage_failed', message: state.storageError, stepCount: session.steps.length };
+  if (payload?.id && session.steps.some((step) => step.id === payload.id)) {
+    return { ok: true, stepCount: session.steps.length, duplicate: true };
+  }
 
   if (session.steps.length >= MAX_STEPS) {
     return { ok: false, reason: 'step_limit_reached', stepCount: session.steps.length };
@@ -453,15 +496,9 @@ async function recordStepInternal(payload, sender) {
   if (!added) return { ok: false, reason: 'step_limit_reached' };
 
   const step = next.steps[next.steps.length - 1];
+  step.captureStatus = frame ? 'ready' : settings.captureFrames ? 'missing' : 'disabled';
+  step.captureError = step.captureStatus === 'missing' ? 'Screenshot unavailable. Retake or replace this frame in Studio.' : '';
   if (frame) {
-    const frameId = await saveFrame({
-      sessionId: next.id,
-      stepId: step.id,
-      dataUrl: frame.dataUrl,
-      width: frame.width,
-      height: frame.height,
-    });
-    step.frameId = frameId;
     if (frame.width && frame.height) {
       // `window.innerHeight` and the captured frame can disagree by a scrollbar
       // or browser-chrome rounding. The frame is ground truth, so re-derive the
@@ -480,9 +517,7 @@ async function recordStepInternal(payload, sender) {
   }
   step.piiTypes = [...new Set([...(step.piiTypes || []), ...piiTypes])];
 
-  await saveSession(next);
-  await setState({ stepCount: next.steps.length });
-  return { ok: true, stepCount: next.steps.length, frameId: step.frameId || null, piiTypes: step.piiTypes };
+  return saveRecordingCapture(session, next, step, frame?.dataUrl);
 }
 
 function recordStep(payload, sender) {
@@ -502,7 +537,19 @@ const HANDLERS = {
   async GET_STATUS() {
     const state = await getState();
     const settings = await getSettings();
-    return { ok: true, ...state, settings };
+    const session = state.sessionId ? await loadSession(state.sessionId) : null;
+    return { ok: true, ...state, stepCount: session?.steps.length || 0, settings };
+  },
+
+  async RETRY_RECORDING_SAVE() {
+    return runRecordingCommand(async () => {
+      await recordQueue;
+      try { return await retryPendingRecordingSave(); } catch (error) {
+        const message = String(error?.message || error);
+        await setState({ storageError: message, pendingSave: true });
+        return { ok: false, reason: 'storage_failed', message, pendingSave: true };
+      }
+    });
   },
 
   async START_RECORDING(message) {
@@ -649,27 +696,8 @@ const HANDLERS = {
 
   async IMPORT_BUNDLE(message) {
     const { session, frames } = parseImportedBundle(message.bundle || {});
-    try {
-      for (const step of session.steps) {
-        const dataUrl = frames[step.id];
-        if (!dataUrl) continue;
-        const mimeMatch = /^data:(image\/[a-z+]+);/i.exec(dataUrl);
-        const frameId = await saveFrame({
-          sessionId: session.id,
-          stepId: step.id,
-          dataUrl,
-          width: step.viewport?.width || session.viewport?.width || 1280,
-          height: step.viewport?.height || session.viewport?.height || 800,
-          mime: mimeMatch ? mimeMatch[1] : 'image/webp',
-        });
-        step.frameId = frameId;
-      }
-      const saved = await saveSession(session);
-      return { ok: true, session: saved, frameCount: Object.keys(frames).length };
-    } catch (error) {
-      await deleteSession(session.id).catch(() => {});
-      throw error;
-    }
+    const saved = await commitProject({ entries: [{ session, frames }] });
+    return { ok: true, session: saved, frameCount: Object.keys(frames).length };
   },
 
   async DELETE_SESSION(message) {
@@ -689,6 +717,9 @@ const HANDLERS = {
   async STORAGE_USAGE() {
     return { ok: true, usage: await storageUsage() };
   },
+  async CLEANUP_STORAGE() {
+    return { ok: true, cleanup: await cleanupUnusedFrames() };
+  },
 };
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -706,6 +737,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 /* ------------------------------- lifecycle ------------------------------- */
 
 chrome.runtime.onInstalled.addListener(async (details) => {
+  await recoverInterruptedRecordings();
   await chrome.storage.session.set({ [STATE_KEY]: { recording: false, sessionId: null, stepCount: 0, tabId: null, startedAt: 0 } });
   const settings = await getSettings();
   await setSettings(settings);
@@ -715,7 +747,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  await setState({ recording: false, tabId: null });
+  const recoveredSessionIds = await recoverInterruptedRecordings();
+  await setState({ recording: false, tabId: null, recoveredSessionIds, storageError: '', pendingSave: false });
 });
 
 // A tab that closes mid-recording must not leave a stale tabId.
