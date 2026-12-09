@@ -1,0 +1,107 @@
+/* Shared appearance for Studio, the extension and native recording controls. */
+:root, :host {
+  color-scheme: light;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --bg: #f5f5f7;
+  --bg-elev: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #f0f0f2;
+  --panel-3: #e6e6e9;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --line: rgba(0, 0, 0, 0.07);
+  --line-strong: rgba(0, 0, 0, 0.14);
+  --accent: #0066cc;
+  --accent-hover: #0058b0;
+  --accent-soft: rgba(0, 102, 204, 0.09);
+  --accent-ink: #ffffff;
+  --danger: #c93230;
+  --danger-soft: rgba(201, 50, 48, 0.09);
+  --ok: #24833f;
+  --ok-soft: rgba(36, 131, 63, 0.09);
+  --warning: #976000;
+  --glass: rgba(255, 255, 255, 0.92);
+  --sidebar-glass: rgba(244, 244, 246, 0.9);
+  --scrim: rgba(29, 29, 31, 0.24);
+  --control-bg: #ffffff;
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-float: 0 4px 20px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.14), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --radius: 14px;
+  --radius-sm: 8px;
+  --radius-dialog: 20px;
+  --ease-ui: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --motion-fast: 140ms;
+  --motion-panel: 240ms;
+}
+
+:root[data-theme="dark"], :host([data-theme="dark"]) {
+  color-scheme: dark;
+  --bg: #18181a;
+  --bg-elev: #232326;
+  --panel: #232326;
+  --panel-2: #2c2c30;
+  --panel-3: #3a3a3f;
+  --fg: #f5f5f7;
+  --muted: #a1a1a6;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --accent: #78b7ff;
+  --accent-hover: #98c8ff;
+  --accent-soft: rgba(120, 183, 255, 0.13);
+  --accent-ink: #102b49;
+  --danger: #ff817b;
+  --danger-soft: rgba(255, 129, 123, 0.12);
+  --ok: #79cc90;
+  --ok-soft: rgba(121, 204, 144, 0.12);
+  --warning: #e5ba6a;
+  --glass: rgba(35, 35, 38, 0.94);
+  --sidebar-glass: rgba(31, 31, 34, 0.94);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --control-bg: #303034;
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.15);
+  --shadow-float: 0 4px 20px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.16);
+  --shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.42), 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]), :host(:not([data-theme="light"]):not([data-theme="dark"])) {
+    color-scheme: dark;
+    --bg: #18181a;
+    --bg-elev: #232326;
+    --panel: #232326;
+    --panel-2: #2c2c30;
+    --panel-3: #3a3a3f;
+    --fg: #f5f5f7;
+    --muted: #a1a1a6;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --accent: #78b7ff;
+    --accent-hover: #98c8ff;
+    --accent-soft: rgba(120, 183, 255, 0.13);
+    --accent-ink: #102b49;
+    --danger: #ff817b;
+    --danger-soft: rgba(255, 129, 123, 0.12);
+    --ok: #79cc90;
+    --ok-soft: rgba(121, 204, 144, 0.12);
+    --warning: #e5ba6a;
+    --glass: rgba(35, 35, 38, 0.94);
+    --sidebar-glass: rgba(31, 31, 34, 0.94);
+    --scrim: rgba(0, 0, 0, 0.5);
+    --control-bg: #303034;
+    --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.15);
+    --shadow-float: 0 4px 20px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.16);
+    --shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.42), 0 4px 16px rgba(0, 0, 0, 0.2);
+  }
+}
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

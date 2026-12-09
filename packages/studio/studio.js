@@ -69,7 +69,7 @@ import { GifEncoder, GIF_PRESETS } from '../core/gif-encoder.js';
 import { getPlatformAdapter } from './adapter.js';
 import { createAnnotationController } from './annotations.js';
 import { createBlogViewController } from './blog-view.js';
-import { createDesktopSettingsModalController } from './desktop-modal.js';
+import { createDesktopSettingsModalController, formatShortcutWarnings } from './desktop-modal.js';
 import { createDirectorModalController } from './director-modal.js';
 import { createTargetEditorController } from './target-editor.js';
 import { createCommandPalette } from './command-palette.js';
@@ -290,6 +290,7 @@ const el = {
 /* --------------------------------- state ---------------------------------- */
 
 const MAX_HISTORY = 40;
+const compactWorkspace = window.matchMedia('(max-width: 1180px)');
 
 const state = {
   sessions: [],
@@ -312,7 +313,7 @@ const state = {
   drawMode: 'pixelate', // 'pixelate' | 'blur' | 'solid'
   selectedRegionIndex: -1,
   cleanPreview: false,
-  drawerOpen: false,
+  drawerOpen: !compactWorkspace.matches,
   inspTab: 'step',
   cancelExport: false,
   dirty: false,
@@ -363,16 +364,38 @@ function resolveEffectiveTheme(mode = state.theme) {
 }
 
 function setDrawerOpen(open) {
+  const hadFocus = el.sidebar?.contains(document.activeElement);
   state.drawerOpen = Boolean(open);
   el.sidebar?.classList.toggle('is-collapsed', !state.drawerOpen);
+  if (el.sidebar) {
+    el.sidebar.inert = !state.drawerOpen;
+    el.sidebar.setAttribute('aria-hidden', String(!state.drawerOpen));
+  }
+  const sheetOpen = state.drawerOpen && compactWorkspace.matches;
+  $('drawer-backdrop').hidden = !sheetOpen;
+  $('main-surface').inert = sheetOpen;
+  document.querySelector('.document-toolbar').inert = sheetOpen;
   el.drawerToggleBtn?.setAttribute('aria-expanded', state.drawerOpen ? 'true' : 'false');
+  if (!state.drawerOpen && hadFocus) el.drawerToggleBtn?.focus();
   requestAnimationFrame(() => {
     if (state.session && state.viewMode === 'demo') void renderStage();
   });
 }
 
-el.drawerToggleBtn?.addEventListener('click', () => setDrawerOpen(!state.drawerOpen));
+el.drawerToggleBtn?.addEventListener('click', () => {
+  setDrawerOpen(!state.drawerOpen);
+  if (state.drawerOpen && compactWorkspace.matches) $('project-search').focus();
+});
 el.drawerCloseBtn?.addEventListener('click', () => setDrawerOpen(false));
+$('drawer-backdrop').addEventListener('click', () => setDrawerOpen(false));
+compactWorkspace.addEventListener('change', () => setDrawerOpen(false));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !event.defaultPrevented && state.drawerOpen && compactWorkspace.matches
+    && !document.querySelector('dialog[open], .modal:not([hidden]), .cmd-overlay:not([hidden]), .progress:not([hidden])')) {
+    event.preventDefault();
+    setDrawerOpen(false);
+  }
+});
 
 function setInspectorTab(tab) {
   state.inspTab = tab || 'step';
@@ -763,7 +786,7 @@ function showEmpty() {
   if (el.editorTopControls) el.editorTopControls.hidden = true;
   el.welcome.hidden = false;
   el.emptyState.hidden = false;
-  setDrawerOpen(true);
+  setDrawerOpen(!compactWorkspace.matches);
 }
 
 function renderSessionList() {
@@ -803,7 +826,7 @@ async function selectSession(id) {
   if (el.topbarDoc) el.topbarDoc.hidden = false;
   if (el.viewSwitcher) el.viewSwitcher.hidden = false;
   if (el.editorTopControls) el.editorTopControls.hidden = false;
-  setDrawerOpen(false);
+  setDrawerOpen(state.drawerOpen && !compactWorkspace.matches);
   if (el.exportMotion) el.exportMotion.value = state.session.motion || 'smooth';
   if (el.exportStageStyle) el.exportStageStyle.value = state.session.stageStyle || 'framed';
   if (state.session.workflowPreset) {
@@ -3245,11 +3268,22 @@ async function copySnippet(kind) {
 
 el.exportHtml?.addEventListener('click', () => exportHtml({ mode: 'full' }));
 
+function positionExportMenu() {
+  if (!el.exportMenu || el.exportMenu.hidden) return;
+  const trigger = el.exportMore.getBoundingClientRect();
+  const width = el.exportMenu.offsetWidth;
+  const height = el.exportMenu.offsetHeight;
+  el.exportMenu.style.left = `${clamp(trigger.right - width, 16, Math.max(16, window.innerWidth - width - 16))}px`;
+  el.exportMenu.style.top = `${clamp(trigger.bottom + 8, 16, Math.max(16, window.innerHeight - height - 16))}px`;
+}
+window.addEventListener('resize', positionExportMenu);
+
 el.exportMore?.addEventListener('click', (event) => {
   event.stopPropagation();
   const open = el.exportMenu.hidden;
   el.exportMenu.hidden = !open;
   el.exportMore.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) positionExportMenu();
 });
 
 document.addEventListener('click', (event) => {
@@ -4114,9 +4148,6 @@ async function boot() {
       toast(tr('recordingRecovered'), 'ok', 6500);
     }
     if (ping.recovery?.warnings?.length) toast(ping.recovery.warnings.join(' · '), 'error', 8000);
-    if (Array.isArray(ping.shortcutWarnings) && ping.shortcutWarnings.length) {
-      toast(tr('toastShortcutConflict', { list: ping.shortcutWarnings.join(' · ') }), 'error', 6500);
-    }
     const settingsRes = await api.send('GET_SETTINGS');
     await onboardingCtrl.initialize(settingsRes?.settings || {});
     if (settingsRes?.ok && settingsRes.settings?.lang) {
@@ -4128,6 +4159,11 @@ async function boot() {
     if (settingsRes?.ok && ['window', 'region', 'display'].includes(settingsRes.settings?.recordMode)) {
       state.recordMode = settingsRes.settings.recordMode;
       if (el.recordModeSelect) el.recordModeSelect.value = state.recordMode;
+    }
+    if (Array.isArray(ping.shortcutWarnings) && ping.shortcutWarnings.length) {
+      toast(tr('toastShortcutConflict', {
+        list: formatShortcutWarnings(ping.shortcutWarnings, tr('shortcutConflictFallback')),
+      }), 'error', 6500);
     }
   }
 

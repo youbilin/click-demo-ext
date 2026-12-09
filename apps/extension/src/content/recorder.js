@@ -15,6 +15,7 @@
   }
 
   const MAX_SNIPPET = 180;
+  const RECORDING_UI_TOKENS = /* @clickvideo-ui-tokens */ '';
   const HOVER_SAMPLES = 14;
   const MASKED_INPUT_TYPES = new Set(['password', 'email', 'tel', 'number', 'credit-card']);
 
@@ -25,6 +26,9 @@
   let overlay = null;
   let saveFailed = false;
   let retrySaveBtn = null;
+  let recorderLang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
+  let overlayCount = 0;
+  const recorderText = (en, zh) => recorderLang === 'zh' ? zh : en;
 
   /* ---------------------------- selector builder ---------------------------- */
 
@@ -473,13 +477,15 @@
 
     const shadow = overlay.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
-    style.textContent = `
-      * { box-sizing: border-box; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    style.textContent = RECORDING_UI_TOKENS + `
+      :host { font: 12px/1.4 var(--font-ui); letter-spacing: normal; text-transform: none; }
+      * { box-sizing: border-box; font-family: var(--font-ui); }
+      [hidden] { display: none !important; }
       .cd-hover-box {
         position: fixed;
         pointer-events: none;
         border-radius: 8px;
-        border: 2px solid #3b82f6;
+        border: 2px solid #0066cc;
         box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.92), 0 0 0 1px rgba(255,255,255,0.35), 0 6px 20px rgba(59,130,246,0.32);
         opacity: 0;
         transition: opacity 90ms ease, left 70ms ease, top 70ms ease, width 70ms ease, height 70ms ease;
@@ -494,12 +500,12 @@
         text-overflow: ellipsis;
         padding: 3px 7px;
         border-radius: 6px;
-        background: rgba(17,19,24,0.92);
-        border: 1px solid rgba(255,255,255,0.16);
-        color: #f1f3f7;
+        background: var(--glass);
+        border: 1px solid var(--line-strong);
+        color: var(--fg);
         font-size: 10.5px;
         font-weight: 600;
-        box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+        box-shadow: var(--shadow-float);
       }
       .cd-pulse {
         position: fixed;
@@ -521,22 +527,24 @@
       }
       .cd-pill {
         position: fixed;
-        right: 16px;
-        bottom: 16px;
+        right: 20px;
+        bottom: 20px;
         pointer-events: auto;
         user-select: none;
         display: flex;
         align-items: center;
-        gap: 7px;
-        padding: 5px 7px 5px 10px;
-        border-radius: 999px;
-        color: #f1f3f7;
-        background: rgba(20,22,28,0.94);
-        backdrop-filter: blur(12px);
-        border: 1px solid rgba(255,255,255,0.14);
-        box-shadow: 0 12px 32px -8px rgba(0,0,0,0.68);
+        gap: 9px;
+        padding: 8px 10px 8px 14px;
+        border-radius: 16px;
+        color: var(--fg);
+        background: var(--glass);
+        backdrop-filter: blur(20px);
+        border: 1px solid var(--line-strong);
+        box-shadow: var(--shadow-float);
         font-size: 12px;
         font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        max-width: calc(100vw - 32px);
       }
       .cd-grip {
         display: flex;
@@ -550,8 +558,7 @@
         width: 8px;
         height: 8px;
         border-radius: 999px;
-        background: #f43f5e;
-        box-shadow: 0 0 0 3px rgba(244,63,94,0.26);
+        background: #d93935;
         animation: cd-dot-pulse 1.4s ease-in-out infinite;
       }
       @keyframes cd-dot-pulse {
@@ -559,33 +566,34 @@
         50% { opacity: 0.45; }
       }
       .cd-icon-btn {
-        width: 24px;
-        height: 24px;
-        border-radius: 999px;
-        border: 1px solid rgba(255,255,255,0.14);
-        background: rgba(255,255,255,0.06);
-        color: #cbd5e1;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--fg);
         display: grid;
         place-items: center;
         cursor: pointer;
         padding: 0;
       }
       .cd-icon-btn.is-on {
-        background: rgba(59,130,246,0.22);
-        border-color: rgba(59,130,246,0.6);
-        color: #93c5fd;
+        background: var(--accent-soft);
+        color: var(--accent);
       }
+      .cd-icon-btn:hover { background: var(--panel-2); }
       .cd-stop {
         display: inline-flex;
         align-items: center;
         gap: 5px;
         border: 0;
-        border-radius: 999px;
-        padding: 5px 10px;
+        border-radius: 8px;
+        padding: 7px 12px;
+        min-height: 32px;
         font-size: 11.5px;
         font-weight: 650;
         color: #ffffff;
-        background: #e11d48;
+        background: #c93230;
         cursor: pointer;
       }
       .cd-stop:hover { filter: brightness(1.08); }
@@ -602,6 +610,8 @@
 
     pillEl = document.createElement('div');
     pillEl.className = 'cd-pill';
+    pillEl.setAttribute('role', 'toolbar');
+    pillEl.setAttribute('aria-label', recorderText('Recording controls', '录制控制'));
     if (hudOffset) {
       pillEl.style.left = `${hudOffset.x}px`;
       pillEl.style.top = `${hudOffset.y}px`;
@@ -615,7 +625,8 @@
     const dot = document.createElement('span');
     dot.className = 'cd-dot';
     countLabelEl = document.createElement('span');
-    countLabelEl.textContent = 'ClickVideo · 0 steps';
+    countLabelEl.setAttribute('role', 'status');
+    countLabelEl.textContent = recorderText('ClickVideo · 0 steps', 'ClickVideo · 0 步');
     grip.append(dot, countLabelEl);
 
     let dragHud = null;
@@ -648,12 +659,15 @@
     hoverToggleBtn.type = 'button';
     hoverToggleBtn.className = 'cd-icon-btn is-on';
     hoverToggleBtn.title = 'Toggle hover highlight preview';
+    hoverToggleBtn.setAttribute('aria-label', recorderText('Preview hover highlight', '预览悬停高亮'));
+    hoverToggleBtn.setAttribute('aria-pressed', 'true');
     hoverToggleBtn.innerHTML = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/></svg>';
     hoverToggleBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       hoverEnabled = !hoverEnabled;
       hoverToggleBtn.classList.toggle('is-on', hoverEnabled);
+      hoverToggleBtn.setAttribute('aria-pressed', String(hoverEnabled));
       if (!hoverEnabled && hoverBoxEl) hoverBoxEl.style.opacity = '0';
     });
 
@@ -691,12 +705,25 @@
     pillEl.append(grip, hoverToggleBtn, retrySaveBtn, stopBtn);
     shadow.append(style, hoverBoxEl, pulseEl, pillEl);
     document.documentElement.appendChild(overlay);
+    const host = overlay;
+    chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (response) => {
+      if (chrome.runtime.lastError || overlay !== host || !response?.ok) return;
+      host.dataset.theme = response.settings?.theme || 'system';
+      if (response.settings?.lang === 'zh' || response.settings?.lang === 'en') recorderLang = response.settings.lang;
+      pillEl.setAttribute('aria-label', recorderText('Recording controls', '录制控制'));
+      hoverToggleBtn.title = recorderText('Preview hover highlight', '预览悬停高亮');
+      hoverToggleBtn.setAttribute('aria-label', hoverToggleBtn.title);
+      stopBtn.querySelector('span').textContent = recorderText('Stop', '停止');
+      retrySaveBtn.textContent = recorderText('Retry save', '重试保存');
+      if (!saveFailed) setOverlayCount(overlayCount);
+    });
     return overlay;
   }
 
   function setOverlayCount(count) {
+    overlayCount = count;
     ensureOverlay();
-    if (countLabelEl) countLabelEl.textContent = `ClickVideo · ${count} step${count === 1 ? '' : 's'}`;
+    if (countLabelEl) countLabelEl.textContent = recorderText(`ClickVideo · ${count} step${count === 1 ? '' : 's'}`, `ClickVideo · ${count} 步`);
   }
 
   function removeOverlay() {

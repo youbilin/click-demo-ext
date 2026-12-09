@@ -106,6 +106,8 @@ Full walkthrough and troubleshooting: [docs/USAGE.md](docs/USAGE.md).
 - **Inspector** — caption, note, zoom, duration, and a list of regions you can delete individually
 - **Exports** — HTML · embed card · GIF · MP4 · session JSON, each with a size/proof toast
 
+Studio, the desktop app, popup and recording controls share an Apple-inspired light/dark appearance with system typography, translucent navigation and reduced-motion support. The library supports search, archive, safe bulk backups and unused-image cleanup. Guided workflows, continued recording and partial retakes are described in [Recording workflows](docs/WORKFLOWS.md); interface details are in [Appearance](docs/UI_DESIGN.md).
+
 ## The redaction is not cosmetic
 
 Most tools draw `backdrop-filter: blur(12px)` over the screenshot. Open DevTools, delete the element, and the account number is back — it was always in the file.

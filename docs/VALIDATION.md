@@ -12,6 +12,8 @@ Asynchronous page conditions are explicitly polled with `pollPage`; a Promise is
 
 The browser harness probes AAC encoding support. On unsupported platforms it explicitly chooses silent video after a page reload before testing a batch download; an audio preflight error must not be mistaken for a missing download event.
 
+`node .e2e/ui-e2e.mjs` checks the appearance in light/dark and English/Chinese, action contrast, toolbar hit targets at 390, 768, 1024, 1280 and 1440 pixels, export-panel bounds, hidden-drawer keyboard isolation, Escape/focus return, article view and reduced motion. It previews the built popup and native overlay assets; those preview adapters do not replace actual permission and Windows integration checks. Screenshots are saved in `output/playwright/` and uploaded with CI artifacts.
+
 Set `CLICKVIDEO_E2E_LONG_EXPORT=1` for the forty-step 1920×1080 source benchmark. CI enables it. One local Windows run measured GIF 5352 ms, MP4 4648 ms and cancellation 51 ms. These are measurements from that machine, not performance guarantees. DevTools reported an 8 MiB peak JavaScript heap; that metric excludes native decoded-image and GPU memory. Source-image and preview-canvas cache budgets are independently tested.
 
 ## Windows desktop
@@ -19,6 +21,8 @@ Set `CLICKVIDEO_E2E_LONG_EXPORT=1` for the forty-step 1920×1080 source benchmar
 Build a preview with `node scripts/desktop.mjs build-debug --locked`, set `CLICKVIDEO_E2E_EXECUTABLE` to the preview executable, then run `node .e2e/desktop-e2e.mjs .e2e/artifacts/browser.clickdemo.json`. The preview uses a separate app identity, so an existing production instance can remain open.
 
 The harness uses a dedicated temporary workspace and captures its test window, checks OCR redaction, undo, CSP and restricted HUD commands, transfers browser/desktop projects, restores history and exports a mixed timeline. It deliberately blocks frame-directory writes inside its temporary workspace, verifies a visible failure and unchanged acknowledged step count, then restores the directory and verifies retry.
+
+The same native harness verifies saved light/dark appearance after reloading, opens the workspace settings, checks localized copy without raw registration diagnostics, and captures Studio, settings, selector and HUD screenshots. It checks the failed-save HUD within the actual native window and uses its Retry save button to complete the recovered write.
 
 It captures a small physical rectangle on every monitor available to the runner and verifies frame dimensions and normalized center coordinates. The local machine supplied one monitor at scale factor 1.5. Negative-origin and mixed-size monitor math is additionally covered by Rust tests. Additional physical display arrangements still need hardware qualification on those machines.
 

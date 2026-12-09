@@ -5,10 +5,14 @@ import { resolve, dirname, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { pollPage } from './poll.mjs';
+import { buildExtension } from '../scripts/build-ext.mjs';
+import { buildDesktopWeb } from '../scripts/build-desktop-web.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(root, 'output/playwright');
 await mkdir(output, { recursive: true });
+buildExtension();
+buildDesktopWeb();
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
 const server = createServer(async (request, response) => {
   const path = resolve(root, '.' + new URL(request.url, 'http://localhost').pathname);
@@ -26,12 +30,21 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/packages/studio/studio.html`);
+  await page.locator('#load-sample-btn').waitFor({ state: 'visible' });
+  await page.screenshot({ path: resolve(output, 'studio-welcome.png'), animations: 'disabled' });
   await page.locator('#load-sample-btn').click();
   await page.locator('#editor').waitFor({ state: 'visible' });
   const send = (type, extra = {}) => page.evaluate(async ([type, extra]) => {
     const { getPlatformAdapter } = await import('./adapter.js');
     return getPlatformAdapter().send(type, extra);
   }, [type, extra]);
+  const sampleId = (await send('LIST_SESSIONS')).sessions[0].id;
+  for (const theme of ['light', 'dark']) {
+    await send('SET_SETTINGS', { patch: { theme, lang: 'zh' } });
+    await page.reload();
+    await page.locator('#editor').waitFor({ state: 'visible' });
+    await page.screenshot({ path: resolve(output, `studio-showcase-${theme}.png`), animations: 'disabled' });
+  }
   const libraryFixture = await page.evaluate(async () => {
     const { getPlatformAdapter } = await import('./adapter.js');
     const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 200;
@@ -127,18 +140,135 @@ try {
   assert.deepEqual((await send('GET_SESSION', { id: target.id })).session.steps, target.steps);
   assert.deepEqual((await send('GET_SESSION_FRAMES', { id: target.id })).frames, originalFrames);
   console.log('Project search, persisted archive/restore, safe bulk backups, reimport, orphan cleanup and keeping retake sources passed.');
-  for (const width of [1440, 1280, 1024]) {
+  const sampleUrl = new URL(page.url()); sampleUrl.search = `?session=${sampleId}`;
+  await page.goto(sampleUrl.href);
+  await page.locator('#editor').waitFor({ state: 'visible' });
+  for (const theme of ['light', 'dark']) {
+    for (const lang of ['en', 'zh']) {
+      await send('SET_SETTINGS', { patch: { theme, lang } });
+      await page.reload();
+      await page.locator('#editor').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      const contrast = await page.locator('#export-html-btn').evaluate((button) => {
+        const luminance = (color) => {
+          const channels = color.match(/[\d.]+/g).slice(0, 3).map((n) => Number(n) / 255)
+            .map((n) => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+          return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+        };
+        const style = getComputedStyle(button);
+        const a = luminance(style.color), b = luminance(style.backgroundColor);
+        return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      });
+      assert.ok(contrast >= 4.5, `${theme} primary action must retain readable contrast`);
+      await page.screenshot({ path: resolve(output, `studio-${theme}-${lang}.png`), animations: 'disabled' });
+    }
+  }
+  for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.locator('#drawer-toggle-btn').click();
-    await page.locator('#drawer-toggle-btn').click();
-    const hit = await page.locator('#drawer-toggle-btn').evaluate((button) => {
-      const rect = button.getBoundingClientRect();
-      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    if (await page.locator('#drawer-toggle-btn').getAttribute('aria-expanded') === 'true') await page.locator('#drawer-toggle-btn').click();
+    for (const id of ['drawer-toggle-btn', 'new-demo-btn', 'export-html-btn', 'export-more-btn', 'import-btn', 'cmd-palette-btn', 'theme-btn', 'lang-btn']) {
+      const hit = await page.locator('#' + id).evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        return r.width >= 28 && r.height >= 28 && r.left >= 0 && r.right <= innerWidth
+          && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      });
+      assert.equal(hit, true, `${id} must remain reachable at ${width}px`);
+    }
+    await page.locator('#project-search').evaluate((node) => node.focus());
+    assert.equal(await page.locator('#sidebar').evaluate((node) => node.contains(document.activeElement)), false, 'Collapsed library must not receive keyboard focus');
+    await page.locator('#export-more-btn').click();
+    const inside = await page.locator('#export-menu').evaluate((menu) => {
+      const r = menu.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
     });
-    assert.equal(hit, true, `Project control must remain reachable at ${width}px`);
+    assert.equal(inside, true, `Export panel must fit the ${width}px viewport`);
+    await page.locator('#export-more-btn').click();
+    await page.locator('#drawer-toggle-btn').focus();
+    await page.keyboard.press('Enter');
+    if (width <= 1180) {
+      assert.equal(await page.locator('#main-surface').evaluate((node) => node.inert), true);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#drawer-toggle-btn').getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.locator('#drawer-toggle-btn').evaluate((node) => node === document.activeElement), true);
+    } else {
+      await page.locator('#drawer-close-btn').click();
+    }
+    await page.screenshot({ path: resolve(output, `studio-${width}.png`), fullPage: true, animations: 'disabled' });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-view-mode="blog"]').click();
+  await page.locator('#blog-view').waitFor({ state: 'visible' });
+  await page.screenshot({ path: resolve(output, 'studio-article.png'), animations: 'disabled' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('#guide-btn').click();
+  const duration = await page.locator('#onboarding-dialog').evaluate((node) => parseFloat(getComputedStyle(node).animationDuration));
+  assert.ok(duration <= .001, 'Reduced motion must disable the dialog entrance');
+  await page.keyboard.press('Escape');
+  const popup = await browser.newPage({ viewport: { width: 360, height: 620 } });
+  popup.on('pageerror', (error) => errors.push(error.message));
+  await popup.addInitScript(() => {
+    const query = new URLSearchParams(location.search);
+    const settings = { theme: query.get('theme'), lang: 'zh', autoRedact: true, captureFrames: true };
+    window.__uiSettings = settings;
+    window.chrome = {
+      runtime: { sendMessage: async (message) => {
+        if (message.type === 'GET_STATUS') return { ok: true, recording: query.get('recording') === '1', stepCount: 8, settings };
+        if (message.type === 'SET_SETTINGS') { Object.assign(settings, message.patch); return { ok: true }; }
+        return { ok: true, usage: { sessions: 4, frames: 8, bytes: 1048576 } };
+      } },
+      storage: { onChanged: { addListener() {} } },
+    };
+  });
+  const hud = await browser.newPage({ viewport: { width: 424, height: 56 } });
+  const selector = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  for (const surface of [hud, selector]) {
+    surface.on('pageerror', (error) => errors.push(error.message));
+    await surface.addInitScript(() => {
+      window.__TAURI__ = {
+        core: { invoke: async (command) => {
+          const query = new URLSearchParams(location.search);
+          if (command === 'workspace_get_settings') return { ok: true, settings: { theme: query.get('theme'), lang: query.get('lang') || 'zh' } };
+          if (command === 'desktop_list_capture_targets') return { ok: true, targets: { virtualScreen: { x: 0, y: 0, width: innerWidth, height: innerHeight }, windows: [], monitors: [] } };
+          return { ok: true, snapshot: { stepCount: 8, initialStepCount: 0, paused: query.get('state') !== 'recording', canRetry: query.get('state') === 'failed' } };
+        } }, event: { listen: async () => () => {}, emit: async () => {} },
+      };
+    });
+  }
+  for (const theme of ['light', 'dark']) {
+    for (const recording of [0, 1]) {
+      await popup.goto(`http://127.0.0.1:${server.address().port}/apps/extension/dist-unpacked/src/popup/popup.html?theme=${theme}&recording=${recording}`);
+      await pollPage(popup, (theme) => document.documentElement.dataset.theme === theme, theme);
+      await popup.locator('#auto-redact').uncheck();
+      await pollPage(popup, () => window.__uiSettings.autoRedact === false);
+      await popup.locator('#auto-redact').check();
+      await pollPage(popup, () => window.__uiSettings.autoRedact === true);
+      assert.equal(await popup.locator(recording ? '#stop-btn' : '#start-btn').isVisible(), true);
+      await popup.screenshot({ path: resolve(output, `popup-${theme}-${recording ? 'recording' : 'idle'}.png`), fullPage: true, animations: 'disabled' });
+    }
+    for (const lang of ['en', 'zh']) {
+      for (const state of ['recording', 'paused', 'failed']) {
+        await hud.goto(`http://127.0.0.1:${server.address().port}/apps/desktop/dist-web/overlay/hud.html?theme=${theme}&lang=${lang}&state=${state}`);
+        await pollPage(hud, (theme) => document.documentElement.dataset.theme === theme, theme);
+        const bounds = await hud.locator('#capsule').evaluate((node) => {
+          const r = node.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight };
+        });
+        await hud.screenshot({ path: resolve(output, `hud-${theme}-${lang}-${state}.png`), animations: 'disabled' });
+        assert.ok(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= bounds.width && bounds.bottom <= bounds.height,
+          `${lang} ${state} controls must fit the native window: ${JSON.stringify(bounds)}`);
+      }
+    }
+    await selector.goto(`http://127.0.0.1:${server.address().port}/apps/desktop/dist-web/overlay/selector.html?theme=${theme}`);
+    await pollPage(selector, (theme) => document.documentElement.dataset.theme === theme, theme);
+    await selector.locator('[data-mode="region"]').click();
+    await selector.mouse.move(220, 210); await selector.mouse.down();
+    await selector.mouse.move(1000, 660); await selector.mouse.up();
+    await selector.locator('#region-actions').waitFor({ state: 'visible' });
+    assert.equal(await selector.locator('[data-mode="region"]').getAttribute('aria-pressed'), 'true');
+    await selector.screenshot({ path: resolve(output, `selector-${theme}.png`), animations: 'disabled' });
   }
   assert.deepEqual(errors, []);
-  console.log('Responsive toolbar controls passed at 1440, 1280 and 1024px.');
+  console.log('Light/dark and English/Chinese appearance, action contrast, keyboard drawers, export bounds, article view and reduced motion passed from 390 to 1440px.');
+  console.log('Built popup and native overlay appearance previews passed; actual permissions and Windows recording are covered by their integration suites.');
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

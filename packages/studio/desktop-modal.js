@@ -5,6 +5,14 @@
  * global recording shortcut rebinding, and shortcut conflict warnings.
  */
 
+export function formatShortcutWarnings(warnings, fallback) {
+  const names = (Array.isArray(warnings) ? warnings : []).map((warning) => {
+    if (typeof warning !== 'string') return '';
+    return warning.match(/^([a-z0-9]+(?:\+[a-z0-9]+)+|F(?:[1-9]|1\d|2[0-4]))(?=\s*\(|$)/i)?.[1] || '';
+  }).filter(Boolean);
+  return [...new Set(names)].join(' · ') || fallback;
+}
+
 export function createDesktopSettingsModalController({
   el,
   api,
@@ -28,7 +36,9 @@ export function createDesktopSettingsModalController({
     if (el.dsShortcutWarning) {
       if (Array.isArray(warnings) && warnings.length) {
         el.dsShortcutWarning.hidden = false;
-        el.dsShortcutWarning.textContent = tr('shortcutConflictBanner', { list: warnings.join(' · ') });
+        el.dsShortcutWarning.textContent = tr('shortcutConflictBanner', {
+          list: formatShortcutWarnings(warnings, tr('shortcutConflictFallback')),
+        });
       } else {
         el.dsShortcutWarning.hidden = true;
         el.dsShortcutWarning.textContent = '';
@@ -84,7 +94,14 @@ export function createDesktopSettingsModalController({
     };
     const res = await api.send('SET_DESKTOP_CONFIG', { patch });
     if (!res?.ok) {
-      toast(res?.message || 'Could not save desktop settings.', 'error', 5000);
+      if (res?.reason === 'shortcut_error') {
+        console.warn('[ClickVideo] Shortcut registration failed:', res.message);
+        toast(tr('toastShortcutConflict', {
+          list: formatShortcutWarnings([`${patch.recordShortcut} (${res.message})`], tr('shortcutConflictFallback')),
+        }), 'error', 5000);
+      } else {
+        toast(res?.message || 'Could not save desktop settings.', 'error', 5000);
+      }
       return;
     }
     fillDesktopConfigForm(res.config, []);

@@ -15,6 +15,8 @@ const dir = await mkdtemp(join(tmpdir(), 'clickvideo-e2e-'));
 const fixtureReady = join(dir, 'fixture-ready.json');
 const bundlePath = join(dir, 'desktop-round-trip.clickdemo.json');
 const outputPath = process.env.CLICKVIDEO_E2E_OUTPUT || bundlePath;
+const uiOutput = fileURLToPath(new URL('output/playwright/', root));
+await mkdir(uiOutput, { recursive: true });
 const fixtureSource = `
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $form = New-Object Windows.Forms.Form
@@ -102,6 +104,11 @@ try {
   });
   assert.equal(inlineScriptBlocked, true, 'CSP must block untrusted inline scripts');
   const snapshot = async () => (await invoke('desktop_get_recording_status')).snapshot;
+  assert.equal((await invoke('workspace_set_settings', { patch: { theme: 'light', lang: 'en' } })).ok, true);
+  await studio.reload();
+  await studio.locator('#load-sample-btn').waitFor({ state: 'visible' });
+  await waitFor('saved native appearance', () => studio.locator('html').getAttribute('data-theme').then((theme) => theme === 'light'));
+  await studio.screenshot({ path: join(uiOutput, 'desktop-welcome-light.png'), animations: 'disabled' });
   const captureWindow = await waitFor('fixture window', async () => {
     if (target.exitCode !== null) throw new Error(`Capture fixture exited with ${target.exitCode}`);
     const ready = await readFile(fixtureReady, 'utf8').catch(() => null);
@@ -119,6 +126,11 @@ try {
   });
   assert.equal(result.ok, true, JSON.stringify(result));
   const hud = await waitFor('recording HUD', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/hud.html')));
+  await waitFor('HUD theme', () => hud.locator('html').getAttribute('data-theme').then((theme) => theme === 'light'));
+  assert.equal(await hud.locator('#capsule').evaluate((node) => {
+    const r = node.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+  }), true, 'Actual HUD controls must fit the native window');
+  await hud.screenshot({ path: join(uiOutput, 'desktop-hud-light.png'), animations: 'disabled' });
   const denied = await hud.evaluate(async () => {
     try { await window.__TAURI__.core.invoke('workspace_clear'); return ''; }
     catch (error) { return String(error); }
@@ -285,7 +297,9 @@ try {
   assert.equal(stale.ok, false);
   assert.deepEqual((await invoke('workspace_get_session', { id })).session.steps, originalProject.steps);
   await studio.locator('#continue-recording-btn').click();
-  await waitFor('continuation selector', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/selector.html')));
+  const continuationSelector = await waitFor('continuation selector', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/selector.html')));
+  await waitFor('selector theme', () => continuationSelector.locator('html').getAttribute('data-theme').then((theme) => theme === 'light'));
+  await continuationSelector.screenshot({ path: join(uiOutput, 'desktop-selector-light.png'), animations: 'disabled' });
   const continuation = await confirmFixture();
   assert.equal(continuation.snapshot.sessionId, id);
   assert.equal(continuation.snapshot.initialStepCount, originalProject.steps.length);
@@ -404,17 +418,22 @@ try {
   }
   assert.ok(framesPath);
   const previousFrames = `${framesPath}.e2e-backup`;
+  let failedHud;
   await rename(framesPath, previousFrames);
   await writeFile(framesPath, 'Test fixture preventing directory writes');
   try {
     assert.equal((await invoke('desktop_capture_result_step')).ok, true);
     await waitFor('visible native disk failure', async () => (await snapshot()).canRetry);
     assert.equal((await snapshot()).stepCount, 0);
+    failedHud = await waitFor('failed save HUD', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/hud.html')));
+    await waitFor('retry save control', () => failedHud.locator('#pause-label').textContent().then((label) => label === 'Retry save'));
+    assert.equal(await failedHud.locator('#capsule').evaluate((node) => node.getBoundingClientRect().right <= innerWidth), true);
+    await failedHud.screenshot({ path: join(uiOutput, 'desktop-hud-save-failed.png'), animations: 'disabled' });
   } finally {
     await unlink(framesPath);
     await rename(previousFrames, framesPath);
   }
-  assert.equal((await invoke('desktop_resume_recording')).ok, true);
+  await failedHud.locator('#pause-btn').click();
   await waitFor('native save retry', async () => {
     const current = await snapshot();
     return current.stepCount === 1 && !current.canRetry;
@@ -436,6 +455,20 @@ try {
     assert.equal(captured.ny, 0.5);
   }
   console.log(`Native disk recovery and ${inventory.monitors.length} monitor geometry checks passed. Scale factors: ${inventory.monitors.map((monitor) => monitor.scaleFactor).join(', ')}`);
+  for (const theme of ['light', 'dark']) {
+    await invoke('workspace_set_settings', { patch: { theme, lang: 'zh' } });
+    await studio.reload();
+    await studio.locator('#editor').waitFor({ state: 'visible' });
+    assert.equal(await studio.locator('html').getAttribute('data-theme'), theme);
+    await studio.screenshot({ path: join(uiOutput, `desktop-studio-${theme}.png`), animations: 'disabled' });
+    await studio.locator('#desktop-settings-btn').click();
+    await studio.locator('#desktop-settings-modal').waitFor({ state: 'visible' });
+    assert.equal(await studio.locator('#desktop-settings-title').textContent(), '工作区设置');
+    assert.doesNotMatch(await studio.locator('#desktop-settings-modal').textContent(), /session\.json|frames\/|MCP|Failed to register|Invalid shortcut|HotKey|Error \{/);
+    await studio.screenshot({ path: join(uiOutput, `desktop-settings-${theme}.png`), animations: 'disabled' });
+    await studio.locator('#ds-close-btn').click();
+  }
+  console.log('Actual Windows light/dark Studio, workspace settings, HUD and selector appearance passed.');
   assert.deepEqual(errors, []);
   console.log(`Desktop recording, undo, OCR, project transfer, and requested version workflows passed. Export: ${outputPath}`);
 } finally {

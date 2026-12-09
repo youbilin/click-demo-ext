@@ -30,7 +30,7 @@ const COPY = {
     hintRegion: '按住鼠标左键拖拽框选区域 · 拖边角可微调尺寸',
     hintDisplay: '点击任意显示器卡片立即开始全屏录制',
     displaySub: '点击开始全屏 / 跨应用录制',
-    warnElevated: '⚠ 管理员窗口',
+    warnElevated: '管理员窗口',
   },
   en: {
     modeWindow: 'Lock Window',
@@ -43,7 +43,7 @@ const COPY = {
     hintRegion: 'Drag to select area · Drag handles to adjust',
     hintDisplay: 'Click any display card to start recording',
     displaySub: 'Click to record full display / multi-app',
-    warnElevated: '⚠ Elevated window',
+    warnElevated: 'Administrator window',
   },
 };
 
@@ -193,6 +193,7 @@ function setMode(nextMode) {
 
   for (const btn of el.toolbar.querySelectorAll('.mode-btn')) {
     btn.classList.toggle('is-active', btn.dataset.mode === mode);
+    btn.setAttribute('aria-pressed', String(btn.dataset.mode === mode));
   }
 
   if (mode === 'window') {
@@ -448,6 +449,7 @@ async function boot() {
     if (settingsRes?.ok && (settingsRes.settings?.lang === 'en' || settingsRes.settings?.lang === 'zh')) {
       lang = settingsRes.settings.lang;
     }
+    document.documentElement.dataset.theme = settingsRes?.settings?.theme || 'system';
     if (targetsRes?.ok && targetsRes.targets) {
       targets = targetsRes.targets;
     }

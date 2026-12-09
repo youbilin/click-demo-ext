@@ -163,6 +163,10 @@ test('every HTML entry point references files that exist', () => {
     const html = readFileSync(resolve(ROOT, page), 'utf8');
     const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((p) => !p.startsWith('http'));
     for (const ref of refs) {
+      if (ref.startsWith('#')) {
+        assert.ok(html.includes(`id="${ref.slice(1)}"`), `${page} references missing anchor ${ref}`);
+        continue;
+      }
       const target = resolve(ROOT, dirname(page), ref);
       assert.ok(existsSync(target), `${page} references missing file ${ref}`);
     }

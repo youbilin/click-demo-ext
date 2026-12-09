@@ -45,6 +45,8 @@ let saveMessage = '';
 
 function applyLocale() {
   const c = COPY[lang] || COPY.en;
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  el.capsule.setAttribute('aria-label', lang === 'zh' ? '录制控制' : 'Recording controls');
   if (el.snapLabel) el.snapLabel.textContent = c.snap;
   if (el.undoLabel) el.undoLabel.textContent = c.undo;
   if (el.stopLabel) el.stopLabel.textContent = c.stop;
@@ -55,6 +57,7 @@ function render() {
   el.stepBadge.textContent = canRetry ? (lang === 'zh' ? '保存失败' : 'Save failed') : c.step(stepCount);
   el.capsule.title = saveMessage;
   el.capsule.classList.toggle('is-paused', paused);
+  el.capsule.classList.toggle('is-save-failed', canRetry);
   if (el.pauseLabel) el.pauseLabel.textContent = canRetry ? (lang === 'zh' ? '重试保存' : 'Retry save') : paused ? c.resume : c.pause;
   if (el.pauseIcon) {
     el.pauseIcon.innerHTML = paused
@@ -87,7 +90,7 @@ el.undoBtn?.addEventListener('click', () => {
 });
 
 el.pauseBtn.addEventListener('click', async () => {
-  const cmd = paused ? 'desktop_resume_recording' : 'desktop_pause_recording';
+  const cmd = canRetry || paused ? 'desktop_resume_recording' : 'desktop_pause_recording';
   const res = await invoke?.(cmd).catch(() => null);
   if (res?.ok && res.snapshot) {
     paused = Boolean(res.snapshot.paused);
@@ -111,6 +114,7 @@ async function boot() {
   if (settingsRes?.ok && (settingsRes.settings?.lang === 'en' || settingsRes.settings?.lang === 'zh')) {
     lang = settingsRes.settings.lang;
   }
+  document.documentElement.dataset.theme = settingsRes?.settings?.theme || 'system';
   applyLocale();
   if (statusRes?.ok && statusRes.snapshot) {
     paused = Boolean(statusRes.snapshot.paused);

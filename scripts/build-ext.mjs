@@ -10,7 +10,7 @@
  * Run: node scripts/build-ext.mjs [--out apps/extension/dist-unpacked]
  */
 
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +40,15 @@ export function buildExtension({ outDir = DEFAULT_EXT_OUT_DIR } = {}) {
     mkdirSync(dirname(target), { recursive: true });
     cpSync(src, target, { recursive: true });
   }
+
+  // Classic content scripts cannot import modules. Embed the same local appearance
+  // tokens used by Studio without adding a remote font or stylesheet permission.
+  const recorderPath = resolve(dest, 'src/content/recorder.js');
+  const recorder = readFileSync(recorderPath, 'utf8');
+  const marker = "const RECORDING_UI_TOKENS = /* @clickvideo-ui-tokens */ '';";
+  if (!recorder.includes(marker)) throw new Error('Recording appearance marker is missing');
+  const tokens = readFileSync(resolve(ROOT, 'packages/core/ui-tokens.css'), 'utf8');
+  writeFileSync(recorderPath, recorder.replace(marker, `const RECORDING_UI_TOKENS = ${JSON.stringify(tokens)};`), 'utf8');
 
   return dest;
 }

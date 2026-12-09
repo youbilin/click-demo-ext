@@ -43,6 +43,10 @@ Recording rules of thumb:
 
 Open **Open Studio** from the popup (or `chrome-extension://<id>/src/studio/studio.html`).
 
+The top bar holds your project title, Demo/Article view and preferences. Recording and export actions sit in the toolbar below it. Open **Demos** to search projects, archive completed work, select several projects for ZIP backups, or clean unused storage. The library stays beside the canvas in wide windows and opens as a keyboard-accessible sheet in smaller windows.
+
+Use the theme button to cycle through system, light and dark appearance. Windows recording controls use the same saved preference. See [Recording workflows](WORKFLOWS.md) for guided presets, screenshot repair, partial retakes and continued recording, and [Appearance](UI_DESIGN.md) for the shared interface.
+
 | What | How |
 | --- | --- |
 | Rename | Click the title, type, click away |
