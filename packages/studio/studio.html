@@ -390,6 +390,7 @@
                 <div id="scrub" class="scrub" data-i18n-title="playerScrubTitle" title="Click to jump to a step"><div id="scrub-fill" class="scrub-fill"></div></div>
                 <span id="duration" class="muted"></span>
                 <div class="transport-quick">
+                  <button id="add-keyframe-btn" class="btn tiny" type="button" data-i18n="btnAddKeyframe" data-i18n-title="btnAddKeyframeTitle">+ Overview beat</button>
                   <button id="add-blur-btn" class="btn tiny" type="button" data-i18n="btnAddBlur">+ Blur region</button>
                   <button id="zoom-out-btn" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
                   <button id="zoom-in-btn" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
@@ -431,6 +432,15 @@
                         <button id="auto-zoom-btn" class="btn tiny" type="button" data-i18n="btnAutoZoom">Auto</button>
                       </div>
                     </div>
+                    <label class="field">
+                      <span data-i18n="fieldStepKind">Step type</span>
+                      <select id="step-kind">
+                        <option value="click" data-i18n="kindClick">Click target</option>
+                        <option value="input" data-i18n="kindInput">Text input</option>
+                        <option value="pan" data-i18n="kindPan">Camera pan (no cursor)</option>
+                        <option value="result" data-i18n="kindResult">Full overview pause</option>
+                      </select>
+                    </label>
                     <label class="field">
                       <span data-i18n="fieldTiming">Action / Hold (ms)</span>
                       <div class="dual-num">

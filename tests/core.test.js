@@ -18,6 +18,7 @@ import {
   createStep,
   denormalizePoint,
   duplicateStep,
+  insertKeyframeStep,
   MAX_STEPS,
   moveStep,
   moveStepTo,
@@ -2193,4 +2194,44 @@ test('interactive guided tour mode renders guided chrome, input overlay, and per
 
   const preset = makeExportPreset('Onboarding Guided', { guided: true, autoplay: false });
   assert.equal(preset.guided, true);
+});
+
+test('insertKeyframeStep supports overview and cursorless camera pan beats across timeline and HTML', () => {
+  const base = createSession({
+    title: 'Keyframe Test',
+    steps: [
+      { id: 'k1', kind: 'click', x: 300, y: 200, rect: { left: 260, top: 180, width: 80, height: 36 }, label: 'Open menu' },
+    ],
+  });
+
+  const { session: withOverview, inserted, step: overviewStep } = insertKeyframeStep(base, 'k1', {
+    kind: 'result',
+    label: 'Pause overview',
+    holdMs: 2200,
+  });
+  assert.equal(inserted, true);
+  assert.equal(withOverview.steps.length, 2);
+  assert.equal(overviewStep.kind, 'result');
+  assert.equal(overviewStep.zoomEnabled, false);
+  assert.equal(overviewStep.holdMs, 2200);
+
+  const { session: withPan, step: panStep } = insertKeyframeStep(withOverview, overviewStep.id, {
+    kind: 'pan',
+    scale: 1.6,
+    nx: 0.72,
+    ny: 0.35,
+    label: 'Focus metrics panel',
+  });
+  assert.equal(withPan.steps.length, 3);
+  assert.equal(panStep.kind, 'pan');
+
+  const tl = buildTimeline(withPan);
+  assert.equal(tl.scenes[2].transition, 'pan');
+  const panState = sampleTimelineState(tl, tl.scenes[2].startMs + 600);
+  assert.equal(panState.showCursor, false);
+  assert.equal(panState.targetHighlightAlpha, 0);
+  assert.ok(panState.camera.scale > 1.04);
+
+  const html = exportInteractiveHtml(withPan, { guided: true, lang: 'en' });
+  assert.ok(html.includes('"transition":"pan"'));
 });

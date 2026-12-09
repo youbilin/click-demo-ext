@@ -14,6 +14,7 @@ import {
   createSession,
   duplicateStep,
   guessTitle,
+  insertKeyframeStep,
   moveStep,
   moveStepTo,
   removeRegion,
@@ -140,6 +141,7 @@ const el = {
   scrubFill: $('scrub-fill'),
   duration: $('duration'),
   timeline: $('timeline'),
+  addKeyframeBtn: $('add-keyframe-btn'),
   addBlur: $('add-blur-btn'),
   zoomIn: $('zoom-in-btn'),
   zoomOut: $('zoom-out-btn'),
@@ -147,6 +149,7 @@ const el = {
   confirmRedaction: $('confirm-redaction-btn'),
   stepLabel: $('step-label'),
   stepNote: $('step-note'),
+  stepKind: $('step-kind'),
   stepZoomEnabled: $('step-zoom-enabled'),
   stepScale: $('step-scale'),
   stepScaleVal: $('step-scale-val'),
@@ -296,6 +299,7 @@ function tr(key, vars) {
 
 function transitionLabel(kind) {
   if (kind === 'focus') return tr('trFocus');
+  if (kind === 'pan') return tr('trPan');
   if (kind === 'result') return tr('trResult');
   return tr('trOverview');
 }
@@ -1116,7 +1120,8 @@ function placeStageCallout(step, camera, visible) {
 
 function placeTargetGlow(step, camera, alpha = 0.92) {
   if (!el.targetGlow) return;
-  if (!step || !step.nRect || step.kind === 'result' || alpha <= 0.01) {
+  const noCursor = !step || step.kind === 'result' || step.kind === 'pan';
+  if (noCursor || !step.nRect || alpha <= 0.01) {
     el.targetGlow.style.opacity = '0';
     if (el.stageSpotlight) el.stageSpotlight.style.opacity = '0';
     placeStageCallout(step, camera, false);
@@ -1165,7 +1170,7 @@ function fireStageRipples(targetStage) {
 }
 
 function placeMarkers(step, camera, opts = {}) {
-  const isResult = step?.kind === 'result';
+  const isResult = !step || step.kind === 'result' || step.kind === 'pan';
   el.cursor.style.display = isResult ? 'none' : '';
   if (isResult) return;
 
@@ -1549,6 +1554,17 @@ function renderTimeline() {
     idx.textContent = String(index + 1);
     thumbWrap.appendChild(idx);
 
+    const actionMs = Math.round(scene?.durationMs ?? step.durationMs ?? DEFAULT_MOTION.durationMs);
+    const holdMs = Math.round(scene?.holdMs ?? step.holdMs ?? DEFAULT_MOTION.holdMs);
+    const stepTotalMs = Math.max(600, actionMs + holdMs);
+    const cardWidthPx = clamp(Math.round(stepTotalMs * 0.068), 132, 280);
+    li.style.setProperty('--step-w', `${cardWidthPx}px`);
+
+    const durBadge = document.createElement('span');
+    durBadge.className = 'step-dur-pill';
+    durBadge.textContent = `${(stepTotalMs / 1000).toFixed(1)}s`;
+    thumbWrap.appendChild(durBadge);
+
     const body = document.createElement('div');
     body.className = 'step-body';
     const label = document.createElement('span');
@@ -1557,7 +1573,7 @@ function renderTimeline() {
     const sub = document.createElement('span');
     sub.className = 'step-sub';
     const bits = [
-      `${scene?.camera?.scale ? scene.camera.scale.toFixed(2) : '1.00'}×`,
+      step.kind === 'pan' ? 'pan' : step.kind === 'result' ? 'overview' : `${scene?.camera?.scale ? scene.camera.scale.toFixed(2) : '1.00'}×`,
     ];
     if (step.desktop?.appName) bits.push(step.desktop.appName.replace(/\.exe$/i, ''));
     if (step.keystroke?.display) bits.push(step.keystroke.display);
@@ -1572,6 +1588,67 @@ function renderTimeline() {
       label.appendChild(dot);
     }
 
+    const timingBar = document.createElement('div');
+    timingBar.className = 'step-timing-bar';
+    const timingMove = document.createElement('div');
+    timingMove.className = 'step-timing-move';
+    timingMove.style.width = `${clamp((actionMs / stepTotalMs) * 100, 12, 85).toFixed(1)}%`;
+    timingBar.appendChild(timingMove);
+
+    const resizeEdge = document.createElement('div');
+    resizeEdge.className = 'step-resize-edge';
+    resizeEdge.title = 'Drag right edge to resize hold duration';
+    resizeEdge.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      event.preventDefault();
+      const stepIdx = state.session?.steps?.findIndex((s) => s.id === step.id) ?? -1;
+      if (stepIdx < 0) return;
+      li.draggable = false;
+      li.classList.add('is-resizing');
+      pushUndo();
+      const startX = event.clientX;
+      const origHoldMs = Number(step.holdMs || holdMs);
+      let nextHoldMs = origHoldMs;
+      let moved = false;
+      resizeEdge.setPointerCapture(event.pointerId);
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        if (Math.abs(dx) > 2) moved = true;
+        const deltaMs = Math.round((dx / 0.068) / 50) * 50;
+        nextHoldMs = clamp(origHoldMs + deltaMs, 400, 12000);
+        const totalLive = actionMs + nextHoldMs;
+        const wPx = clamp(Math.round(totalLive * 0.068), 132, 280);
+        li.style.setProperty('--step-w', `${wPx}px`);
+        durBadge.textContent = `${(totalLive / 1000).toFixed(1)}s`;
+        timingMove.style.width = `${clamp((actionMs / totalLive) * 100, 12, 85).toFixed(1)}%`;
+        const { session: nextSess } = updateStep(state.session, step.id, { holdMs: nextHoldMs });
+        state.session = nextSess;
+        if (stepIdx === state.index && el.stepHold) el.stepHold.value = String(Math.round(nextHoldMs));
+        updateTransport();
+      };
+      const onUp = async () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        li.draggable = true;
+        li.classList.remove('is-resizing');
+        if (!moved) {
+          state.undoStack.pop();
+          syncHistoryButtons();
+          return;
+        }
+        markDirty();
+        await persistSession();
+        renderTimeline();
+        renderInspector();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+
     const tools = document.createElement('div');
     tools.className = 'step-tools';
     const delBtn = miniButton('×', 'Delete step', () => dropStep(step.id));
@@ -1582,9 +1659,9 @@ function renderTimeline() {
       delBtn,
     );
 
-    li.append(thumbWrap, body, tools);
+    li.append(thumbWrap, body, timingBar, tools, resizeEdge);
     li.addEventListener('click', (event) => {
-      if (event.target.closest('.step-tools')) return;
+      if (event.target.closest('.step-tools, .step-resize-edge')) return;
       goTo(index);
     });
     el.timeline.appendChild(li);
@@ -1712,6 +1789,49 @@ async function duplicateCurrentStep() {
   toast(tr('toastStepDuplicated'));
 }
 
+async function insertOverviewKeyframe() {
+  const step = currentStep();
+  if (!step || !state.session) return;
+  try {
+    checkStepExport(step);
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+  pushUndo();
+  const label = state.lang === 'zh' ? '全景停顿' : 'Overview beat';
+  const { session, inserted, step: created } = insertKeyframeStep(state.session, step.id, { kind: 'result', label });
+  if (!inserted || !created) {
+    state.undoStack.pop();
+    syncHistoryButtons();
+    toast('Step limit reached (40 steps max).', 'error');
+    return;
+  }
+  const sourceFrame = state.frames[step.id];
+  if (sourceFrame) {
+    const dataUrl = sourceFrame.startsWith('data:') ? sourceFrame : frameToDataUrl(await loadImage(sourceFrame));
+    const saved = await api.send('SAVE_FRAME', {
+      sessionId: session.id,
+      stepId: created.id,
+      dataUrl,
+      width: created.viewport?.width || 1280,
+      height: created.viewport?.height || 800,
+    });
+    if (saved.ok) {
+      created.frameId = saved.frameId;
+      state.frames[created.id] = dataUrl;
+    }
+  }
+  state.session = session;
+  state.index = session.steps.findIndex((s) => s.id === created.id);
+  markDirty();
+  await persistSession();
+  renderTimeline();
+  renderInspector();
+  await renderStage();
+  toast(tr('toastKeyframeAdded'));
+}
+
 async function replaceCurrentFrame(file) {
   const step = currentStep();
   if (!step || !state.session || !file) return;
@@ -1781,6 +1901,7 @@ function renderInspector() {
   for (const node of [
     el.stepLabel,
     el.stepNote,
+    el.stepKind,
     el.stepZoomEnabled,
     el.stepScale,
     el.autoZoom,
@@ -1810,6 +1931,9 @@ function renderInspector() {
 
   el.stepLabel.value = step.label || '';
   el.stepNote.value = step.note || '';
+  if (el.stepKind) {
+    el.stepKind.value = ['click', 'input', 'pan', 'result'].includes(step.kind) ? step.kind : 'click';
+  }
   if (el.stepZoomEnabled) {
     el.stepZoomEnabled.checked = zoomOn;
     el.stepZoomEnabled.disabled = step.kind === 'result';
@@ -1820,19 +1944,20 @@ function renderInspector() {
   if (el.stepTransitionPill) el.stepTransitionPill.textContent = transitionLabel(scene?.transition);
   el.stepDuration.value = String(Math.round(step.durationMs ?? DEFAULT_MOTION.durationMs));
   if (el.stepHold) el.stepHold.value = step.holdMs ? String(Math.round(step.holdMs)) : '';
+  const noTarget = step.kind === 'result' || step.kind === 'pan';
   if (el.stepHighlightEnabled) {
-    el.stepHighlightEnabled.checked = step.highlightEnabled !== false;
-    el.stepHighlightEnabled.disabled = step.kind === 'result';
+    el.stepHighlightEnabled.checked = step.highlightEnabled !== false && !noTarget;
+    el.stepHighlightEnabled.disabled = noTarget;
   }
   if (el.stepSpotlightEnabled) {
-    el.stepSpotlightEnabled.checked = step.spotlight !== false;
-    el.stepSpotlightEnabled.disabled = step.kind === 'result';
+    el.stepSpotlightEnabled.checked = step.spotlight !== false && !noTarget;
+    el.stepSpotlightEnabled.disabled = noTarget;
   }
   if (el.clearTargetRectBtn) {
-    el.clearTargetRectBtn.disabled = step.kind === 'result' || !step.nRect;
+    el.clearTargetRectBtn.disabled = noTarget || !step.nRect;
   }
   if (el.resetTargetRectBtn) {
-    el.resetTargetRectBtn.disabled = step.kind === 'result';
+    el.resetTargetRectBtn.disabled = noTarget;
   }
 
   el.regionCount.textContent = step.regions?.length ? `(${step.regions.length})` : '';
@@ -1892,6 +2017,7 @@ async function patchStep(patch, { rerenderInspector = false } = {}) {
   await performStageUpdate();
   if (rerenderInspector) renderInspector();
   renderTimeline();
+  updateTransport();
 }
 
 async function performStageUpdate() {
@@ -1913,6 +2039,29 @@ el.stepNote?.addEventListener('input', () => {
   scheduleAutosave();
 });
 el.stepNote?.addEventListener('blur', () => persistSession());
+el.stepKind?.addEventListener('change', async () => {
+  const step = currentStep();
+  if (!step) return;
+  const kind = el.stepKind.value;
+  pushUndo();
+  const patch = { kind };
+  if (kind === 'result') {
+    patch.zoomEnabled = false;
+    patch.scale = 1;
+    patch.highlightEnabled = false;
+    patch.spotlight = false;
+  } else if (kind === 'pan') {
+    patch.zoomEnabled = true;
+    patch.scale = Math.max(1.25, step.scale && step.scale > 1.04 ? step.scale : 1.45);
+    patch.highlightEnabled = false;
+    patch.spotlight = false;
+  } else {
+    patch.highlightEnabled = true;
+    patch.spotlight = true;
+  }
+  await patchStep(patch, { rerenderInspector: true });
+  await persistSession();
+});
 el.stepZoomEnabled?.addEventListener('change', async () => {
   const step = currentStep();
   if (!step) return;
@@ -1999,6 +2148,7 @@ el.frameUploadInput?.addEventListener('change', async (event) => {
   if (file) await replaceCurrentFrame(file);
 });
 el.duplicateStep?.addEventListener('click', () => duplicateCurrentStep());
+el.addKeyframeBtn?.addEventListener('click', () => insertOverviewKeyframe());
 
 document.addEventListener('paste', async (event) => {
   if (!state.session || !currentStep()) return;

@@ -398,6 +398,50 @@ export function duplicateStep(session, stepId) {
   return { session: next, duplicated: true, step: copy };
 }
 
+/**
+ * Inserts a new camera beat (`result` 1.0x overview pause or `pan` cursorless
+ * zoom/focus) right after `afterStepId`, inheriting viewport geometry, URL,
+ * desktop metadata and baked/existing redactions from the anchor step.
+ */
+export function insertKeyframeStep(session, afterStepId, overrides = {}) {
+  const next = createSession(session);
+  if (next.steps.length >= MAX_STEPS) {
+    return { session: next, inserted: false, reason: 'step_limit_reached', step: null };
+  }
+  const idx = afterStepId ? next.steps.findIndex((s) => s.id === afterStepId) : -1;
+  const anchorIdx = idx >= 0 ? idx : next.steps.length - 1;
+  const anchor = anchorIdx >= 0 ? next.steps[anchorIdx] : null;
+  const kind = overrides.kind === 'pan' ? 'pan' : 'result';
+  const zoomEnabled = kind === 'pan';
+  const created = createStep({
+    viewport: anchor?.viewport,
+    devicePixelRatio: anchor?.devicePixelRatio ?? 1,
+    pageUrl: anchor?.pageUrl || '',
+    desktop: anchor?.desktop ? { ...anchor.desktop } : null,
+    regions: (anchor?.regions || []).map((r) => ({ ...r })),
+    piiTypes: [...(anchor?.piiTypes || [])],
+    id: createId('step'),
+    originId: null,
+    kind,
+    zoomEnabled,
+    scale: overrides.scale ?? (kind === 'pan' ? 1.4 : 1),
+    nx: overrides.nx ?? anchor?.nx ?? 0.5,
+    ny: overrides.ny ?? anchor?.ny ?? 0.5,
+    rect: null,
+    nRect: null,
+    highlightEnabled: false,
+    spotlight: false,
+    durationMs: overrides.durationMs ?? 850,
+    holdMs: overrides.holdMs ?? 1600,
+    label: typeof overrides.label === 'string' ? overrides.label : '',
+    timestamp: Date.now(),
+  });
+  const insertAt = anchorIdx >= 0 ? anchorIdx + 1 : next.steps.length;
+  next.steps.splice(insertAt, 0, created);
+  next.updatedAt = Date.now();
+  return { session: next, inserted: true, step: created };
+}
+
 export function addRegion(session, stepId, region) {
   const next = createSession(session);
   const step = next.steps.find((s) => s.id === stepId);

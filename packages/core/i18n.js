@@ -189,6 +189,13 @@ export const MESSAGES = {
     // Panels & inspector
     panelSteps: 'Steps',
     btnAddBlur: '+ Blur region',
+    btnAddKeyframe: '+ Overview beat',
+    btnAddKeyframeTitle: 'Insert a 1.0× overview pause beat after current step',
+    fieldStepKind: 'Step type',
+    kindClick: 'Click target',
+    kindInput: 'Text input',
+    kindPan: 'Camera pan (no cursor)',
+    kindResult: 'Full overview pause',
     panelDetails: 'Step details',
     fieldCaption: 'Caption',
     fieldNote: 'Note (optional)',
@@ -210,6 +217,7 @@ export const MESSAGES = {
     // Transition labels
     trFocus: 'overview → zoom → out',
     trOverview: '1.0× overview',
+    trPan: 'camera pan',
     trResult: 'result overview',
 
     // Player UI (exported HTML)
@@ -240,6 +248,7 @@ export const MESSAGES = {
     toastRegionAdded: 'Added a {mode} region — baked into export pixels.',
     toastStepDeleted: 'Step deleted — press Ctrl+Z to undo.',
     toastStepDuplicated: 'Step duplicated.',
+    toastKeyframeAdded: 'Added overview beat after current step.',
     toastFrameReplaced: 'Frame replaced.',
     toastSampleLoaded: 'Loaded interactive sample — press Play to preview the 3-gesture cursor & zoom choreography.',
     toastDeleted: 'Demo deleted.',
@@ -641,6 +650,13 @@ export const MESSAGES = {
     // Panels & inspector
     panelSteps: '步骤时间轴',
     btnAddBlur: '+ 框选打码',
+    btnAddKeyframe: '+ 全景停顿',
+    btnAddKeyframeTitle: '在当前步骤后插入一个全景停顿镜头',
+    fieldStepKind: '镜头类型',
+    kindClick: '点击操作',
+    kindInput: '输入操作',
+    kindPan: '纯运镜聚焦（无鼠标）',
+    kindResult: '1.0× 全景停顿',
     panelDetails: '步骤详情',
     fieldCaption: '步骤字幕',
     fieldNote: '补充说明（可选）',
@@ -662,6 +678,7 @@ export const MESSAGES = {
     // Transition labels
     trFocus: '全景 → 放大 → 还原',
     trOverview: '1.0× 全景',
+    trPan: '纯运镜聚焦',
     trResult: '结果全景',
 
     // Player UI (exported HTML)
@@ -692,6 +709,7 @@ export const MESSAGES = {
     toastRegionAdded: '已添加 {mode} 脱敏区域，导出时将直接重写像素。',
     toastStepDeleted: '已删除该步骤 — 可按 Ctrl+Z 撤销。',
     toastStepDuplicated: '已复制当前步骤。',
+    toastKeyframeAdded: '已在当前步骤后插入全景停顿镜头。',
     toastFrameReplaced: '已替换当前步骤画面。',
     toastSampleLoaded: '已加载交互示例 — 点击播放即可体验三态鼠标手势与推拉镜头。',
     toastDeleted: '演示已删除。',

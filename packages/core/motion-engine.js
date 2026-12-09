@@ -178,7 +178,7 @@ export function suggestScaleForStep(step, viewport) {
 }
 
 export function cursorKindForStep(kind) {
-  if (kind === 'result') return 'none';
+  if (kind === 'result' || kind === 'pan') return 'none';
   if (kind === 'input') return 'text';
   return 'pointer';
 }
@@ -190,7 +190,7 @@ export function cursorKindForStep(kind) {
  *  - click:  'click-text' | 'click-hand'
  */
 export function cursorGesturesForStep(kind) {
-  if (kind === 'result') return { move: 'none', hover: 'none', click: 'none' };
+  if (kind === 'result' || kind === 'pan') return { move: 'none', hover: 'none', click: 'none' };
   if (kind === 'input') return { move: 'arrow', hover: 'hover-text', click: 'click-text' };
   return { move: 'arrow', hover: 'hover-hand', click: 'click-hand' };
 }
@@ -292,9 +292,11 @@ export function buildTimeline(session, options = {}) {
     const transition =
       step.kind === 'result'
         ? 'result'
-        : zoomEnabled && scale > 1.04
-          ? 'focus'
-          : 'overview';
+        : step.kind === 'pan'
+          ? 'pan'
+          : zoomEnabled && scale > 1.04
+            ? 'focus'
+            : 'overview';
 
     const baseDuration = hasExplicitPacing
       ? (step.durationMs && step.durationMs !== 900 ? Math.round(step.durationMs / pacing.speed) : motion.durationMs)
@@ -430,6 +432,8 @@ export function sampleTimelineState(timeline, timeMs) {
   const overviewCam = { scale: 1, tx: 0, ty: 0, fx: 0.5, fy: 0.5 };
   const toCam = scene.camera;
   const isResult = scene.kind === 'result';
+  const isPan = scene.kind === 'pan';
+  const noCursor = isResult || isPan;
   const willZoom = !isResult && toCam.scale > 1.04;
   const hasNext = sceneIndex < scenes.length - 1;
 
@@ -438,13 +442,16 @@ export function sampleTimelineState(timeline, timeMs) {
   const fadeAlpha = rawFade * rawFade * (3 - 2 * rawFade);
 
   // Camera zoom-in / hold / pull-back-to-overview curve:
-  //  - t < 0.50            : stay at 1.0x overview so cursor travel & hover land clearly
-  //  - 0.50 <= t <= 0.82   : push smoothly IN from 1.0x -> toCam
-  //  - t > 0.82 & hold<0.66: hold cleanly at toCam during click & observation
-  //  - hold >= 0.66 (if next step exists): pull smoothly OUT from toCam -> 1.0x overview
+  //  - pan steps glide straight to toCam across t in [0..0.85]
+  //  - interactive steps hold 1.0x during cursor travel, push in [0.50..0.82],
+  //    then pull out cleanly before the next step.
   let zoomFactor = 0;
   if (willZoom) {
-    if (t < 0.5) {
+    if (isPan) {
+      if (t < 0.85) zoomFactor = cubicBezierEase(t / 0.85, curve);
+      else if (hasNext && holdT > 0.66) zoomFactor = 1 - cubicBezierEase((holdT - 0.66) / 0.34, EASINGS.glide);
+      else zoomFactor = 1;
+    } else if (t < 0.5) {
       zoomFactor = 0;
     } else if (t <= 0.82) {
       zoomFactor = cubicBezierEase((t - 0.5) / 0.32, curve);
@@ -473,7 +480,7 @@ export function sampleTimelineState(timeline, timeMs) {
   let rippleOuter = -1;
   let targetHighlightAlpha = 0;
 
-  if (!isResult) {
+  if (!noCursor) {
     const gestures = scene.gestures || cursorGesturesForStep(scene.kind || 'click');
     const trail =
       scene.trail && scene.trail.length > 1
@@ -545,7 +552,7 @@ export function sampleTimelineState(timeline, timeMs) {
   }
 
   let targetRectStage = null;
-  if (scene.nRect && !isResult) {
+  if (scene.nRect && !noCursor) {
     targetRectStage = {
       x: round(camera.tx + camera.scale * scene.nRect.x, 5),
       y: round(camera.ty + camera.scale * scene.nRect.y, 5),
@@ -563,7 +570,7 @@ export function sampleTimelineState(timeline, timeMs) {
     holdT: round(holdT, 4),
     camera,
     fadeAlpha: round(fadeAlpha, 4),
-    showCursor: !isResult,
+    showCursor: !noCursor,
     cursorPhase,
     cursorKind: cursorGesture,
     cursorGesture,
@@ -577,6 +584,6 @@ export function sampleTimelineState(timeline, timeMs) {
     rippleProgress: rippleInner,
     rippleInner,
     rippleOuter,
-    hotspotVisible: !isResult && t >= 0.44,
+    hotspotVisible: !noCursor && t >= 0.44,
   };
 }

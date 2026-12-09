@@ -831,7 +831,8 @@ export function playerRuntime() {
 
   function placeTargetHit(scene, cam, alpha, clickable) {
     if (!hotspot) return;
-    if (!scene || scene.kind === 'result' || (!clickable && alpha <= 0.01)) {
+    var noCursor = scene.kind === 'result' || scene.kind === 'pan';
+    if (!scene || noCursor || (!clickable && alpha <= 0.01)) {
       hotspot.style.opacity = '0';
       hotspot.classList.remove('is-visible');
       if (spotlightEl) spotlightEl.style.opacity = '0';
@@ -977,6 +978,8 @@ export function playerRuntime() {
     var scene = scenes[index];
     if (!scene) return;
     var isResult = scene.kind === 'result';
+    var isPan = scene.kind === 'pan';
+    var noCursor = isResult || isPan;
     var prevScene = prevIndex >= 0 && scenes[prevIndex] ? scenes[prevIndex] : null;
     var overview = { scale: 1, tx: 0, ty: 0, fx: 0.5, fy: 0.5 };
     var from = prevScene ? prevScene.camera : overview;
@@ -1000,7 +1003,7 @@ export function playerRuntime() {
     // before switching frames, so every step cleanly starts at 1.0x overview!
     var pullOutMs = (!instant && !reduceMotion && prevScene && from.scale > 1.04) ? pacingPullOutMs : 0;
 
-    if (isResult) {
+    if (noCursor) {
       if (cursor) cursor.classList.remove('is-visible');
       placeTargetHit(scene, to, 0, false);
     }
@@ -1008,7 +1011,7 @@ export function playerRuntime() {
     if (!duration) {
       var hasPrevNow = prepareFrame(index, to);
       setLayerCam(to, 1, hasPrevNow);
-      if (!isResult) {
+      if (!noCursor) {
         if (cursor) {
           cursor.classList.add('is-visible');
           cursor.setAttribute('data-gesture', gestures.hover);
@@ -1041,7 +1044,7 @@ export function playerRuntime() {
       hasPrev = prepareFrame(index, overview);
       frameSwapped = true;
     }
-    if (!isResult && cursor) {
+    if (!noCursor && cursor) {
       cursor.classList.add('is-visible');
       cursor.setAttribute('data-gesture', gestures.move);
     }
@@ -1058,7 +1061,7 @@ export function playerRuntime() {
           from.scale + (1 - from.scale) * outP
         );
         if (front) front.style.transform = cameraCss(outCam);
-        if (!isResult && prevScene) {
+        if (!noCursor && prevScene) {
           placeProjected(cursor, prevScene.point, outCam);
           if (cursor) {
             cursor.setAttribute('data-gesture', gestures.move);
@@ -1081,18 +1084,21 @@ export function playerRuntime() {
       var rawFade = hasPrev ? clamp(t / 0.22, 0, 1) : 1;
       var fadeAlpha = rawFade * rawFade * (3 - 2 * rawFade);
 
-      // Camera: calm 1.0x while arrow moves (0..0.50), then smooth push-in (0.50..0.82)
       var zf = 0;
       if (willZoom) {
-        if (t >= 0.82) zf = 1;
-        else if (t > 0.5) zf = ease((t - 0.5) / 0.32, data.easingCurve);
+        if (isPan) {
+          zf = t >= 0.85 ? 1 : ease(t / 0.85, data.easingCurve);
+        } else {
+          if (t >= 0.82) zf = 1;
+          else if (t > 0.5) zf = ease((t - 0.5) / 0.32, data.easingCurve);
+        }
       }
       var cam = zf > 0.0005
         ? computeCam(0.5 + (to.fx - 0.5) * zf, 0.5 + (to.fy - 0.5) * zf, 1 + (to.scale - 1) * zf)
         : overview;
       setLayerCam(cam, fadeAlpha, hasPrev);
 
-      if (!isResult) {
+      if (!noCursor) {
         var pt = scene.point;
         var tilt = 0;
         var cScale = 1;
@@ -1151,7 +1157,7 @@ export function playerRuntime() {
         rafId = requestAnimationFrame(tick);
       } else {
         setLayerCam(to, 1, hasPrev);
-        if (!isResult) {
+        if (!noCursor) {
           if (cursor) {
             cursor.setAttribute('data-gesture', gestures.hover);
             cursor.style.transform = 'scale(1)';
@@ -1356,7 +1362,7 @@ export function playerRuntime() {
     if (e.target.closest && e.target.closest('button, input')) return;
     if (guided) {
       var sc = scenes[current];
-      if (!sc || sc.kind === 'result') {
+      if (!sc || sc.kind === 'result' || sc.kind === 'pan') {
         advance();
         return;
       }
