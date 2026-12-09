@@ -31,6 +31,15 @@ pub struct AppState {
     pub shortcut_warnings: Mutex<Vec<String>>,
 }
 
+fn is_local_app_url(url: &tauri::Url) -> bool {
+    url.username().is_empty() && url.password().is_none() && url.port().is_none()
+        && match url.scheme() {
+            "tauri" => url.host_str() == Some("localhost"),
+            "http" | "https" => url.host_str() == Some("tauri.localhost"),
+            _ => false,
+        }
+}
+
 #[tauri::command]
 fn desktop_ping(state: State<'_, AppState>) -> Value {
     let config = state.workspace.lock().map(|ws| ws.config()).ok();
@@ -638,6 +647,12 @@ pub fn run() {
 
     tauri::Builder::default()
         .register_uri_scheme_protocol("clickvideo", |ctx, request| {
+            let origin = request.headers().get("Origin").and_then(|value| value.to_str().ok());
+            let trusted_origin = origin.is_none_or(|origin| matches!(origin, "http://tauri.localhost" | "https://tauri.localhost" | "tauri://localhost"));
+            if ctx.webview_label() != "main" || !trusted_origin {
+                return tauri::http::Response::builder().status(403).body(Vec::new()).unwrap();
+            }
+            let cors_origin = origin.unwrap_or("http://tauri.localhost");
             let path = request.uri().path();
             let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
             if segments.len() == 3 && segments[0] == "frame" {
@@ -654,7 +669,8 @@ pub fn run() {
                     if let Ok(resp) = tauri::http::Response::builder()
                         .status(200)
                         .header("Content-Type", mime)
-                        .header("Access-Control-Allow-Origin", "*")
+                        .header("Access-Control-Allow-Origin", cors_origin)
+                        .header("X-Content-Type-Options", "nosniff")
                         .header("Cache-Control", "no-store")
                         .body(bytes)
                     {
@@ -664,13 +680,16 @@ pub fn run() {
             }
             tauri::http::Response::builder()
                 .status(404)
-                .header("Access-Control-Allow-Origin", "*")
+                .header("Access-Control-Allow-Origin", cors_origin)
                 .body(Vec::new())
                 .unwrap()
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
+        .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("local-navigation")
+            .on_navigation(|_webview, url| is_local_app_url(url))
+            .build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![]),

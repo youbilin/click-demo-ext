@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 
 if (process.platform !== 'win32') throw new Error('Desktop E2E requires Windows');
 const root = new URL('../', import.meta.url);
-const exe = fileURLToPath(new URL('apps/desktop/src-tauri/target/release/clickdemo-desktop.exe', root));
+const exe = process.env.CLICKVIDEO_E2E_EXECUTABLE || fileURLToPath(new URL('apps/desktop/src-tauri/target/release/clickdemo-desktop.exe', root));
 const dir = await mkdtemp(join(tmpdir(), 'clickvideo-e2e-'));
 const fixtureReady = join(dir, 'fixture-ready.json');
 const bundlePath = join(dir, 'desktop-round-trip.clickdemo.json');
@@ -93,6 +93,14 @@ try {
   const errors = [];
   studio.on('pageerror', (error) => errors.push(error.message));
   const invoke = (cmd, args = {}) => studio.evaluate(([command, payload]) => window.__TAURI__.core.invoke(command, payload), [cmd, args]);
+  const inlineScriptBlocked = await studio.evaluate(() => {
+    const script = document.createElement('script');
+    script.textContent = 'window.__CSP_PROBE__ = true';
+    document.body.append(script);
+    script.remove();
+    return window.__CSP_PROBE__ !== true;
+  });
+  assert.equal(inlineScriptBlocked, true, 'CSP must block untrusted inline scripts');
   const snapshot = async () => (await invoke('desktop_get_recording_status')).snapshot;
   const captureWindow = await waitFor('fixture window', async () => {
     if (target.exitCode !== null) throw new Error(`Capture fixture exited with ${target.exitCode}`);
@@ -106,6 +114,12 @@ try {
     target: { mode: 'window', hwnd, pid, title: 'ClickVideo E2E Capture', appName: 'Fixture', rect: { x, y, width, height } },
   });
   assert.equal(result.ok, true, JSON.stringify(result));
+  const hud = await waitFor('recording HUD', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/hud.html')));
+  const denied = await hud.evaluate(async () => {
+    try { await window.__TAURI__.core.invoke('workspace_clear'); return ''; }
+    catch (error) { return String(error); }
+  });
+  assert.match(denied, /not allowed|denied|permission/i, 'HUD must not be able to erase workspace projects');
   for (const count of [1, 2]) {
     assert.equal((await invoke('desktop_capture_result_step')).ok, true);
     await waitFor(`${count} recorded frame(s)`, async () => (await snapshot())?.stepCount === count);

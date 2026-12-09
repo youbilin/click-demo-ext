@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "selector-local",
+  "description": "Local selector commands only",
+  "local": true,
+  "windows": [
+    "selector",
+    "selector-*"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit",
+    "allow-workspace-get-settings",
+    "allow-desktop-list-capture-targets",
+    "allow-desktop-cancel-selector",
+    "allow-desktop-confirm-capture-target"
+  ]
+}

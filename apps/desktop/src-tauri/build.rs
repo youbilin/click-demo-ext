@@ -1,3 +1,47 @@
+const COMMANDS: &[&str] = &[
+    "desktop_ping",
+    "desktop_get_config",
+    "desktop_set_config",
+    "desktop_pick_workspace_dir",
+    "desktop_open_workspace_folder",
+    "desktop_save_file",
+    "desktop_export_markdown_bundle",
+    "desktop_list_capture_targets",
+    "desktop_open_selector",
+    "desktop_cancel_selector",
+    "desktop_confirm_capture_target",
+    "desktop_start_recording",
+    "desktop_stop_recording",
+    "desktop_toggle_recording",
+    "desktop_pause_recording",
+    "desktop_resume_recording",
+    "desktop_capture_result_step",
+    "desktop_undo_last_step",
+    "desktop_start_hud_drag",
+    "desktop_get_recording_status",
+    "desktop_quit_app",
+    "workspace_get_settings",
+    "workspace_set_settings",
+    "workspace_list_sessions",
+    "workspace_list_project_versions",
+    "workspace_commit_project",
+    "workspace_storage_usage",
+    "workspace_cleanup_storage",
+    "workspace_get_session",
+    "workspace_get_session_frames",
+    "workspace_get_session_frame_urls",
+    "workspace_get_frame",
+    "workspace_save_session",
+    "workspace_delete_session",
+    "workspace_save_frame",
+    "workspace_delete_frame",
+    "workspace_delete_session_frames",
+    "workspace_clear",
+];
+
 fn main() {
-    tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    ).expect("Failed to build desktop command permissions");
 }

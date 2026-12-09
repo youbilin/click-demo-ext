@@ -118,7 +118,8 @@ const CARGO_MAP = {
   check: ['check'],
   test: ['test'],
   dev: ['run'],
-  build: ['build', '--release'],
+  'build-debug': ['build', '--features', 'tauri/custom-protocol'],
+  build: ['build', '--release', '--features', 'tauri/custom-protocol'],
 };
 
 const cargoArgs = CARGO_MAP[cmd];
@@ -128,6 +129,11 @@ if (!cargoArgs) {
 }
 
 const { cargoBin, toolchainArgs, env } = resolveWindowsCargoEnv();
+if (cmd === 'build-debug') {
+  const previewConfig = env.TAURI_CONFIG ? JSON.parse(env.TAURI_CONFIG) : {};
+  previewConfig.identifier = 'dev.clickvideo.desktop.preview';
+  env.TAURI_CONFIG = JSON.stringify(previewConfig);
+}
 const result = spawnSync(cargoBin, [...toolchainArgs, ...cargoArgs, ...extraArgs], {
   cwd: TAURI_DIR,
   env,

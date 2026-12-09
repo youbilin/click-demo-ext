@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "hud-local",
+  "description": "Local hud commands only",
+  "local": true,
+  "windows": [
+    "hud"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-workspace-get-settings",
+    "allow-desktop-get-recording-status",
+    "allow-desktop-capture-result-step",
+    "allow-desktop-undo-last-step",
+    "allow-desktop-pause-recording",
+    "allow-desktop-resume-recording",
+    "allow-desktop-stop-recording",
+    "allow-desktop-start-hud-drag"
+  ]
+}
