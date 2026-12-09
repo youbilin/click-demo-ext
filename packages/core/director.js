@@ -188,6 +188,9 @@ export const DEFAULT_DIRECTOR = Object.freeze({
     strokeColor: '',
     clickColor: '',
     ripple: 'double',
+    springPhysics: true,
+    motionBlur: true,
+    hideIdle: false,
   }),
   pacing: Object.freeze({
     preset: 'apple-keynote',
@@ -274,6 +277,9 @@ export function resolveCursorStyle(director) {
     clickColor: dir.cursor.clickColor || preset.clickColor,
     glow: Boolean(preset.glow),
     ripple: dir.cursor.ripple,
+    springPhysics: Boolean(dir.cursor.springPhysics),
+    motionBlur: Boolean(dir.cursor.motionBlur),
+    hideIdle: Boolean(dir.cursor.hideIdle),
   };
 }
 
@@ -409,6 +415,9 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
       strokeColor: cleanColor(cur.strokeColor, ''),
       clickColor: cleanColor(cur.clickColor, ''),
       ripple: RIPPLE_STYLES.includes(cur.ripple) ? cur.ripple : DEFAULT_DIRECTOR.cursor.ripple,
+      springPhysics: cur.springPhysics !== undefined ? Boolean(cur.springPhysics) : DEFAULT_DIRECTOR.cursor.springPhysics,
+      motionBlur: cur.motionBlur !== undefined ? Boolean(cur.motionBlur) : DEFAULT_DIRECTOR.cursor.motionBlur,
+      hideIdle: cur.hideIdle !== undefined ? Boolean(cur.hideIdle) : DEFAULT_DIRECTOR.cursor.hideIdle,
     },
     pacing: {
       preset: pacingPreset,

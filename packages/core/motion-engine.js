@@ -396,8 +396,32 @@ export function sceneAtTime(timeline, timeMs) {
   return scenes.length - 1;
 }
 
+/**
+ * Underdamped second-order spring easing (`t` in [0..1]) with crisp overshoot settle.
+ */
+export function springEase(t, stiffness = 95, damping = 16) {
+  const x = clamp(Number(t) || 0, 0, 1);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const omega = Math.sqrt(Math.max(10, stiffness));
+  const zeta = clamp(damping / (2 * omega), 0.1, 0.99);
+  const wd = omega * Math.sqrt(Math.max(0.01, 1 - zeta * zeta));
+  const evalSpring = (u) => 1 - Math.exp(-zeta * omega * u) * (Math.cos(wd * u) + ((zeta * omega) / wd) * Math.sin(wd * u));
+  const at1 = evalSpring(1) || 1;
+  return round(evalSpring(x) / at1, 5);
+}
+
 function sampleTrailPoint(trail, progress, fallback) {
   if (!trail || trail.length < 2) return fallback;
+  if (progress > 1) {
+    const a = trail[trail.length - 2];
+    const b = trail[trail.length - 1];
+    const extra = (progress - 1) * 0.55;
+    return {
+      x: clamp(b.x + (b.x - a.x) * extra, 0, 1),
+      y: clamp(b.y + (b.y - a.y) * extra, 0, 1),
+    };
+  }
   const p = clamp(progress, 0, 1);
   const exact = p * (trail.length - 1);
   const lo = Math.min(trail.length - 1, Math.floor(exact));
@@ -481,9 +505,16 @@ export function sampleTimelineState(timeline, timeMs) {
   let cursorTiltDeg = 0;
   let cursorPhase = 'none'; // 'move' | 'hover' | 'click' | 'none'
   let cursorGesture = 'none'; // 'arrow' | 'hover-hand' | 'click-hand' | 'hover-text' | 'click-text' | 'none'
+  let cursorOpacity = 1;
+  let cursorSpeed = 0;
+  const cursorTrail = [];
   let rippleInner = -1;
   let rippleOuter = -1;
   let targetHighlightAlpha = 0;
+  const curCfg = timeline.director?.cursor || {};
+  const springEnabled = curCfg.springPhysics !== false;
+  const blurEnabled = curCfg.motionBlur !== false;
+  const hideIdle = curCfg.hideIdle === true;
 
   if (!noCursor) {
     const gestures = scene.gestures || cursorGesturesForStep(scene.kind || 'click');
@@ -498,17 +529,31 @@ export function sampleTimelineState(timeline, timeMs) {
           );
 
     if (t < 0.44) {
-      // Phase 1: Transition — crisp Arrow glides in 1.0x overview
+      // Phase 1: Transition — crisp Arrow glides in 1.0x overview (spring or cubic easing)
       const moveT = clamp((t - 0.04) / 0.4, 0, 1);
-      const moveE = cubicBezierEase(moveT, curve);
+      const easeMove = (u) => (springEnabled ? springEase(u) : cubicBezierEase(u, curve));
+      const moveE = easeMove(moveT);
       cursorPoint = sampleTrailPoint(trail, moveE, scene.point);
-      const eps = 0.025;
-      const pPrev = sampleTrailPoint(trail, clamp(moveE - eps, 0, 1), cursorPoint);
-      const pNext = sampleTrailPoint(trail, clamp(moveE + eps, 0, 1), cursorPoint);
-      const vx = (pNext.x - pPrev.x) / (eps * 2);
-      cursorTiltDeg = round(clamp(vx * 18 * Math.sin(Math.PI * moveT), -13, 13), 2);
+      const dt = 0.03;
+      const pPrev = sampleTrailPoint(trail, easeMove(clamp(moveT - dt, 0, 1)), cursorPoint);
+      const pNext = sampleTrailPoint(trail, easeMove(clamp(moveT + dt, 0, 1)), cursorPoint);
+      const vx = (pNext.x - pPrev.x) / (dt * 2);
+      const vy = (pNext.y - pPrev.y) / (dt * 2);
+      cursorSpeed = round(Math.hypot(vx, vy), 3);
+      cursorTiltDeg = round(clamp(vx * 14 * Math.sin(Math.PI * moveT), -13, 13), 2);
       cursorPhase = 'move';
       cursorGesture = gestures.move;
+      if (blurEnabled && cursorSpeed > 0.3 && moveT > 0.04) {
+        const ghosts = [
+          { off: 0.035, alpha: 0.24 },
+          { off: 0.07, alpha: 0.14 },
+          { off: 0.105, alpha: 0.07 },
+        ];
+        for (const g of ghosts) {
+          const gp = sampleTrailPoint(trail, easeMove(Math.max(0, moveT - g.off)), cursorPoint);
+          cursorTrail.push({ ...projectPoint(gp, camera), alpha: g.alpha });
+        }
+      }
     } else if (t < 0.8) {
       // Phase 2: Dedicated Hover Beat (~35% of action!) — visibly shows Hover Hand / I-beam
       cursorPoint = scene.point;
@@ -540,10 +585,14 @@ export function sampleTimelineState(timeline, timeMs) {
         cursorPhase = 'move';
         cursorGesture = gestures.move;
         targetHighlightAlpha = round(clamp((1 - (holdT - 0.72) / 0.28) * 0.72, 0, 1), 3);
+        if (hideIdle) cursorOpacity = round(clamp((holdT - 0.72) / 0.15, 0, 1), 3);
       } else {
         cursorPhase = 'hover';
         cursorGesture = gestures.hover;
         targetHighlightAlpha = 0.72;
+        if (hideIdle && holdT > 0.25) {
+          cursorOpacity = round(clamp(1 - (holdT - 0.25) / 0.2, 0, 1), 3);
+        }
       }
     }
 
@@ -586,6 +635,9 @@ export function sampleTimelineState(timeline, timeMs) {
     targetHighlightAlpha,
     cursorScale,
     cursorTiltDeg,
+    cursorOpacity,
+    cursorSpeed,
+    cursorTrail,
     rippleProgress: rippleInner,
     rippleInner,
     rippleOuter,

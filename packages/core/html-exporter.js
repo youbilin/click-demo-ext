@@ -439,6 +439,10 @@ export function playerRuntime() {
   var calloutStyle = calloutCfg.style || 'floating';
   var rippleMode = (director.cursor && director.cursor.ripple) || 'double';
   var pacingPullOutMs = (data.pacing && data.pacing.pullOutMs) || 280;
+  var curSpring = !director.cursor || director.cursor.springPhysics !== false;
+  var curBlur = !director.cursor || director.cursor.motionBlur !== false;
+  var curHideIdle = Boolean(director.cursor && director.cursor.hideIdle);
+  var idleFadeTimer = 0;
   var cursor = root.querySelector('.cd-cursor');
   var ripple = root.querySelector('.cd-ripple');
   var rippleOuter = root.querySelector('.cd-ripple-outer');
@@ -476,6 +480,25 @@ export function playerRuntime() {
   var activeFrame = null;
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  function springStep(t) {
+    var x = clamp(t, 0, 1);
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    var omega = Math.sqrt(95);
+    var zeta = 16 / (2 * omega);
+    var wd = omega * Math.sqrt(Math.max(0.01, 1 - zeta * zeta));
+    function ev(u) { return 1 - Math.exp(-zeta * omega * u) * (Math.cos(wd * u) + (zeta * omega / wd) * Math.sin(wd * u)); }
+    return ev(x) / (ev(1) || 1);
+  }
+
+  function scheduleIdleCursorHide() {
+    clearTimeout(idleFadeTimer);
+    if (!curHideIdle || !cursor) return;
+    idleFadeTimer = setTimeout(function () {
+      if (cursor) cursor.style.opacity = '0';
+    }, 450);
+  }
 
   function ease(t, curve) {
     var c = curve || [0.22, 1, 0.36, 1];
@@ -968,6 +991,15 @@ export function playerRuntime() {
 
   function pointAlongTrail(trail, progress, fallback) {
     if (!trail || trail.length < 2) return fallback;
+    if (progress > 1) {
+      var la = trail[trail.length - 2];
+      var lb = trail[trail.length - 1];
+      var ex = (progress - 1) * 0.55;
+      return {
+        x: clamp(lb.x + (lb.x - la.x) * ex, 0, 1),
+        y: clamp(lb.y + (lb.y - la.y) * ex, 0, 1)
+      };
+    }
     var target = clamp(progress, 0, 1);
     var total = 0;
     var lengths = [];
@@ -1013,6 +1045,11 @@ export function playerRuntime() {
     renderKeystroke(scene);
     hideGuideInput();
     playSceneVoice(scene);
+    clearTimeout(idleFadeTimer);
+    if (cursor) {
+      cursor.style.opacity = '';
+      cursor.style.filter = '';
+    }
     if (progressFill) progressFill.style.width = ((index + 1) / scenes.length) * 100 + '%';
     if (progress) progress.setAttribute('aria-valuenow', String(index + 1));
     if (counter) counter.textContent = (index + 1) + ' / ' + scenes.length;
@@ -1046,6 +1083,7 @@ export function playerRuntime() {
         syncGuideInput(scene, to);
         if (guided && index === 0) showGuideToast(ui.guidedPrompt || ui.clickNext, false, 2400);
         fireRipple();
+        scheduleIdleCursorHide();
       }
       return;
     }
@@ -1130,13 +1168,22 @@ export function playerRuntime() {
         if (t < 0.44) {
           // Phase 1: Transition — crisp Arrow glides in 1.0x overview
           var mt = clamp((t - 0.04) / 0.4, 0, 1);
-          var me = ease(mt, data.easingCurve);
+          var me = curSpring ? springStep(mt) : ease(mt, data.easingCurve);
           pt = pointAlongTrail(trail, me, scene.point);
           var pA = pointAlongTrail(trail, clamp(me - 0.025, 0, 1), pt);
-          var pB = pointAlongTrail(trail, clamp(me + 0.025, 0, 1), pt);
-          tilt = clamp(((pB.x - pA.x) / 0.05) * 18 * Math.sin(Math.PI * mt), -13, 13);
+          var pB = pointAlongTrail(trail, clamp(me + 0.025, 0, 1.05), pt);
+          var vx = (pB.x - pA.x) / 0.05;
+          var vy = (pB.y - pA.y) / 0.05;
+          var spd = Math.sqrt(vx * vx + vy * vy);
+          tilt = clamp(vx * 18 * Math.sin(Math.PI * mt), -13, 13);
           gesture = gestures.move;
+          if (curBlur && cursor && spd > 0.35) {
+            var bx = clamp(-vx * 2.2, -6, 6).toFixed(1);
+            var by = clamp(-vy * 2.2, -6, 6).toFixed(1);
+            cursor.style.filter = 'drop-shadow(' + bx + 'px ' + by + 'px 3px rgba(59,130,246,0.34)) drop-shadow(0 6px 12px rgba(0,0,0,0.46))';
+          }
         } else if (t < 0.8) {
+          if (cursor && cursor.style.filter) cursor.style.filter = '';
           // Phase 2: Dedicated Hover Beat — Hover Hand / I-beam visibly rests on target
           gesture = gestures.hover;
           glowA = clamp((t - 0.44) / 0.14, 0, 1) * 0.78;
@@ -1183,6 +1230,7 @@ export function playerRuntime() {
           if (cursor) {
             cursor.setAttribute('data-gesture', gestures.hover);
             cursor.style.transform = 'scale(1)';
+            cursor.style.filter = '';
           }
           placeProjected(cursor, scene.point, to);
           placeProjected(ripple, scene.point, to);
@@ -1190,6 +1238,7 @@ export function playerRuntime() {
           placeTargetHit(scene, to, guided ? 0.94 : 0.72, true);
           syncGuideInput(scene, to);
           if (guided && index === 0) showGuideToast(ui.guidedPrompt || ui.clickNext, false, 2400);
+          scheduleIdleCursorHide();
         }
       }
     }

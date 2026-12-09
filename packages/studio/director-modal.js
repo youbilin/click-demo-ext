@@ -82,6 +82,9 @@ export function createDirectorModalController({
     if (el.dirCurStroke) el.dirCurStroke.value = curStyle.strokeColor;
     if (el.dirCurClick) el.dirCurClick.value = curStyle.clickColor;
     if (el.dirCurRipple) el.dirCurRipple.value = dir.cursor.ripple || 'double';
+    if (el.dirCurSpring) el.dirCurSpring.checked = Boolean(curStyle.springPhysics);
+    if (el.dirCurBlur) el.dirCurBlur.checked = Boolean(curStyle.motionBlur);
+    if (el.dirCurHideIdle) el.dirCurHideIdle.checked = Boolean(curStyle.hideIdle);
     if (el.dirMotionPreset) el.dirMotionPreset.value = dir.pacing.preset || 'apple-keynote';
     if (el.dirSpeed) el.dirSpeed.value = String(dir.pacing.speed);
     if (el.dirSpeedVal) el.dirSpeedVal.textContent = `${dir.pacing.speed.toFixed(1)}×`;
@@ -230,6 +233,15 @@ export function createDirectorModalController({
   bindContinuous(el.dirCurClick, (dir) => { dir.cursor.clickColor = el.dirCurClick.value; });
   el.dirCurRipple?.addEventListener('change', () => {
     void patchDirector((dir) => { dir.cursor.ripple = el.dirCurRipple.value; });
+  });
+  el.dirCurSpring?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.cursor.springPhysics = Boolean(el.dirCurSpring.checked); });
+  });
+  el.dirCurBlur?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.cursor.motionBlur = Boolean(el.dirCurBlur.checked); });
+  });
+  el.dirCurHideIdle?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.cursor.hideIdle = Boolean(el.dirCurHideIdle.checked); });
   });
 
   el.dirMotionPreset?.addEventListener('change', () => {

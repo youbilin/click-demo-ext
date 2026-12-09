@@ -502,6 +502,9 @@ export const MESSAGES = {
     aspect9_16: '9:16',
     aspect1_1: '1:1',
     aspect4_3: '4:3',
+    checkCursorSpring: 'Spring-damped cursor physics',
+    checkCursorBlur: 'Velocity motion blur trail',
+    checkCursorHideIdle: 'Auto-hide resting cursor',
   },
 
   zh: {
@@ -994,6 +997,9 @@ export const MESSAGES = {
     aspect9_16: '9:16 竖屏',
     aspect1_1: '1:1 方形',
     aspect4_3: '4:3 幻灯',
+    checkCursorSpring: '弹簧阻尼平滑鼠标轨迹',
+    checkCursorBlur: '高速移动动态拖影',
+    checkCursorHideIdle: '静止时自动淡出鼠标',
   },
 };
 

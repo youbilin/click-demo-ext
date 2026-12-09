@@ -217,6 +217,9 @@ const el = {
   dirCurStroke: $('dir-cur-stroke'),
   dirCurClick: $('dir-cur-click'),
   dirCurRipple: $('dir-cur-ripple'),
+  dirCurSpring: $('dir-cur-spring'),
+  dirCurBlur: $('dir-cur-blur'),
+  dirCurHideIdle: $('dir-cur-hide-idle'),
   dirMotionPreset: $('dir-motion-preset'),
   dirSpeed: $('dir-speed'),
   dirSpeedVal: $('dir-speed-val'),
@@ -1349,6 +1352,7 @@ function placeMarkers(step, camera, opts = {}) {
   el.cursor.setAttribute('data-gesture', gesture === 'none' ? 'arrow' : gesture);
   el.cursor.style.left = `${cur.x * 100}%`;
   el.cursor.style.top = `${cur.y * 100}%`;
+  el.cursor.style.opacity = String(opts.cursorOpacity ?? 1);
   el.cursor.style.transform =
     cTilt || cScale !== 1
       ? `rotate(${cTilt.toFixed(2)}deg) scale(${cScale.toFixed(3)})`
@@ -2538,6 +2542,7 @@ async function goTo(index) {
         cursorGesture: st.cursorGesture,
         cursorScale: st.cursorScale,
         cursorTiltDeg: st.cursorTiltDeg,
+        cursorOpacity: st.cursorOpacity,
       });
       placeTargetGlow(proj, st.camera, st.targetHighlightAlpha);
       positionRegionBoxes(proj, st.camera);
@@ -2654,6 +2659,7 @@ async function startPlayback() {
         cursorGesture: st.cursorGesture,
         cursorScale: st.cursorScale,
         cursorTiltDeg: st.cursorTiltDeg,
+        cursorOpacity: st.cursorOpacity,
       });
       placeTargetGlow(proj, st.camera, st.targetHighlightAlpha);
       positionRegionBoxes(proj, st.camera);

@@ -886,15 +886,37 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
       ctx.restore();
     }
 
-    const px = vpX + st.cursorStage.x * vpW;
-    const py = vpY + st.cursorStage.y * vpH;
-    drawCraftedCursor(ctx, px, py, {
-      size: Math.max(18, Math.round(vpW * 0.025 * curStyle.size)),
-      gesture: st.cursorGesture || 'arrow',
-      scale: st.cursorScale || 1,
-      tiltDeg: st.cursorTiltDeg || 0,
-      style: curStyle,
-    });
+    const curAlpha = st.cursorOpacity ?? 1;
+    const curPxSize = Math.max(18, Math.round(vpW * 0.025 * curStyle.size));
+    if (curAlpha > 0.01) {
+      if (curStyle.motionBlur && Array.isArray(st.cursorTrail) && st.cursorTrail.length) {
+        for (const ghost of st.cursorTrail) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, (ghost.alpha || 0.15) * curAlpha));
+          drawCraftedCursor(ctx, vpX + ghost.x * vpW, vpY + ghost.y * vpH, {
+            size: curPxSize,
+            gesture: st.cursorGesture || 'arrow',
+            scale: (st.cursorScale || 1) * 0.96,
+            tiltDeg: st.cursorTiltDeg || 0,
+            style: curStyle,
+          });
+          ctx.restore();
+        }
+      }
+
+      const px = vpX + st.cursorStage.x * vpW;
+      const py = vpY + st.cursorStage.y * vpH;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, curAlpha));
+      drawCraftedCursor(ctx, px, py, {
+        size: curPxSize,
+        gesture: st.cursorGesture || 'arrow',
+        scale: st.cursorScale || 1,
+        tiltDeg: st.cursorTiltDeg || 0,
+        style: curStyle,
+      });
+      ctx.restore();
+    }
   }
 
   // Anchored floating callout card (Arcade style) inside viewport when configured.

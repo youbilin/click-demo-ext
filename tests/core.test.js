@@ -53,6 +53,7 @@ import {
   projectPoint,
   sampleTimelineState,
   sceneAtTime,
+  springEase,
   suggestScale,
   suggestScaleForStep,
 } from '../packages/core/motion-engine.js';
@@ -2351,4 +2352,44 @@ test('multi-aspect ratio presets adapt viewport, boost portrait zoom, and preser
 
   const html = exportInteractiveHtml(patched.session, { lang: 'en' });
   assert.ok(html.includes('--cd-aspect:0.5625'));
+});
+
+test('springEase, velocity cursorTrail ghosts, and hideIdle cursorOpacity work across renderers', () => {
+  assert.equal(springEase(0), 0);
+  assert.equal(springEase(1), 1);
+  assert.ok(springEase(0.6) > 0.9, 'underdamped spring reaches target crisply with overshoot feel');
+
+  const session = createSession({
+    title: 'Spring Physics Demo',
+    director: {
+      cursor: { preset: 'macos-dark', springPhysics: true, motionBlur: true, hideIdle: true },
+    },
+    steps: [
+      { id: 'c1', kind: 'click', x: 180, y: 180, durationMs: 900, holdMs: 1400, label: 'Start' },
+      { id: 'c2', kind: 'click', x: 1020, y: 620, durationMs: 900, holdMs: 1400, label: 'Finish' },
+    ],
+  });
+  assert.equal(session.director.cursor.hideIdle, true);
+
+  const tl = buildTimeline(session);
+  const stMidMove = sampleTimelineState(tl, tl.scenes[1].startMs + 160);
+  assert.equal(stMidMove.cursorPhase, 'move');
+  assert.ok(Array.isArray(stMidMove.cursorTrail) && stMidMove.cursorTrail.length === 3);
+
+  const stResting = sampleTimelineState(tl, tl.scenes[0].startMs + tl.scenes[0].durationMs + Math.round(tl.scenes[0].holdMs * 0.55));
+  assert.equal(stResting.cursorOpacity, 0);
+  const stPullOut = sampleTimelineState(tl, tl.scenes[0].startMs + tl.scenes[0].durationMs + Math.round(tl.scenes[0].holdMs * 0.86));
+  assert.ok(stPullOut.cursorOpacity > 0.5, 'resting cursor fades back in before moving to next step');
+
+  const noop = () => {};
+  const ctx = {
+    save: noop, restore: noop, beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop,
+    quadraticCurveTo: noop, arc: noop, rect: noop, fillRect: noop, fill: noop, stroke: noop,
+    clip: noop, translate: noop, scale: noop, rotate: noop, fillText: noop,
+    measureText: (txt) => ({ width: String(txt).length * 7 }),
+  };
+  drawTimelineFrame(ctx, tl, {}, tl.scenes[1].startMs + 160, 1280, 800, { showLabels: true });
+
+  const html = exportInteractiveHtml(session, { lang: 'en' });
+  assert.ok(html.includes('"hideIdle":true'));
 });
