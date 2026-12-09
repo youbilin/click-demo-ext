@@ -40,8 +40,8 @@ claude mcp add clickdemo -- node /ABSOLUTE/PATH/TO/click-demo-ext/mcp/server.mjs
 
 ## Recommended Workflow
 
-1. Record your product flow with the **ClickDemo** Chrome extension.
-2. In Studio, click **More ▾ → Project bundle (JSON + frames)** to save `my-demo.clickdemo.json`.
+1. Record your product flow with the **ClickDemo** browser extension or **ClickVideo Desktop** on Windows.
+2. In Studio, choose **More → Transfer project (.clickdemo.json)** to save `my-demo.clickdemo.json`.
 3. Ask Claude / Gemini:
    > *"Inspect `my-demo.clickdemo.json`, look at the screenshots of each step so nothing overlaps, switch to `snappy-saas` motion at `1.2x` speed, use the `neon-cyan` cursor, place bold 18px captions at top-center, write punchy launch callouts + intro/outro title cards, and export `launch-demo.html` (plus unpack Remotion assets into `./remotion-assets`)."*
 4. Open `launch-demo.html` immediately — or re-import the updated `my-demo.clickdemo.json` back into Studio to export GIF/MP4!
