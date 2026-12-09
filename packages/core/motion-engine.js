@@ -306,7 +306,8 @@ export function buildTimeline(session, options = {}) {
     const baseHold = hasExplicitPacing && step.holdMs
       ? Math.round(step.holdMs / pacing.speed)
       : (step.holdMs ?? defaultHold);
-    const holdMs = clamp(baseHold, 450, 12000);
+    const audioNeedHold = step.audio?.durationMs > 0 ? Math.max(0, step.audio.durationMs + 250 - durationMs) : 0;
+    const holdMs = clamp(Math.max(baseHold, audioNeedHold), 450, 12000);
 
     const trail = previousScene ? buildTrail(previousScene.point, point, motion.cursorSamples) : [];
     const startMs = clock;
@@ -344,6 +345,7 @@ export function buildTimeline(session, options = {}) {
       annotations: Array.isArray(step.annotations) ? step.annotations.map((ann) => ({ ...ann })) : [],
       keystroke: step.keystroke ? { ...step.keystroke } : null,
       desktop: step.desktop ? { ...step.desktop } : null,
+      audio: step.audio ? { ...step.audio } : null,
       frameId: step.frameId || null,
       piiTypes: step.piiTypes || [],
     };

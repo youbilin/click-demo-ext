@@ -222,6 +222,16 @@ function normalizeTargetRect(nRect, rawRect, viewport) {
   return { x: round(left / vw), y: round(top / vh), w: round(w), h: round(h) };
 }
 
+export function normalizeStepAudio(audio) {
+  if (!audio || typeof audio !== 'object') return null;
+  if (typeof audio.dataUrl !== 'string' || !audio.dataUrl.startsWith('data:audio/')) return null;
+  return {
+    dataUrl: audio.dataUrl,
+    durationMs: clamp(Math.round(Number(audio.durationMs) || 0), 0, 60000),
+    mimeType: typeof audio.mimeType === 'string' && audio.mimeType.trim() ? audio.mimeType.trim().slice(0, 64) : 'audio/webm',
+  };
+}
+
 export function createStep(input = {}) {
   const id = input.id || createId('step');
   const viewport = {
@@ -275,6 +285,7 @@ export function createStep(input = {}) {
     desktop: normalizeDesktopMeta(input.desktop),
     keystroke: normalizeKeystroke(input.keystroke),
     annotations: Array.isArray(input.annotations) ? input.annotations.map(normalizeAnnotation) : [],
+    audio: normalizeStepAudio(input.audio),
     ocrStatus: OCR_STATUSES.includes(input.ocrStatus) ? input.ocrStatus : 'skipped',
   };
 }
@@ -392,6 +403,7 @@ export function duplicateStep(session, stepId) {
     desktop: source.desktop ? { ...source.desktop } : null,
     keystroke: source.keystroke ? { ...source.keystroke, keys: [...(source.keystroke.keys || [])] } : null,
     annotations: (source.annotations || []).map((a) => ({ ...a, id: createId('ann') })),
+    audio: source.audio ? { ...source.audio } : null,
   });
   next.steps.splice(index + 1, 0, copy);
   next.updatedAt = Date.now();

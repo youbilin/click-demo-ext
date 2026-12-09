@@ -147,6 +147,7 @@
                 <label class="menu-check"><input id="export-guided" type="checkbox" /> <span data-i18n="checkGuided">Guided mode (click target to advance)</span></label>
                 <label class="menu-check"><input id="export-labels" type="checkbox" checked /> <span data-i18n="checkLabels">Show captions</span></label>
                 <label class="menu-check"><input id="export-verify" type="checkbox" checked /> <span data-i18n="checkVerify">Verify pixel redaction</span></label>
+                <label class="menu-check"><input id="export-audio" type="checkbox" checked /> <span data-i18n="checkExportAudio">Include audio in MP4 (clicks &amp; voiceover)</span></label>
                 <label class="menu-check"><input id="export-hide-footer" type="checkbox" /> <span data-i18n="checkHideFooter">Hide footer (no watermark)</span></label>
               </div>
             </div>
@@ -462,6 +463,20 @@
                     <div class="field-row">
                       <button id="reset-target-rect-btn" class="btn tiny" type="button" data-i18n="btnResetTargetRect">Fit box</button>
                       <button id="clear-target-rect-btn" class="btn tiny" type="button" data-i18n="btnClearTargetRect">Clear box</button>
+                    </div>
+                  </div>
+
+                  <div class="insp-card">
+                    <div class="regions-head">
+                      <h4 class="insp-card-title" data-i18n="headingVoiceover">Step Voiceover</h4>
+                      <span id="step-audio-meta" class="muted voice-meta" data-i18n="voiceEmpty">No voiceover attached</span>
+                    </div>
+                    <div class="voice-actions">
+                      <button id="step-audio-rec-btn" class="btn tiny" type="button" data-i18n="btnRecordVoice">Record mic</button>
+                      <button id="step-audio-upload-btn" class="btn tiny" type="button" data-i18n="btnImportVoice">Upload audio…</button>
+                      <input id="step-audio-input" type="file" accept="audio/*" hidden />
+                      <button id="step-audio-play-btn" class="btn tiny" type="button" disabled data-i18n="btnPlayVoice">Preview</button>
+                      <button id="step-audio-clear-btn" class="btn tiny danger-ghost" type="button" disabled data-i18n="btnClearVoice">Clear</button>
                     </div>
                   </div>
 

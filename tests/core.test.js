@@ -109,7 +109,15 @@ import {
 } from '../packages/core/storage.js';
 import { exportGalleryHtml, exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../packages/core/html-exporter.js';
 import { GifEncoder, GIF_PRESETS, encodeGif } from '../packages/core/gif-encoder.js';
-import { chooseAvcLevel, fitFrameSize, muxMp4, drawTimelineFrame, MP4_PRESETS } from '../packages/core/mp4-muxer.js';
+import {
+  buildAacAudioSpecificConfig,
+  chooseAvcLevel,
+  fitFrameSize,
+  muxMp4,
+  drawTimelineFrame,
+  synthesizeTimelineAudioPcm,
+  MP4_PRESETS,
+} from '../packages/core/mp4-muxer.js';
 import { createStandaloneWebAdapter, getPlatformAdapter, setPlatformAdapter } from '../packages/studio/adapter.js';
 import { createTauriAdapter, createTauriStorageBackend } from '../apps/desktop/bridge/tauri-adapter.js';
 import { buildExtension } from '../scripts/build-ext.mjs';
@@ -2248,4 +2256,66 @@ test('command palette filterCommands matches across title, group, keyword, and s
   assert.equal(filterCommands(sampleCmds, 'highlight 2')[0].title, 'Corner Frame (brackets)');
   assert.equal(filterCommands(sampleCmds, '打码 blur')[0].shortcut, 'B');
   assert.equal(filterCommands(sampleCmds, 'nonexistent-xyz').length, 0);
+});
+
+test('audio voiceover extends hold, synthesizes PCM SFX, and muxes valid dual-track MP4', () => {
+  const asc = buildAacAudioSpecificConfig(48000, 1);
+  assert.deepEqual(Array.from(asc), [0x11, 0x88]);
+
+  const session = createSession({
+    title: 'Narrated Demo',
+    steps: [
+      {
+        id: 'v1',
+        kind: 'click',
+        x: 320,
+        y: 220,
+        durationMs: 900,
+        holdMs: 1200,
+        label: 'Inspect billing',
+        audio: { dataUrl: 'data:audio/wav;base64,UklGRg==', durationMs: 3600, mimeType: 'audio/wav' },
+      },
+    ],
+  });
+  assert.equal(session.steps[0].audio.durationMs, 3600);
+
+  const tl = buildTimeline(session);
+  assert.ok(tl.scenes[0].holdMs >= 2950, 'timeline extends holdMs when voiceover is longer than step');
+
+  const voice = new Float32Array(2400).fill(0.25);
+  const { pcm, sampleRate, hasSignal } = synthesizeTimelineAudioPcm(tl, {
+    sampleRate: 48000,
+    voiceoverBuffers: new Map([['v1', { samples: voice, sampleRate: 24000 }]]),
+  });
+  assert.equal(sampleRate, 48000);
+  assert.equal(hasSignal, true);
+  assert.ok(pcm.length > 48000);
+  assert.ok(pcm.every((v) => Math.abs(v) <= 1.0001));
+
+  const mp4 = muxMp4({
+    width: 640,
+    height: 400,
+    fps: 30,
+    avcC: Uint8Array.from([0x01, 0x42, 0x00, 0x1f, 0xff]),
+    samples: [{ data: Uint8Array.from([0, 0, 0, 2, 0x65, 0x88]), durationUs: 33333, isKey: true }],
+    audio: {
+      sampleRate: 48000,
+      channels: 1,
+      audioConfig: asc,
+      samples: [
+        { data: Uint8Array.from([0x21, 0x10, 0x05]), durationSamples: 1024 },
+        { data: Uint8Array.from([0x21, 0x10, 0x06]), durationSamples: 1024 },
+      ],
+    },
+  });
+  const text = Buffer.from(mp4).toString('latin1');
+  assert.ok(text.includes('vide'));
+  assert.ok(text.includes('soun'));
+  assert.ok(text.includes('mp4a'));
+  assert.ok(text.includes('esds'));
+  assert.ok(text.includes('smhd'));
+
+  const html = exportInteractiveHtml(session, { lang: 'zh' });
+  assert.ok(html.includes('"audio":{"a0":"data:audio/wav;base64,UklGRg=="}'));
+  assert.ok(html.includes('"audioId":"a0"'));
 });

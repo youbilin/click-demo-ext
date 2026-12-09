@@ -410,6 +410,8 @@ export function playerRuntime() {
   var data = JSON.parse(dataEl.textContent || '{}');
   var scenes = data.scenes || [];
   var frames = data.frames || {};
+  var audioMap = data.audio || {};
+  var hasVoiceClips = Object.keys(audioMap).length > 0;
   var opts = data.options || {};
   var root = document.querySelector('.cd-root');
   if (!root || !scenes.length) return;
@@ -460,8 +462,9 @@ export function playerRuntime() {
   var guided = Boolean(opts.guided);
   var playing = guided ? false : Boolean(opts.autoplay);
   var showLabels = opts.showLabels !== false;
-  var soundOn = false;
+  var soundOn = hasVoiceClips;
   var audioCtx = null;
+  var voiceAudioEl = null;
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var rafId = 0;
   var holdTimer = 0;
@@ -716,6 +719,23 @@ export function playerRuntime() {
     var p = project(pt, cam);
     el.style.left = (p.x * 100).toFixed(3) + '%';
     el.style.top = (p.y * 100).toFixed(3) + '%';
+  }
+
+  function stopVoice() {
+    if (voiceAudioEl) {
+      try { voiceAudioEl.pause(); } catch (e) {}
+      voiceAudioEl = null;
+    }
+  }
+
+  function playSceneVoice(scene) {
+    stopVoice();
+    if (!soundOn || !scene || !scene.audioId || !audioMap[scene.audioId]) return;
+    try {
+      voiceAudioEl = new Audio(audioMap[scene.audioId]);
+      var p = voiceAudioEl.play();
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
   }
 
   function playClickSound() {
@@ -991,6 +1011,7 @@ export function playerRuntime() {
     renderAnnotations(scene);
     renderKeystroke(scene);
     hideGuideInput();
+    playSceneVoice(scene);
     if (progressFill) progressFill.style.width = ((index + 1) / scenes.length) * 100 + '%';
     if (progress) progress.setAttribute('aria-valuenow', String(index + 1));
     if (counter) counter.textContent = (index + 1) + ' / ' + scenes.length;
@@ -1335,20 +1356,30 @@ export function playerRuntime() {
     var replayBtn = outroOverlay.querySelector('[data-cd="replay-outro"]');
     if (replayBtn) replayBtn.addEventListener('click', function (e) { e.stopPropagation(); hideCards(); goTo(0, false); });
   }
+  function syncSoundUi() {
+    if (!soundBtn) return;
+    soundBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
+    var onEl = soundBtn.querySelector('[data-sound="on"]');
+    var offEl = soundBtn.querySelector('[data-sound="off"]');
+    if (onEl && offEl) {
+      onEl.style.display = soundOn ? '' : 'none';
+      offEl.style.display = soundOn ? 'none' : '';
+    } else {
+      soundBtn.textContent = soundOn ? 'On' : 'Muted';
+    }
+  }
+  syncSoundUi();
   if (soundBtn) {
     soundBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       soundOn = !soundOn;
-      soundBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
-      var onEl = soundBtn.querySelector('[data-sound="on"]');
-      var offEl = soundBtn.querySelector('[data-sound="off"]');
-      if (onEl && offEl) {
-        onEl.style.display = soundOn ? '' : 'none';
-        offEl.style.display = soundOn ? 'none' : '';
+      syncSoundUi();
+      if (soundOn) {
+        playClickSound();
+        if (current >= 0) playSceneVoice(scenes[current]);
       } else {
-        soundBtn.textContent = soundOn ? 'On' : 'Muted';
+        stopVoice();
       }
-      if (soundOn) playClickSound();
     });
   }
   if (fsBtn) {
@@ -1481,31 +1512,40 @@ export function exportInteractiveHtml(session, options = {}) {
   const theme = options.theme || 'auto';
   const title = escapeHtml(redactText(session.title || (lang === 'zh' ? '交互式产品演示' : 'Interactive Product Demo')));
   const frames = resolveFrames(safeSession, options.frames);
+  const audio = {};
   const aspect = viewport.width / viewport.height;
 
-  const scenes = timeline.scenes.map((scene) => ({
-    index: scene.index,
-    kind: scene.kind || 'click',
-    cursorKind: scene.cursorKind || 'pointer',
-    gestures: scene.gestures || { move: 'arrow', hover: 'hover-hand', click: 'click-hand' },
-    transition: scene.transition || 'focus',
-    label: redactText(scene.label),
-    note: redactText(scene.note || ''),
-    calloutTitle: redactText(scene.calloutTitle || ''),
-    calloutBody: redactText(scene.calloutBody || ''),
-    spotlight: scene.spotlight !== false,
-    highlightEnabled: scene.highlightEnabled !== false,
-    point: scene.point,
-    frameFit: scene.frameFit,
-    nRect: scene.nRect || null,
-    camera: scene.camera,
-    durationMs: scene.durationMs,
-    holdMs: scene.holdMs,
-    trail: scene.trail,
-    annotations: scene.annotations.map((annotation) => ({ ...annotation, label: redactText(annotation.label || '') })),
-    keystroke: scene.keystroke || null,
-    frameId: scene.frameId,
-  }));
+  const scenes = timeline.scenes.map((scene) => {
+    let audioId = null;
+    if (scene.audio?.dataUrl) {
+      audioId = `a${scene.index}`;
+      audio[audioId] = scene.audio.dataUrl;
+    }
+    return {
+      index: scene.index,
+      kind: scene.kind || 'click',
+      cursorKind: scene.cursorKind || 'pointer',
+      gestures: scene.gestures || { move: 'arrow', hover: 'hover-hand', click: 'click-hand' },
+      transition: scene.transition || 'focus',
+      label: redactText(scene.label),
+      note: redactText(scene.note || ''),
+      calloutTitle: redactText(scene.calloutTitle || ''),
+      calloutBody: redactText(scene.calloutBody || ''),
+      spotlight: scene.spotlight !== false,
+      highlightEnabled: scene.highlightEnabled !== false,
+      point: scene.point,
+      frameFit: scene.frameFit,
+      nRect: scene.nRect || null,
+      camera: scene.camera,
+      durationMs: scene.durationMs,
+      holdMs: scene.holdMs,
+      trail: scene.trail,
+      annotations: scene.annotations.map((annotation) => ({ ...annotation, label: redactText(annotation.label || '') })),
+      keystroke: scene.keystroke || null,
+      audioId,
+      frameId: scene.frameId,
+    };
+  });
 
   const effectiveStageStyle = options.stageStyle ?? session.stageStyle ?? 'framed';
   const director = normalizeDirector(options.director || session.director, { stageStyle: effectiveStageStyle });
@@ -1521,6 +1561,7 @@ export function exportInteractiveHtml(session, options = {}) {
     pacing,
     scenes,
     frames,
+    audio,
     i18n: {
       play: t(lang, 'playerPlay'),
       pause: t(lang, 'playerPause'),

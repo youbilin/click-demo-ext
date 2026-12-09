@@ -137,36 +137,146 @@ export function fitFrameSize(width, height, limit = 1920) {
 }
 
 /**
+ * Builds an ISO 14496-3 AudioSpecificConfig (2 bytes for AAC-LC).
+ */
+export function buildAacAudioSpecificConfig(sampleRate = 48000, channels = 1) {
+  const RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+  let freqIdx = RATES.indexOf(Math.round(sampleRate));
+  if (freqIdx < 0) freqIdx = 3; // 48000 Hz fallback
+  const aot = 2; // AAC-LC
+  const ch = Math.max(1, Math.min(7, Math.round(channels)));
+  return Uint8Array.from([
+    (aot << 3) | (freqIdx >> 1),
+    ((freqIdx & 1) << 7) | (ch << 3),
+  ]);
+}
+
+function esdsBox(audioSpecificConfig) {
+  const asc = audioSpecificConfig || buildAacAudioSpecificConfig(48000, 1);
+  const decSpecific = concat([u8(0x05, asc.length), asc]);
+  const decConfig = concat([
+    u8(0x04, 13 + decSpecific.length),
+    u8(0x40, 0x15, 0x00, 0x06, 0x00),
+    u32(128000, 128000),
+    decSpecific,
+  ]);
+  const slConfig = u8(0x06, 0x01, 0x02);
+  const esDesc = concat([
+    u8(0x03, 3 + decConfig.length + slConfig.length),
+    u16(2),
+    u8(0x00),
+    decConfig,
+    slConfig,
+  ]);
+  return fullBox('esds', 0, 0, esDesc);
+}
+
+/**
+ * Synthesizes crisp tactile click sound impulses + resampled voiceover clips
+ * across the entire timeline into a single mono Float32Array PCM stream.
+ */
+export function synthesizeTimelineAudioPcm(timeline, options = {}) {
+  const sampleRate = Math.max(8000, Math.round(options.sampleRate || 48000));
+  const totalSamples = Math.max(1, Math.ceil(((timeline?.totalMs || 1000) / 1000) * sampleRate));
+  const pcm = new Float32Array(totalSamples);
+  const includeClickSfx = options.includeClickSfx !== false;
+  const voiceBuffers = options.voiceoverBuffers || null;
+  let hasSignal = false;
+
+  for (const scene of timeline?.scenes || []) {
+    // 1. Soft tactile click impulse at impact beat (t = 0.82)
+    if (includeClickSfx && scene.kind !== 'result' && scene.kind !== 'pan') {
+      const impactMs = scene.startMs + (scene.durationMs || 900) * 0.82;
+      const startSample = Math.round((impactMs / 1000) * sampleRate);
+      const clickLen = Math.round(0.036 * sampleRate);
+      for (let i = 0; i < clickLen; i += 1) {
+        const idx = startSample + i;
+        if (idx < 0 || idx >= totalSamples) continue;
+        const sec = i / sampleRate;
+        const env = Math.exp(-sec * 125) * (1 - Math.exp(-sec * 950));
+        const freq = 620 - 480 * (i / clickLen);
+        const body = Math.sin(2 * Math.PI * freq * sec) * 0.16;
+        const snap = (i < clickLen * 0.14 ? Math.sin(2 * Math.PI * 1950 * sec) * 0.08 : 0);
+        pcm[idx] += (body + snap) * env;
+        hasSignal = true;
+      }
+    }
+
+    // 2. Per-step voiceover clip linearly resampled to timeline sampleRate
+    const clip = voiceBuffers instanceof Map ? voiceBuffers.get(scene.id) : voiceBuffers?.[scene.id];
+    if (clip?.samples?.length) {
+      const srcRate = clip.sampleRate || sampleRate;
+      const ratio = srcRate / sampleRate;
+      const offsetSample = Math.round(((scene.startMs + 80) / 1000) * sampleRate);
+      const outLen = Math.floor(clip.samples.length / ratio);
+      const maxSceneEnd = Math.min(totalSamples, Math.round(((scene.endMs || timeline.totalMs) / 1000) * sampleRate));
+      const fadeSamples = Math.round(0.008 * sampleRate);
+      for (let j = 0; j < outLen; j += 1) {
+        const idx = offsetSample + j;
+        if (idx < 0 || idx >= maxSceneEnd) continue;
+        const srcPos = j * ratio;
+        const lo = Math.min(clip.samples.length - 1, Math.floor(srcPos));
+        const hi = Math.min(clip.samples.length - 1, lo + 1);
+        const frac = srcPos - lo;
+        let sample = clip.samples[lo] + (clip.samples[hi] - clip.samples[lo]) * frac;
+        if (j < fadeSamples) sample *= j / fadeSamples;
+        else if (j > outLen - fadeSamples) sample *= (outLen - j) / fadeSamples;
+        pcm[idx] += sample;
+        hasSignal = true;
+      }
+    }
+  }
+
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i += 1) {
+    const a = Math.abs(pcm[i]);
+    if (a > peak) peak = a;
+  }
+  if (peak > 0.96) {
+    for (let i = 0; i < pcm.length; i += 1) {
+      pcm[i] = Math.tanh(pcm[i]);
+    }
+  }
+  return { pcm, sampleRate, hasSignal };
+}
+
+/**
  * @param {object} options
  * @param {number} options.width
  * @param {number} options.height
  * @param {number} options.fps
  * @param {Uint8Array} options.avcC           AVCDecoderConfigurationRecord
  * @param {Array<{data: Uint8Array, durationUs: number, isKey: boolean}>} options.samples
+ * @param {object} [options.audio]          optional encoded AAC audio track
  * @returns {Uint8Array}
  */
-export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIMESCALE }) {
+export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIMESCALE, audio = null }) {
   if (!samples?.length) throw new Error('muxMp4: no samples');
 
   const ftyp = box('ftyp', concat([ascii('isom'), u32(0x200), ascii('isomiso2avc1mp41')]));
+  const audioSamples = Array.isArray(audio?.samples) && audio.samples.length ? audio.samples : [];
+  const hasAudio = audioSamples.length > 0;
 
-  // --- mdat: 8-byte header + concatenated sample payloads -------------------
-  const dataLength = samples.reduce((sum, s) => sum + s.data.length, 0);
+  // --- mdat: 8-byte header + video payloads + optional audio payloads -------
+  const videoBytesLen = samples.reduce((sum, s) => sum + s.data.length, 0);
+  const audioBytesLen = audioSamples.reduce((sum, s) => sum + s.data.length, 0);
   const mdatHeader = new Uint8Array(8);
-  new DataView(mdatHeader.buffer).setUint32(0, dataLength + 8);
+  new DataView(mdatHeader.buffer).setUint32(0, videoBytesLen + audioBytesLen + 8);
   mdatHeader.set(ascii('mdat'), 4);
 
-  const mdatStart = ftyp.length;
-  const firstSampleOffset = mdatStart + 8;
-
-  let running = firstSampleOffset;
+  let running = ftyp.length + 8;
   const offsets = samples.map((sample) => {
     const offset = running;
     running += sample.data.length;
     return offset;
   });
+  const audioOffsets = audioSamples.map((sample) => {
+    const offset = running;
+    running += sample.data.length;
+    return offset;
+  });
 
-  // --- stbl -----------------------------------------------------------------
+  // --- video track (track 1) ------------------------------------------------
   const sampleDurations = samples.map((s) => Math.max(1, Math.round(s.durationUs || Math.round(timescale / fps))));
   const sttsEntries = [];
   for (const duration of sampleDurations) {
@@ -185,29 +295,25 @@ export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIM
     ? new Uint8Array(0)
     : fullBox('stss', 0, 0, concat([u32(keyframes.length), ...keyframes.map((k) => u32(k.i + 1))]));
 
-  // One sample per chunk keeps stsc trivial and stco exact.
   const stsc = fullBox('stsc', 0, 0, concat([u32(1), u32(1), u32(1), u32(1)]));
   const stsz = fullBox('stsz', 0, 0, concat([u32(0), u32(samples.length), ...samples.map((s) => u32(s.data.length))]));
   const stco = fullBox('stco', 0, 0, concat([u32(offsets.length), ...offsets.map((o) => u32(o))]));
 
   const avc1Header = concat([
-    new Uint8Array(6), // reserved
-    u16(1), // data_reference_index
-    new Uint8Array(16), // pre_defined + reserved
+    new Uint8Array(6),
+    u16(1),
+    new Uint8Array(16),
     u16(width, height),
-    u32(0x00480000, 0x00480000), // 72 dpi
+    u32(0x00480000, 0x00480000),
     u32(0),
-    u16(1), // frame_count
-    new Uint8Array(32), // compressorname
-    u16(0x0018), // depth
-    u16(0xffff), // pre_defined = -1
+    u16(1),
+    new Uint8Array(32),
+    u16(0x0018),
+    u16(0xffff),
   ]);
 
-  // avc1 is a plain (non-full) box: fixed 78-byte header followed by avcC.
   const avc1Box = box('avc1', concat([avc1Header, box('avcC', avcC)]));
-
   const stsd = fullBox('stsd', 0, 0, concat([u32(1), avc1Box]));
-
   const stbl = box('stbl', concat([stsd, stts, ...(stss.length ? [stss] : []), stsc, stsz, stco]));
 
   const vmhd = fullBox('vmhd', 0, 1, concat([u16(0), u16(0, 0, 0)]));
@@ -219,7 +325,7 @@ export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIM
   const movieTimescale = 1000;
   // ISO 14496-12 §8.3.2.2: tkhd.duration MUST be expressed in mvhd's timescale (ms),
   // whereas mdhd.duration is in the media timescale (microseconds).
-  const movieDuration = Math.max(1, Math.round((duration / timescale) * movieTimescale));
+  const videoMovieDuration = Math.max(1, Math.round((duration / timescale) * movieTimescale));
   const mdhd = fullBox('mdhd', 0, 0, concat([u32(0, 0, timescale, duration), u16(0x55c4, 0)]));
   const hdlr = fullBox('hdlr', 0, 0, concat([
     u32(0),
@@ -231,14 +337,73 @@ export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIM
   const mdia = box('mdia', concat([mdhd, hdlr, minf]));
 
   const tkhd = fullBox('tkhd', 0, 3, concat([
-    u32(0, 0, 1, 0, movieDuration),
+    u32(0, 0, 1, 0, videoMovieDuration),
     new Uint8Array(8),
-    u16(0, 0, 0, 0), // layer, alternate_group, volume, reserved
+    u16(0, 0, 0, 0),
     matrix(),
     u32(width * 65536, height * 65536),
   ]));
   const trak = box('trak', concat([tkhd, mdia]));
 
+  // --- optional audio track (track 2) ---------------------------------------
+  let audioTrak = null;
+  let audioMovieDuration = 0;
+  if (hasAudio) {
+    const aRate = Math.max(8000, Math.round(audio.sampleRate || 48000));
+    const aChannels = Math.max(1, Math.min(7, Math.round(audio.channels || 1)));
+    const aDurations = audioSamples.map((s) =>
+      Math.max(1, Math.round(s.durationSamples || ((s.durationUs || Math.round((1024 * 1_000_000) / aRate)) * aRate) / 1_000_000)),
+    );
+    const aSttsEntries = [];
+    for (const d of aDurations) {
+      const last = aSttsEntries[aSttsEntries.length - 1];
+      if (last && last.delta === d) last.count += 1;
+      else aSttsEntries.push({ count: 1, delta: d });
+    }
+    const aStts = fullBox('stts', 0, 0, concat([
+      u32(aSttsEntries.length),
+      ...aSttsEntries.map((e) => concat([u32(e.count), u32(e.delta)])),
+    ]));
+    const aStsc = fullBox('stsc', 0, 0, concat([u32(1), u32(1), u32(1), u32(1)]));
+    const aStsz = fullBox('stsz', 0, 0, concat([u32(0), u32(audioSamples.length), ...audioSamples.map((s) => u32(s.data.length))]));
+    const aStco = fullBox('stco', 0, 0, concat([u32(audioOffsets.length), ...audioOffsets.map((o) => u32(o))]));
+
+    const mp4aHeader = concat([
+      new Uint8Array(6),
+      u16(1),
+      u32(0, 0),
+      u16(aChannels, 16, 0, 0),
+      u32((aRate & 0xffff) << 16),
+    ]);
+    const asc = audio.audioConfig || buildAacAudioSpecificConfig(aRate, aChannels);
+    const mp4aBox = box('mp4a', concat([mp4aHeader, esdsBox(asc)]));
+    const aStsd = fullBox('stsd', 0, 0, concat([u32(1), mp4aBox]));
+    const aStbl = box('stbl', concat([aStsd, aStts, aStsc, aStsz, aStco]));
+    const smhd = fullBox('smhd', 0, 0, u16(0, 0));
+    const aDinf = box('dinf', fullBox('dref', 0, 0, concat([u32(1), fullBox('url ', 0, 1, new Uint8Array(0))])));
+    const aMinf = box('minf', concat([smhd, aDinf, aStbl]));
+    const aTotalDuration = aDurations.reduce((sum, d) => sum + d, 0);
+    audioMovieDuration = Math.max(1, Math.round((aTotalDuration / aRate) * movieTimescale));
+    const aMdhd = fullBox('mdhd', 0, 0, concat([u32(0, 0, aRate, aTotalDuration), u16(0x55c4, 0)]));
+    const aHdlr = fullBox('hdlr', 0, 0, concat([
+      u32(0),
+      ascii('soun'),
+      new Uint8Array(12),
+      ascii('ClickDemo Audio'),
+      u8(0),
+    ]));
+    const aMdia = box('mdia', concat([aMdhd, aHdlr, aMinf]));
+    const aTkhd = fullBox('tkhd', 0, 3, concat([
+      u32(0, 0, 2, 0, audioMovieDuration),
+      new Uint8Array(8),
+      u16(0, 0, 0x0100, 0),
+      matrix(),
+      u32(0, 0),
+    ]));
+    audioTrak = box('trak', concat([aTkhd, aMdia]));
+  }
+
+  const movieDuration = Math.max(videoMovieDuration, audioMovieDuration);
   const mvhd = fullBox('mvhd', 0, 0, concat([
     u32(0, 0, movieTimescale, movieDuration),
     u32(0x00010000),
@@ -246,12 +411,18 @@ export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIM
     new Uint8Array(8),
     matrix(),
     new Uint8Array(24),
-    u32(2), // next_track_ID
+    u32(hasAudio ? 3 : 2), // next_track_ID
   ]));
 
-  const moov = box('moov', concat([mvhd, trak]));
+  const moov = box('moov', concat(audioTrak ? [mvhd, trak, audioTrak] : [mvhd, trak]));
 
-  return concat([ftyp, mdatHeader, ...samples.map((s) => s.data), moov]);
+  return concat([
+    ftyp,
+    mdatHeader,
+    ...samples.map((s) => s.data),
+    ...audioSamples.map((s) => s.data),
+    moov,
+  ]);
 }
 
 function ascii(text) {
@@ -377,10 +548,112 @@ export async function renderMp4(timeline, options = {}) {
   }
   if (!samples.length) throw new Error('No encoded samples');
 
+  if (options.onProgress) options.onProgress(0.92);
+  let audioTrack = null;
+  if (options.includeAudio !== false) {
+    try {
+      const voiceoverBuffers = new Map();
+      const Ctx = typeof AudioContext !== 'undefined' ? AudioContext : typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null;
+      if (Ctx) {
+        const audioScenes = (timeline?.scenes || []).filter((s) => s.audio?.dataUrl);
+        if (audioScenes.length) {
+          const decCtx = new Ctx();
+          try {
+            for (const sc of audioScenes) {
+              try {
+                const res = await fetch(sc.audio.dataUrl);
+                const ab = await res.arrayBuffer();
+                const decoded = await decCtx.decodeAudioData(ab);
+                const mono = new Float32Array(decoded.length);
+                for (let ch = 0; ch < decoded.numberOfChannels; ch += 1) {
+                  const data = decoded.getChannelData(ch);
+                  for (let i = 0; i < decoded.length; i += 1) mono[i] += data[i] / decoded.numberOfChannels;
+                }
+                voiceoverBuffers.set(sc.id, { samples: mono, sampleRate: decoded.sampleRate });
+              } catch { /* skip unreadable clip */ }
+            }
+          } finally {
+            await decCtx.close().catch(() => {});
+          }
+        }
+      }
+      const { pcm, sampleRate, hasSignal } = synthesizeTimelineAudioPcm(timeline, {
+        includeClickSfx: options.includeClickSfx !== false,
+        voiceoverBuffers,
+      });
+      if (hasSignal) {
+        audioTrack = await encodePcmToAac(pcm, sampleRate);
+      }
+    } catch {
+      audioTrack = null;
+    }
+  }
+
   if (options.onProgress) options.onProgress(0.96);
-  const mp4 = muxMp4({ width: outW, height: outH, fps, avcC: avcC || defaultAvcC(), samples });
+  const mp4 = muxMp4({ width: outW, height: outH, fps, avcC: avcC || defaultAvcC(), samples, audio: audioTrack });
   if (options.onProgress) options.onProgress(1);
   return mp4;
+}
+
+async function encodePcmToAac(pcm, sampleRate = 48000) {
+  if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
+  const cfg = { codec: 'mp4a.40.2', sampleRate, numberOfChannels: 1, bitrate: 128_000 };
+  if (typeof AudioEncoder.isConfigSupported === 'function') {
+    const support = await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
+    if (!support?.supported) return null;
+  }
+  const samples = [];
+  let audioConfig = null;
+  let encError = null;
+  const encoder = new AudioEncoder({
+    output(chunk, meta) {
+      if (meta?.decoderConfig?.description && !audioConfig) {
+        audioConfig = new Uint8Array(meta.decoderConfig.description);
+      }
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      samples.push({
+        data,
+        durationSamples: 1024,
+        durationUs: chunk.duration || Math.round((1024 * 1_000_000) / sampleRate),
+      });
+    },
+    error(err) {
+      encError = err;
+    },
+  });
+  encoder.configure(cfg);
+  const chunkSize = 1024;
+  try {
+    for (let i = 0; i < pcm.length; i += chunkSize) {
+      if (encError) throw encError;
+      const frameData = new Float32Array(chunkSize);
+      frameData.set(pcm.subarray(i, Math.min(pcm.length, i + chunkSize)));
+      const audioData = new AudioData({
+        format: 'f32-planar',
+        sampleRate,
+        numberOfFrames: chunkSize,
+        numberOfChannels: 1,
+        timestamp: Math.round((i * 1_000_000) / sampleRate),
+        data: frameData,
+      });
+      try {
+        encoder.encode(audioData);
+      } finally {
+        audioData.close();
+      }
+    }
+    await encoder.flush();
+    if (encError || !samples.length) return null;
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
+  }
+  return {
+    samples,
+    sampleRate,
+    channels: 1,
+    audioConfig: audioConfig || buildAacAudioSpecificConfig(sampleRate, 1),
+  };
 }
 
 /**

@@ -1594,6 +1594,31 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* ---------------------------- Command Palette (Ctrl+K) -------------------- */
 
+.step-audio-pill {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.9);
+  color: #ffffff;
+  letter-spacing: 0.03em;
+}
+.voice-meta { font-size: 11px; font-variant-numeric: tabular-nums; }
+.voice-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.btn.is-recording-voice {
+  background: #e11d48;
+  border-color: transparent;
+  color: #ffffff;
+  animation: pulse-rec 1.2s ease-in-out infinite;
+}
+@keyframes pulse-rec {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.18); }
+}
+
 .cmd-overlay {
   position: fixed;
   inset: 0;

@@ -111,6 +111,7 @@ const el = {
   exportGuided: $('export-guided'),
   exportLabels: $('export-labels'),
   exportVerify: $('export-verify'),
+  exportAudio: $('export-audio'),
   exportHideFooter: $('export-hide-footer'),
   stageShell: $('stage-shell'),
   stageChrome: $('stage-chrome'),
@@ -163,6 +164,12 @@ const el = {
   stepSpotlightEnabled: $('step-spotlight-enabled'),
   resetTargetRectBtn: $('reset-target-rect-btn'),
   clearTargetRectBtn: $('clear-target-rect-btn'),
+  stepAudioMeta: $('step-audio-meta'),
+  stepAudioRecBtn: $('step-audio-rec-btn'),
+  stepAudioUploadBtn: $('step-audio-upload-btn'),
+  stepAudioInput: $('step-audio-input'),
+  stepAudioPlayBtn: $('step-audio-play-btn'),
+  stepAudioClearBtn: $('step-audio-clear-btn'),
   regen: $('regen-btn'),
   frameUploadInput: $('frame-upload-input'),
   duplicateStep: $('duplicate-step-btn'),
@@ -1672,6 +1679,13 @@ function renderTimeline() {
     durBadge.className = 'step-dur-pill';
     durBadge.textContent = `${(stepTotalMs / 1000).toFixed(1)}s`;
     thumbWrap.appendChild(durBadge);
+    if (step.audio?.dataUrl) {
+      const aud = document.createElement('span');
+      aud.className = 'step-audio-pill';
+      aud.textContent = 'VO';
+      aud.title = `Voiceover · ${(Math.max(100, step.audio.durationMs || 0) / 1000).toFixed(1)}s`;
+      thumbWrap.appendChild(aud);
+    }
 
     const body = document.createElement('div');
     body.className = 'step-body';
@@ -2019,6 +2033,8 @@ function renderInspector() {
     el.stepSpotlightEnabled,
     el.resetTargetRectBtn,
     el.clearTargetRectBtn,
+    el.stepAudioRecBtn,
+    el.stepAudioUploadBtn,
     el.regen,
     el.duplicateStep,
     el.resetRedaction,
@@ -2067,6 +2083,14 @@ function renderInspector() {
   if (el.resetTargetRectBtn) {
     el.resetTargetRectBtn.disabled = noTarget;
   }
+  const hasAudio = Boolean(step.audio?.dataUrl);
+  if (el.stepAudioMeta) {
+    el.stepAudioMeta.textContent = hasAudio
+      ? `${(Math.max(100, step.audio.durationMs || 0) / 1000).toFixed(1)}s`
+      : tr('voiceEmpty');
+  }
+  if (el.stepAudioPlayBtn) el.stepAudioPlayBtn.disabled = !hasAudio;
+  if (el.stepAudioClearBtn) el.stepAudioClearBtn.disabled = !hasAudio;
 
   el.regionCount.textContent = step.regions?.length ? `(${step.regions.length})` : '';
   el.regionList.innerHTML = '';
@@ -2228,6 +2252,130 @@ el.clearTargetRectBtn?.addEventListener('click', async () => {
   await patchStep({ nRect: null, rect: null }, { rerenderInspector: true });
   await persistSession();
   toast(tr('toastTargetRectCleared'));
+});
+
+let previewAudioEl = null;
+let micRecorder = null;
+let micStream = null;
+let micStartAt = 0;
+
+function stopVoicePreview() {
+  if (previewAudioEl) {
+    try { previewAudioEl.pause(); } catch { /* ignore */ }
+    previewAudioEl = null;
+  }
+}
+
+async function measureAudioDurationMs(dataUrl) {
+  return await new Promise((resolve) => {
+    const audio = new Audio(dataUrl);
+    const done = (ms) => {
+      audio.onloadedmetadata = null;
+      audio.onerror = null;
+      resolve(Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 1500);
+    };
+    const timer = setTimeout(() => done(1500), 1500);
+    audio.onloadedmetadata = () => {
+      clearTimeout(timer);
+      done((audio.duration || 1.5) * 1000);
+    };
+    audio.onerror = () => {
+      clearTimeout(timer);
+      done(1500);
+    };
+  });
+}
+
+async function attachAudioBlob(blob, mimeType, fallbackMs = 0) {
+  const step = currentStep();
+  if (!step || !blob) return;
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  const measuredMs = await measureAudioDurationMs(dataUrl);
+  const durationMs = clamp(Math.max(fallbackMs, measuredMs), 200, 60000);
+  const actionMs = Math.round(step.durationMs ?? DEFAULT_MOTION.durationMs);
+  const curHoldMs = Math.round(step.holdMs ?? DEFAULT_MOTION.holdMs);
+  const needHoldMs = clamp(Math.max(curHoldMs, durationMs + 250 - actionMs), 400, 12000);
+  pushUndo();
+  await patchStep(
+    {
+      audio: { dataUrl, durationMs, mimeType: mimeType || blob.type || 'audio/webm' },
+      holdMs: needHoldMs,
+    },
+    { rerenderInspector: true },
+  );
+  await persistSession();
+  toast(tr('toastVoiceSaved', { sec: (durationMs / 1000).toFixed(1) }));
+}
+
+el.stepAudioUploadBtn?.addEventListener('click', () => el.stepAudioInput?.click());
+el.stepAudioInput?.addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (file) await attachAudioBlob(file, file.type || 'audio/wav');
+});
+
+el.stepAudioPlayBtn?.addEventListener('click', () => {
+  const step = currentStep();
+  if (!step?.audio?.dataUrl) return;
+  stopVoicePreview();
+  previewAudioEl = new Audio(step.audio.dataUrl);
+  previewAudioEl.play().catch(() => {});
+});
+
+el.stepAudioClearBtn?.addEventListener('click', async () => {
+  const step = currentStep();
+  if (!step?.audio) return;
+  stopVoicePreview();
+  pushUndo();
+  await patchStep({ audio: null }, { rerenderInspector: true });
+  await persistSession();
+  toast(tr('toastVoiceCleared'));
+});
+
+el.stepAudioRecBtn?.addEventListener('click', async () => {
+  if (micRecorder && micRecorder.state === 'recording') {
+    micRecorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    toast(tr('toastMicDenied'), 'error');
+    return;
+  }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    micRecorder = new MediaRecorder(micStream);
+    micStartAt = Date.now();
+    micRecorder.ondataavailable = (ev) => {
+      if (ev.data?.size) chunks.push(ev.data);
+    };
+    micRecorder.onstop = async () => {
+      const elapsed = Date.now() - micStartAt;
+      const mime = micRecorder?.mimeType || 'audio/webm';
+      micStream?.getTracks().forEach((t) => t.stop());
+      micStream = null;
+      micRecorder = null;
+      if (el.stepAudioRecBtn) {
+        el.stepAudioRecBtn.classList.remove('is-recording-voice');
+        el.stepAudioRecBtn.textContent = tr('btnRecordVoice');
+      }
+      if (chunks.length) {
+        await attachAudioBlob(new Blob(chunks, { type: mime }), mime, elapsed);
+      }
+    };
+    micRecorder.start();
+    if (el.stepAudioRecBtn) {
+      el.stepAudioRecBtn.classList.add('is-recording-voice');
+      el.stepAudioRecBtn.textContent = tr('btnStopVoice');
+    }
+  } catch {
+    toast(tr('toastMicDenied'), 'error');
+  }
 });
 
 el.resetRedaction?.addEventListener('click', async () => {
@@ -2418,6 +2566,11 @@ async function startPlayback() {
         el.captionBadge.textContent = String(st.sceneIndex + 1);
         el.captionText.textContent = redactText(step.label || `Step ${st.sceneIndex + 1}`);
         el.counter.textContent = `${st.sceneIndex + 1} / ${state.session.steps.length}`;
+        stopVoicePreview();
+        if (step.audio?.dataUrl) {
+          previewAudioEl = new Audio(step.audio.dataUrl);
+          previewAudioEl.play().catch(() => {});
+        }
       }
       el.scrubFill.style.width = `${clamp((playheadMs / Math.max(1, timeline.totalMs)) * 100, 0, 100)}%`;
 
@@ -2443,6 +2596,7 @@ async function startPlayback() {
 
 function stopPlayback() {
   state.playing = false;
+  stopVoicePreview();
   el.stage?.classList.remove('is-playing');
   clearTimeout(state.playTimer);
   cancelAnimationFrame(state.animHandle);
@@ -2585,6 +2739,7 @@ function exportOptions() {
     guided: Boolean(el.exportGuided?.checked),
     showLabels: el.exportLabels?.checked !== false,
     watermark: el.exportHideFooter?.checked ? false : undefined,
+    includeAudio: el.exportAudio?.checked !== false,
     motion: { easing: el.exportMotion?.value || state.session?.motion || 'smooth' },
     frames: {},
   };
@@ -2814,6 +2969,7 @@ function renderProjectMp4(session, frames, options, presetKey, { baked = false, 
     stageStyle, director, motion, fitViewport: videoViewport(outW, outH, stageStyle, director),
   }), {
     width, height, stageStyle, director, showLabels,
+    includeAudio: options.includeAudio !== false,
     fps: preset.fps,
     bitrate: Math.min(16_000_000, Math.round(width * height * preset.fps * preset.bpp)),
     framesForScene: createVideoFrameSource(session, frames, width, { baked }),
