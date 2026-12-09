@@ -21,7 +21,7 @@ use tray::{
     apply_autostart, open_folder_in_explorer, register_shortcut, reregister_shortcut, setup_tray,
     show_main_window, trigger_toggle_recording_flow, TrayMenuHandles,
 };
-use workspace::{DesktopConfigPatch, WorkspaceStore};
+use workspace::{DesktopConfigPatch, ProjectEntry, ProjectGuard, WorkspaceStore};
 
 pub struct AppState {
     pub workspace: Mutex<WorkspaceStore>,
@@ -460,6 +460,24 @@ fn workspace_list_sessions(state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command]
+fn workspace_list_project_versions(state: State<'_, AppState>, id: String) -> Value {
+    match state.workspace.lock().and_then(|ws| Ok(ws.list_project_versions(&id))) {
+        Ok(Ok(versions)) => json!({ "ok": true, "versions": versions }),
+        Ok(Err(err)) => json!({ "ok": false, "reason": "fs_error", "message": err }),
+        Err(e) => json!({ "ok": false, "reason": "lock_error", "message": e.to_string() }),
+    }
+}
+
+#[tauri::command]
+fn workspace_commit_project(state: State<'_, AppState>, guard: Option<ProjectGuard>, entries: Vec<ProjectEntry>) -> Value {
+    match state.workspace.lock().and_then(|ws| Ok(ws.commit_project(guard, entries))) {
+        Ok(Ok(session)) => json!({ "ok": true, "session": session }),
+        Ok(Err(err)) => json!({ "ok": false, "reason": "fs_error", "message": err }),
+        Err(e) => json!({ "ok": false, "reason": "lock_error", "message": e.to_string() }),
+    }
+}
+
+#[tauri::command]
 fn workspace_storage_usage(state: State<'_, AppState>) -> Value {
     match state.workspace.lock().and_then(|ws| Ok(ws.storage_usage())) {
         Ok(Ok(usage)) => json!({ "ok": true, "usage": usage }),
@@ -757,6 +775,8 @@ pub fn run() {
             workspace_get_settings,
             workspace_set_settings,
             workspace_list_sessions,
+            workspace_list_project_versions,
+            workspace_commit_project,
             workspace_storage_usage,
             workspace_get_session,
             workspace_get_session_frames,

@@ -9,6 +9,7 @@
  */
 
 import { clamp, round } from './model.js';
+import { containFrame, fitStepToFrame } from './frame-fit.js';
 import { normalizeDirector, resolveMotionPacing } from './director.js';
 
 /** Named easing curves as cubic-bezier control points. */
@@ -273,7 +274,9 @@ export function buildTimeline(session, options = {}) {
 
   let clock = 0;
   let previousScene = null;
-  const scenes = steps.map((step, index) => {
+  const scenes = steps.map((original, index) => {
+    const frameFit = options.fitViewport ? containFrame(original.viewport, options.fitViewport) : null;
+    const step = frameFit ? fitStepToFrame(original, frameFit) : original;
     const point = { x: step.nx, y: step.ny };
     const zoomEnabled = step.zoomEnabled === false || step.kind === 'result' ? false : true;
     const rawScale = zoomEnabled
@@ -327,6 +330,7 @@ export function buildTimeline(session, options = {}) {
       nRect: step.nRect || null,
       camera,
       viewport: step.viewport || session?.viewport || { width: 1280, height: 800 },
+      ...(frameFit ? { frameFit } : {}),
       durationMs,
       holdMs,
       startMs,

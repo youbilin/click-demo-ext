@@ -204,6 +204,12 @@ export function createTauriAdapter({ invoke, listen } = {}) {
           }
           case 'GET_FRAME':
             return await call('workspace_get_frame', { id: extra.id });
+          case 'GET_PROJECT_FRAMES':
+            return await call('workspace_get_session_frames', { id: extra.id });
+          case 'LIST_PROJECT_VERSIONS':
+            return await call('workspace_list_project_versions', { id: extra.id });
+          case 'COMMIT_PROJECT':
+            return await call('workspace_commit_project', { guard: extra.guard || null, entries: extra.entries });
           case 'SAVE_SESSION':
             return await call('workspace_save_session', { session: extra.session });
           case 'DELETE_SESSION':

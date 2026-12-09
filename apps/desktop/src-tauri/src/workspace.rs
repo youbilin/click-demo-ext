@@ -69,6 +69,22 @@ pub struct WorkspaceStore {
     config: DesktopConfig,
 }
 
+#[derive(Deserialize)]
+pub struct ProjectGuard {
+    id: String,
+    base: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEntry {
+    session: Value,
+    #[serde(default)]
+    frames: HashMap<String, String>,
+    #[serde(default)]
+    replace_frames: bool,
+}
+
 fn default_workspace_dir() -> PathBuf {
     if let Some(docs) = dirs::document_dir() {
         return docs.join("ClickVideo");
@@ -391,6 +407,14 @@ impl WorkspaceStore {
     }
 
     pub fn list_sessions(&self) -> Result<Vec<Value>, String> {
+        self.list_project_rows(None)
+    }
+
+    pub fn list_project_versions(&self, id: &str) -> Result<Vec<Value>, String> {
+        self.list_project_rows(Some(id))
+    }
+
+    fn list_project_rows(&self, history_of: Option<&str>) -> Result<Vec<Value>, String> {
         let ws = self.workspace_path();
         if !ws.is_dir() {
             return Ok(Vec::new());
@@ -412,6 +436,9 @@ impl WorkspaceStore {
             let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
                 continue;
             };
+            if map.get("historyOf").and_then(Value::as_str) != history_of {
+                continue;
+            }
             let Some(steps) = map.get("steps").and_then(Value::as_array) else {
                 continue;
             };
@@ -432,6 +459,8 @@ impl WorkspaceStore {
             let summary = json!({
                 "id": id,
                 "title": map.get("title").and_then(Value::as_str).unwrap_or("Untitled Demo"),
+                "projectId": map.get("projectId"),
+                "revisionId": map.get("revisionId"),
                 "updatedAt": updated_at,
                 "createdAt": created_at,
                 "stepCount": steps.len(),
@@ -532,7 +561,129 @@ impl WorkspaceStore {
         self.save_session(session)
     }
 
+    pub fn commit_project(
+        &self,
+        guard: Option<ProjectGuard>,
+        entries: Vec<ProjectEntry>,
+    ) -> Result<Value, String> {
+        let current = if let Some(guard) = &guard {
+            let session = self.get_session(&guard.id)?;
+            let Some(session) = session.filter(|session| {
+                let revision = session.get("revisionId").and_then(Value::as_str);
+                session.get("historyOf").and_then(Value::as_str).is_none()
+                    && revision == guard.base.get("revisionId").and_then(Value::as_str)
+                    && ((revision.is_some() && guard.base.get("exact").and_then(Value::as_bool) != Some(true))
+                        || session.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)
+                            == guard.base.get("updatedAt").and_then(Value::as_u64).unwrap_or(0))
+            }) else {
+                return Err("The local project changed. Reopen it and try again.".into());
+            };
+            Some(session)
+        } else {
+            None
+        };
+
+        let mut created = Vec::new();
+        let mut staged = Vec::new();
+        let mut saved = None;
+        let mut ids = std::collections::HashSet::new();
+        let result = (|| {
+            let count = entries.len();
+            for (index, entry) in entries.into_iter().enumerate() {
+                let mut session = entry.session;
+                let id = session.get("id").and_then(Value::as_str)
+                    .ok_or("Session missing id")?.to_string();
+                sanitize_id_segment(&id)?;
+                if !ids.insert(id.clone()) {
+                    return Err("Duplicate project write.".into());
+                }
+                let updating = guard.as_ref().is_some_and(|guard| guard.id == id);
+                if updating && index + 1 != count {
+                    return Err("The active project must be written last.".into());
+                }
+                if !updating {
+                    if self.find_project_dir_by_session_id(&id)?.is_some() {
+                        return Err("A local project already uses this ID.".into());
+                    }
+                    if let Some(parent) = session.get("historyOf").and_then(Value::as_str) {
+                        if guard.as_ref().map(|guard| guard.id.as_str()) != Some(parent)
+                            || self.list_project_versions(parent)?.iter()
+                                .any(|row| row.get("revisionId") == session.get("revisionId")) {
+                            return Err("This version has already been saved.".into());
+                        }
+                    } else if let Some(project_id) = session.get("projectId").and_then(Value::as_str) {
+                        if self.list_sessions()?.iter().any(|row| {
+                            row.get("projectId").and_then(Value::as_str) == Some(project_id)
+                        }) {
+                            return Err("This project already exists. Reopen the import preview.".into());
+                        }
+                    }
+                    created.push(id.clone());
+                }
+                let steps = session.get_mut("steps").and_then(Value::as_array_mut)
+                    .ok_or("Session is missing steps")?;
+                for step in steps {
+                    let step_id = step.get("id").and_then(Value::as_str).ok_or("Step missing id")?;
+                    if let Some(data_url) = entry.frames.get(step_id) {
+                        if updating && self.get_frame_raw_bytes(&id, step_id)?.is_some() {
+                            return Err("A screenshot already uses this step ID.".into());
+                        }
+                        let frame = self.save_frame(&id, step_id, data_url, None)?;
+                        if updating {
+                            staged.push((id.clone(), frame.clone()));
+                        }
+                        step["frameId"] = json!(frame);
+                    } else if entry.replace_frames && step.get("frameId").and_then(Value::as_str).is_some() {
+                        return Err("A project screenshot is missing.".into());
+                    }
+                }
+                if updating && !entry.replace_frames {
+                    if let Some(ref current) = current {
+                        merge_finished_ocr(&mut session, current);
+                    }
+                }
+                let session = self.save_session(session)?;
+                if entry.replace_frames && updating {
+                    if let Ok(Some(dir)) = self.find_project_dir_by_session_id(&id) {
+                        if let Some(steps) = current.as_ref().and_then(|s| s.get("steps")).and_then(Value::as_array) {
+                            for old_id in steps.iter().filter_map(|step| step.get("id").and_then(Value::as_str)) {
+                                if !entry.frames.contains_key(old_id) {
+                                    remove_matching_frame_files(&dir.join("frames"), old_id, None);
+                                }
+                            }
+                        }
+                    }
+                }
+                saved = Some(session);
+            }
+            saved.ok_or_else(|| "No project change was supplied.".into())
+        })();
+
+        if result.is_err() {
+            for (id, frame) in staged {
+                if let Ok(Some(dir)) = self.find_project_dir_by_session_id(&id) {
+                    remove_matching_frame_files(&dir.join("frames"), &frame, None);
+                }
+            }
+            for id in created {
+                let _ = self.remove_project(&id);
+            }
+        }
+        result
+    }
+
     pub fn delete_session(&self, id: &str) -> Result<bool, String> {
+        let history = self.list_project_versions(id)?;
+        let removed = self.remove_project(id)?;
+        for row in history {
+            if let Some(version_id) = row.get("id").and_then(Value::as_str) {
+                self.remove_project(version_id)?;
+            }
+        }
+        Ok(removed)
+    }
+
+    fn remove_project(&self, id: &str) -> Result<bool, String> {
         let Some(project_dir) = self.find_project_dir_by_session_id(id)? else {
             return Ok(false);
         };
@@ -919,6 +1070,50 @@ mod tests {
     }
 
     const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn project_commit_rolls_back_staged_frames_and_keeps_a_checkpoint_on_update() {
+        let root = make_temp_root("project_versions");
+        let store = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        let active = json!({
+            "id": "active", "projectId": "project", "revisionId": "first", "updatedAt": 1,
+            "steps": [{ "id": "old", "frameId": "old" }]
+        });
+        store.save_session(active.clone()).unwrap();
+        store.save_frame("active", "old", TINY_PNG_DATA_URL, None).unwrap();
+        let guard = || ProjectGuard { id: "active".into(), base: json!({ "revisionId": "first", "updatedAt": 1, "exact": true }) };
+        let checkpoint = || ProjectEntry {
+            session: json!({
+                "id": "history", "projectId": "project", "historyOf": "active", "revisionId": "first",
+                "steps": [{ "id": "old_copy" }]
+            }),
+            frames: HashMap::from([("old_copy".into(), TINY_PNG_DATA_URL.into())]),
+            replace_frames: false,
+        };
+        let invalid = ProjectEntry {
+            session: json!({ "id": "active", "revisionId": "second", "steps": [{ "id": "new" }, { "id": "invalid" }] }),
+            frames: HashMap::from([("new".into(), TINY_PNG_DATA_URL.into()), ("invalid".into(), "not an image".into())]),
+            replace_frames: true,
+        };
+        assert!(store.commit_project(Some(guard()), vec![checkpoint(), invalid]).is_err());
+        assert_eq!(store.get_session("active").unwrap().unwrap(), active);
+        assert!(store.list_project_versions("active").unwrap().is_empty());
+        assert!(!store.get_session_frames("active").unwrap().contains_key("new"));
+
+        let valid = ProjectEntry {
+            session: json!({ "id": "active", "revisionId": "second", "steps": [{ "id": "new" }] }),
+            frames: HashMap::from([("new".into(), TINY_PNG_DATA_URL.into())]),
+            replace_frames: true,
+        };
+        assert_eq!(store.commit_project(Some(guard()), vec![checkpoint(), valid]).unwrap()["revisionId"], "second");
+        assert_eq!(store.get_session_frames("active").unwrap().len(), 1);
+        assert_eq!(store.list_sessions().unwrap().len(), 1);
+        assert_eq!(store.get_session_frames("history").unwrap()["old_copy"], TINY_PNG_DATA_URL);
+        assert!(store.commit_project(Some(guard()), vec![checkpoint()]).is_err());
+        assert!(store.delete_session("active").unwrap());
+        assert!(store.get_session("history").unwrap().is_none());
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn session_crud_reuses_folder_when_renamed() {

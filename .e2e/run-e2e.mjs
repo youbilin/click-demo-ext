@@ -309,7 +309,7 @@ const autosave = await studio.evaluate(async (id) => {
   let release;
   let held = false;
   chrome.runtime.sendMessage = async (message, ...args) => {
-    if (message.type === 'SAVE_SESSION' && !held) {
+    if (message.type === 'COMMIT_PROJECT' && !held) {
       held = true;
       const pending = send(message, ...args);
       await new Promise((resolve) => { release = resolve; started(); });
@@ -345,7 +345,10 @@ check('a delayed save response preserves edits made after it started', autosave)
 async function downloadVia(clicker, filename) {
   const pending = studio.waitForEvent('download', { timeout: 180000 });
   await clicker();
-  const dl = await pending;
+  const dl = await pending.catch(async (error) => {
+    const detail = await studio.locator('.toast').allTextContents().catch(() => []);
+    throw new Error(`Could not download ${filename}: ${detail.join(' ')}`, { cause: error });
+  });
   const path = resolve(ARTIFACTS, filename);
   await dl.saveAs(path);
   return path;
@@ -374,26 +377,92 @@ await studio.click('#export-more-btn');
 const bundlePath = await downloadVia(() => studio.click('[data-export="bundle"]'), 'browser.clickdemo.json');
 const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
 check('project bundle includes every captured frame', Object.keys(bundle.frames).length === session.frameIds.length);
+check('project bundle carries a portable revision', bundle.projectHistory === 1 && Boolean(bundle.session.revisionId));
+
+await studio.locator('#step-note').fill('Browser-edited subtitle');
+await studio.locator('#demo-title').focus();
+await studio.click('#export-more-btn');
+const branchPath = await downloadVia(() => studio.click('[data-export="bundle"]'), 'browser-edited.clickdemo.json');
+const branch = JSON.parse(readFileSync(branchPath, 'utf8'));
+check('browser edit descends from the shared revision', branch.session.ancestors.includes(bundle.session.revisionId));
+
 await studio.locator('#import-input').setInputFiles(process.env.CLICKVIDEO_E2E_IMPORT || bundlePath);
 const incoming = JSON.parse(readFileSync(process.env.CLICKVIDEO_E2E_IMPORT || bundlePath, 'utf8'));
-await studio.waitForFunction(async (title) => {
+if (!process.env.CLICKVIDEO_E2E_IMPORT) {
+  await studio.locator('[data-project-action="open-local"]').waitFor();
+  check('the earlier transfer can be opened or copied from its import preview',
+    await studio.locator('[data-project-action="open-local"]').isVisible());
+  await studio.locator('[data-project-action="copy"]').click();
+} else {
+  await studio.locator('[data-project-action="import"]').click();
+}
+const importedId = await studio.waitForFunction(async ({ originalId, title }) => {
   const result = await chrome.runtime.sendMessage({ type: 'LIST_SESSIONS' });
-  return result.sessions.length === 2 && result.sessions[0].title === title;
-}, incoming.session.title);
-const imported = await studio.evaluate(async () => {
-  const list = await chrome.runtime.sendMessage({ type: 'LIST_SESSIONS' });
-  const id = list.sessions[0].id;
+  return result.sessions.find((row) => row.id !== originalId && row.title === title)?.id;
+}, { originalId: bundle.session.id, title: incoming.session.title }).then((handle) => handle.jsonValue());
+const imported = await studio.evaluate(async (id) => {
   const [detail, frames] = await Promise.all([
     chrome.runtime.sendMessage({ type: 'GET_SESSION', id }),
     chrome.runtime.sendMessage({ type: 'GET_SESSION_FRAMES', id }),
   ]);
   return { session: detail.session, frames: frames.frames };
-});
+}, importedId);
 check('extension imports project frames without changing their bytes',
   JSON.stringify(Object.values(imported.frames).sort()) === JSON.stringify(Object.values(incoming.frames).sort()));
 check('extension imports project editing data',
   JSON.stringify(imported.session.steps.map((step) => [step.label, step.note, step.annotations]))
     === JSON.stringify(incoming.session.steps.map((step) => [step.label, step.note, step.annotations])));
+
+await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
+await studio.locator('.session-item[aria-current="true"]').first().waitFor();
+if (process.env.CLICKVIDEO_E2E_IMPORT) {
+  check('Windows steps retain their source in Chromium', imported.session.steps.some((step) => step.source === 'desktop'));
+  const original = studio.locator('.session-item').filter({ hasText: bundle.session.title }).first();
+  await original.click();
+  await studio.locator('#project-append-btn').click();
+  await studio.locator('[data-project-action="append-local"]').click();
+  await studio.waitForFunction(async ({ id, n }) => {
+    const { session } = await chrome.runtime.sendMessage({ type: 'GET_SESSION', id });
+    return session?.steps.length === n && session.steps.at(-1).source === 'desktop';
+  }, { id: bundle.session.id, n: bundle.session.steps.length + incoming.session.steps.length });
+  check('extension combines its recording and the Windows recording', true);
+}
+
+await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
+await studio.click('#export-more-btn');
+await studio.locator('#export-theme').selectOption('light');
+await studio.locator('#export-preset').selectOption('compact');
+await studio.locator('[data-export="presets"]').click();
+await studio.locator('#export-preset-name').fill('Documentation');
+await studio.locator('.preset-form button[type="submit"]').click();
+await studio.locator('[data-deliverable-action="preset-apply"]').waitFor();
+await studio.locator('#deliverables-close').click();
+await studio.reload({ waitUntil: 'load' });
+await studio.locator('#export-more-btn').click();
+await studio.locator('[data-export="presets"]').click();
+await studio.locator('[data-deliverable-action="preset-apply"]').click();
+await studio.locator('#deliverables-dialog').waitFor({ state: 'hidden' });
+check('brand preset survives a reload and restores the export options',
+  await studio.locator('#export-theme').inputValue() === 'light' && await studio.locator('#export-preset').inputValue() === 'compact');
+await studio.locator('#export-more-btn').click();
+await studio.locator('[data-export="batch"]').click();
+const zipPath = await downloadVia(() => studio.locator('[data-deliverable-action="batch-create"]').click(), 'deliverables.zip');
+const zip = readFileSync(zipPath);
+const entries = new Map();
+for (let offset = 0; zip.readUInt32LE(offset) === 0x04034b50;) {
+  const size = zip.readUInt32LE(offset + 18);
+  const nameLength = zip.readUInt16LE(offset + 26);
+  const start = offset + 30 + nameLength;
+  entries.set(zip.toString('utf8', offset + 30, start), zip.subarray(start, start + size));
+  offset = start + size;
+}
+const findEntry = (extension) => [...entries].find(([name]) => name.endsWith(extension))?.[1];
+const markdown = findEntry('.md')?.toString();
+check('batch ZIP contains interactive HTML, a valid MP4, and Markdown with all its linked images',
+  findEntry('.html')?.toString().includes('data:image/webp')
+  && findEntry('.mp4')?.subarray(4, 8).toString() === 'ftyp'
+  && markdown?.includes('./assets/')
+  && [...markdown.matchAll(/\.\/(assets\/[^)]+)/g)].every((match) => entries.has(match[1])));
 
 await page.bringToFront();
 await studio.evaluate(async (b) => {

@@ -12,6 +12,7 @@
  */
 
 import { createId, createSession, MAX_STEPS } from './model.js';
+import { matchesProjectBase } from './project-versions.js';
 
 export const DB_NAME = 'clickdemo_db';
 export const DB_VERSION = 2;
@@ -77,9 +78,20 @@ export function createMemoryBackend() {
     async listSessions() {
       return [...sessions.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     },
+    async commitProject(guard, entries) {
+      validateProjectCommit(guard, guard && sessions.get(guard.id), entries, [...sessions.values()]);
+      for (const { session, frames: records, replaceFrames } of entries) {
+        if (replaceFrames) {
+          for (const [key, frame] of frames) if (frame.sessionId === session.id) frames.delete(key);
+        }
+        for (const record of records) frames.set(record.id, record);
+        sessions.set(session.id, structuredClone(session));
+      }
+    },
     async deleteSession(id) {
-      sessions.delete(id);
-      for (const [key, frame] of frames) if (frame.sessionId === id) frames.delete(key);
+      const ids = new Set([id, ...[...sessions.values()].filter((row) => row.historyOf === id).map((row) => row.id)]);
+      for (const sessionId of ids) sessions.delete(sessionId);
+      for (const [key, frame] of frames) if (ids.has(frame.sessionId)) frames.delete(key);
       return true;
     },
     async putFrame(frame) {
@@ -147,6 +159,34 @@ function idbRequest(request) {
   });
 }
 
+function validateProjectCommit(guard, current, entries, rows) {
+  if (guard && (!matchesProjectBase(current, guard.base) || current.historyOf)) {
+    throw new Error('The local project changed. Reopen it and try again.');
+  }
+  for (const { session } of entries) {
+    if (session.id !== guard?.id && rows.some((row) => row?.id === session.id)) {
+      throw new Error('A local project already uses this ID.');
+    }
+    if (session.id !== guard?.id && !session.historyOf && rows.some((row) =>
+      row && !row.historyOf && row.projectId === session.projectId)) {
+      throw new Error('This project already exists. Reopen the import preview.');
+    }
+    if (session.historyOf && (session.historyOf !== guard?.id || rows.some((row) =>
+      row?.historyOf === session.historyOf && row.revisionId === session.revisionId))) {
+      throw new Error('This version has already been saved.');
+    }
+  }
+}
+
+function transactionDone(tx) {
+  const done = new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error || new Error('Storage transaction cancelled.'));
+  });
+  done.catch(() => {});
+  return done;
+}
+
 function createIndexedDbBackend() {
   let dbPromise = null;
   const db = () => {
@@ -192,15 +232,46 @@ function createIndexedDbBackend() {
       const rows = (await idbRequest(tx.objectStore(STORE_SESSIONS).getAll())) ?? [];
       return rows.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     },
+    async commitProject(guard, entries) {
+      const database = await db();
+      const tx = database.transaction([STORE_SESSIONS, STORE_FRAMES], 'readwrite');
+      const done = transactionDone(tx);
+      const sessions = tx.objectStore(STORE_SESSIONS);
+      const frames = tx.objectStore(STORE_FRAMES);
+      try {
+        const [current, rows] = await Promise.all([
+          guard ? idbRequest(sessions.get(guard.id)) : null,
+          entries.some(({ session }) => session.id !== guard?.id) ? idbRequest(sessions.getAll()) : [],
+        ]);
+        validateProjectCommit(guard, current, entries, rows);
+        for (const { session, frames: records, replaceFrames } of entries) {
+          if (replaceFrames) {
+            const old = await idbRequest(frames.index('sessionId').getAllKeys(session.id));
+            for (const key of old) frames.delete(key);
+          }
+          for (const record of records) frames.add(record);
+          sessions.put(session);
+        }
+      } catch (error) {
+        try { tx.abort(); } catch { /* The browser already aborted the transaction. */ }
+        await done.catch(() => {});
+        throw error;
+      }
+      await done;
+    },
     async deleteSession(id) {
       const database = await db();
-      const tx = database.transaction(STORE_SESSIONS, 'readwrite');
-      tx.objectStore(STORE_SESSIONS).delete(id);
-      await new Promise((resolve, reject) => {
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-      });
-      await this.deleteFrames(id);
+      const tx = database.transaction([STORE_SESSIONS, STORE_FRAMES], 'readwrite');
+      const done = transactionDone(tx);
+      const sessions = tx.objectStore(STORE_SESSIONS);
+      const frames = tx.objectStore(STORE_FRAMES);
+      const rows = await idbRequest(sessions.getAll());
+      for (const sessionId of [id, ...rows.filter((row) => row.historyOf === id).map((row) => row.id)]) {
+        const keys = await idbRequest(frames.index('sessionId').getAllKeys(sessionId));
+        for (const key of keys) frames.delete(key);
+        sessions.delete(sessionId);
+      }
+      await done;
       return true;
     },
     async putFrame(frame) {
@@ -285,12 +356,45 @@ export async function saveSession(session) {
   return getBackend().putSession(normalized);
 }
 
+export function isVersionedBundle(raw, session) {
+  return raw?.format === 'clickdemo-bundle' && raw.version === 1 && raw.projectHistory === 1
+    && raw.session?.projectId === session.projectId && Boolean(session.revisionId);
+}
+
 export async function loadSession(id) {
   return getBackend().getSession(id);
 }
 
 export async function listSessions() {
-  return getBackend().listSessions();
+  return (await getBackend().listSessions()).filter((row) => !row.historyOf);
+}
+
+export async function listProjectVersions(id) {
+  const rows = await getBackend().listSessions();
+  return rows.filter((row) => row.historyOf === id).map((row) => ({
+    id: row.id, title: row.title, revisionId: row.revisionId, updatedAt: row.updatedAt, stepCount: row.steps.length,
+  }));
+}
+
+export async function commitProject({ guard, entries }) {
+  const prepared = entries.map(({ session: raw, frames = {}, replaceFrames }) => {
+    const session = createSession(raw);
+    const records = [];
+    for (const step of session.steps) {
+      if (!Object.hasOwn(frames, step.id)) continue;
+      const dataUrl = frames[step.id];
+      const mime = /^data:(image\/(?:webp|png|jpeg));base64,/i.exec(dataUrl)?.[1];
+      if (!mime) throw new Error('Invalid project image.');
+      const frame = makeFrame({
+        sessionId: session.id, stepId: step.id, dataUrl, width: step.viewport.width, height: step.viewport.height, mime,
+      });
+      step.frameId = frame.id;
+      records.push(frame);
+    }
+    return { session, frames: records, replaceFrames };
+  });
+  await getBackend().commitProject(guard, prepared);
+  return prepared.at(-1).session;
 }
 
 export async function deleteSession(id) {
@@ -298,8 +402,14 @@ export async function deleteSession(id) {
 }
 
 export async function saveFrame({ sessionId, stepId, dataUrl, width, height, mime = 'image/webp' }) {
+  const frame = makeFrame({ sessionId, stepId, dataUrl, width, height, mime });
+  await getBackend().putFrame(frame);
+  return frame.id;
+}
+
+function makeFrame({ sessionId, stepId, dataUrl, width, height, mime }) {
   const bytes = dataUrlToBytes(dataUrl);
-  const frame = {
+  return {
     id: createId('frame'),
     sessionId,
     stepId,
@@ -310,8 +420,6 @@ export async function saveFrame({ sessionId, stepId, dataUrl, width, height, mim
     byteLength: bytes.byteLength,
     createdAt: Date.now(),
   };
-  await getBackend().putFrame(frame);
-  return frame.id;
 }
 
 export async function loadFrame(frameId) {
@@ -443,28 +551,36 @@ export function parseImportedBundle(raw) {
   }
   if (!Array.isArray((raw.session || raw).steps)) throw new Error('Missing project steps');
   const base = sanitizeImportedSession(raw);
+  const versioned = isVersionedBundle(raw, base);
+  if (raw.format === 'clickdemo-bundle' && raw.projectHistory !== undefined
+    && (!versioned || raw.session.steps.length > MAX_STEPS)) {
+    throw new Error('Invalid project version metadata.');
+  }
   const rawFrames = raw?.frames && typeof raw.frames === 'object' ? raw.frames : {};
   const freshSessionId = createId('session');
   const frames = {};
   const steps = base.steps.map((step, index) => {
     const freshStepId = createId('step');
-    const url = rawFrames[step.id] || rawFrames[`f${index}`] || rawFrames[String(index)];
+    const url = [step.id, `f${index}`, String(index)]
+      .map((key) => Object.hasOwn(rawFrames, key) ? rawFrames[key] : null).find(Boolean);
     const validUrl = typeof url === 'string' && /^data:image\/(webp|png|jpeg);base64,/i.test(url) ? url : null;
-    if (url && !validUrl) throw new Error(`Invalid image for step ${index + 1}`);
+    if ((url || (versioned && step.frameId)) && !validUrl) throw new Error(`Invalid image for step ${index + 1}`);
     if (validUrl) frames[freshStepId] = validUrl;
     return {
       ...step,
       id: freshStepId,
       frameId: null,
-      ocrStatus: validUrl ? step.ocrStatus : 'skipped',
+      ocrStatus: !validUrl ? 'skipped' : step.ocrStatus === 'pending' ? 'failed' : step.ocrStatus,
     };
   });
   const session = createSession({
     ...base,
     id: freshSessionId,
     steps,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    projectId: versioned ? base.projectId : freshSessionId,
+    revisionId: versioned ? base.revisionId : null,
+    ancestors: versioned ? base.ancestors : [],
+    historyOf: null,
   });
   return { session, frames };
 }

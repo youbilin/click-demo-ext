@@ -19,7 +19,8 @@ import { dirname, resolve } from 'node:path';
 import { extractCompactScript, buildAiDirectorPrompt, applyDirectorPatch } from '../packages/core/director.js';
 import { exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../packages/core/html-exporter.js';
 import { isFrameAwaitingReview } from '../packages/core/model.js';
-import { sanitizeImportedSession } from '../packages/core/storage.js';
+import { isVersionedBundle, sanitizeImportedSession } from '../packages/core/storage.js';
+import { advanceProject } from '../packages/core/project-versions.js';
 
 function parseArgs(argv) {
   const args = [];
@@ -46,7 +47,7 @@ function loadBundle(filePath) {
   const raw = JSON.parse(readFileSync(resolve(filePath), 'utf8'));
   const session = sanitizeImportedSession(raw);
   const frames = raw?.frames && typeof raw.frames === 'object' ? raw.frames : {};
-  return { session, frames };
+  return { session, frames, versioned: isVersionedBundle(raw, session) };
 }
 
 function writeOut(filePath, content) {
@@ -103,7 +104,7 @@ if (cmd === 'apply') {
     console.error('Error: apply requires <bundle.json> <patch.json>');
     process.exit(1);
   }
-  const { session, frames } = loadBundle(positional[0]);
+  const { session, frames, versioned } = loadBundle(positional[0]);
   const patchText = readFileSync(resolve(positional[1]), 'utf8');
   const res = applyDirectorPatch(session, patchText);
   if (!res.ok) {
@@ -117,7 +118,8 @@ if (cmd === 'apply') {
     process.exit(1);
   }
   if (typeof flags.out === 'string') {
-    report.outPath = writeOut(flags.out, exportSessionJson(res.session, { frames }));
+    const output = versioned ? advanceProject(res.session, session) : res.session;
+    report.outPath = writeOut(flags.out, exportSessionJson(output, { frames, projectHistory: versioned }));
   }
   if (typeof flags.html === 'string') {
     const html = exportInteractiveHtml(res.session, {

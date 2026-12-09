@@ -80,14 +80,26 @@ The preview already shows the redacted result, so what you see is what ships.
 | More → **Animated GIF** | `*.gif` | Drag straight into a GitHub README |
 | More → **MP4 (WebCodecs)** | `*.mp4` | Twitter/X, YouTube, a landing page |
 | More → **Session JSON** | `*.json` | Metadata for version control and bug reports |
-| More → **Transfer project** | `*.clickdemo.json` | Move an editable copy between the extension and Desktop |
+| More → **Transfer project** | `*.clickdemo.json` | Move an editable project or revision between the extension and Desktop |
+| More → **Batch export ZIP** | `*.zip` | Package HTML, MP4, and illustrated Markdown with its images |
 
 Export options in the **More** menu: theme (auto/dark/light), autoplay, captions,
 and "verify pixel redaction" (adds the coverage check to the toast).
 
 ### Move a project between clients
 
-Choose **More → Transfer project** in the source Studio and **Import project** in the destination Studio. Each import creates an editable copy with the step order, redacted screenshots, annotations, and settings. Either client can export the edited copy for the return trip.
+Choose **More → Transfer project** in the source Studio and **Import project** in the destination Studio. The preview shows the incoming step count and source, plus additions, removals, edits, and order changes when there is a matching local project. Legacy bundles can still be imported as separate projects.
+
+- Use **Update local project** for an incoming revision based on the local version. Studio checkpoints the local version before applying the update.
+- Use **Keep in version history** when the same project was edited in both clients. The incoming revision can be restored later from **Versions**.
+- Use **Import as a copy** to start a separate project. Use **Versions → Save checkpoint** to capture the current version. Restoring a checkpoint creates a new revision and keeps the version you were working on.
+- Use **Append recording** to add steps from a local project, or **Append imported steps** in the import preview. Studio keeps each step’s source and its original screenshot geometry. Reorder the steps in the timeline to interleave the recordings. A project can hold up to 40 steps.
+
+### Reuse styles and export multiple formats
+
+Choose **More → Brand presets** to save Director styling and export options from the current project. Apply a preset in another project or export a preset JSON file and import it in the other client. Each client stores its presets locally.
+
+Choose **More → Batch export ZIP** and select the formats to include. The formats share the same redacted screenshots. Unzip the archive and keep the Markdown file beside its `assets/` folder so the image links resolve. MP4 requires WebCodecs H.264 encoding.
 
 ### Embedding the card
 

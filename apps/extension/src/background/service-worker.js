@@ -19,6 +19,8 @@
 
 import { addStep, createSession, guessTitle, MAX_STEPS, reconcileStepToFrame } from '../core/model.js';
 import {
+  commitProject,
+  listProjectVersions,
   saveSession,
   loadSession,
   listSessions,
@@ -440,6 +442,7 @@ async function recordStepInternal(payload, sender) {
 
   const { session: next, added } = addStep(session, {
     ...payload,
+    source: 'browser',
     label,
     note,
     viewport: stepViewport,
@@ -593,6 +596,7 @@ const HANDLERS = {
       sessions: sessions.map((s) => ({
         id: s.id,
         title: s.title,
+        projectId: s.projectId,
         updatedAt: s.updatedAt,
         createdAt: s.createdAt,
         stepCount: s.steps.length,
@@ -612,6 +616,16 @@ const HANDLERS = {
   async GET_SESSION_FRAMES(message) {
     const frames = await loadSessionFrames(message.id);
     return { ok: true, frames: Object.fromEntries([...frames].map(([stepId, frame]) => [stepId, frame.dataUrl])) };
+  },
+
+  async LIST_PROJECT_VERSIONS({ id }) {
+    return { ok: true, versions: await listProjectVersions(id) };
+  },
+
+  async COMMIT_PROJECT({ guard, entries }) {
+    const state = await getState();
+    if (state.recording && state.sessionId === guard?.id) return { ok: false, reason: 'recording_in_progress' };
+    return { ok: true, session: await commitProject({ guard, entries }) };
   },
 
   async GET_FRAME(message) {

@@ -338,6 +338,7 @@ export async function renderMp4(timeline, options = {}) {
   encoder.configure(config);
   const outW = config.width;
   const outH = config.height;
+  if (typeof timeline === 'function') timeline = timeline(outW, outH);
 
   const totalFrames = Math.max(1, Math.round((timeline.totalMs / 1000) * fps));
   const frameMicros = Math.round(1_000_000 / fps);
@@ -394,6 +395,39 @@ function defaultAvcC() {
   ]);
 }
 
+function videoLayout(width, height, backdrop) {
+  const padRatio = backdrop.framed ? Math.max(0.02, Math.min(0.08, (backdrop.padding || 24) / 560)) : 0;
+  const winX = Math.round(width * padRatio);
+  const winY = Math.round(height * (padRatio * 1.08));
+  const winW = Math.max(2, width - winX * 2);
+  const winH = Math.max(2, height - winY * 2);
+  const chromeH = backdrop.framed && backdrop.windowChrome
+    ? Math.max(20, Math.round(Math.min(34, winH * 0.048))) : 0;
+  return { winX, winY, winW, winH, chromeH, vpW: winW, vpH: Math.max(2, winH - chromeH) };
+}
+
+export function videoViewport(width, height, stageStyle, director) {
+  const { vpW, vpH } = videoLayout(width, height, resolveBackdrop(director, stageStyle));
+  return { width: vpW, height: vpH };
+}
+
+function drawFittedFrame(ctx, image, fit, width, height) {
+  if (!fit) {
+    ctx.drawImage(image, 0, 0, width, height);
+    return;
+  }
+  ctx.fillStyle = '#0f172a';
+  if (fit.x > 0) {
+    ctx.fillRect(0, 0, fit.x * width, height);
+    ctx.fillRect((fit.x + fit.w) * width, 0, fit.x * width, height);
+  }
+  if (fit.y > 0) {
+    ctx.fillRect(0, 0, width, fit.y * height);
+    ctx.fillRect(0, (fit.y + fit.h) * height, width, fit.y * height);
+  }
+  ctx.drawImage(image, fit.x * width, fit.y * height, fit.w * width, fit.h * height);
+}
+
 /**
  * Draws one playback frame onto a 2D context:
  *  - Optional Screen-Studio framed gradient backdrop + rounded card with shadow
@@ -415,18 +449,9 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
   const hasChrome = framed && bd.windowChrome;
 
   // Compute the inner window & viewport boxes (framed adds wallpaper + optional macOS titlebar).
-  const padRatio = framed ? Math.max(0.02, Math.min(0.08, (bd.padding || 24) / 560)) : 0;
-  const padX = framed ? Math.round(width * padRatio) : 0;
-  const padY = framed ? Math.round(height * (padRatio * 1.08)) : 0;
-  const winX = padX;
-  const winY = padY;
-  const winW = Math.max(2, width - padX * 2);
-  const winH = Math.max(2, height - padY * 2);
-  const chromeH = hasChrome ? Math.max(20, Math.round(Math.min(34, winH * 0.048))) : 0;
+  const { winX, winY, winW, winH, chromeH, vpW, vpH } = videoLayout(width, height, bd);
   const vpX = winX;
   const vpY = winY + chromeH;
-  const vpW = winW;
-  const vpH = Math.max(2, winH - chromeH);
   const radius = framed ? Math.max(8, Math.round(width * ((bd.radius || 14) / 1100))) : 0;
 
   ctx.save();
@@ -507,11 +532,11 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
     ctx.scale(cam.scale, cam.scale);
     if (prevImage && fadeAlpha < 1) {
       ctx.globalAlpha = 1;
-      ctx.drawImage(prevImage, 0, 0, vpW, vpH);
+      drawFittedFrame(ctx, prevImage, timeline.scenes[prevIndex].frameFit, vpW, vpH);
     }
     if (curImage) {
       ctx.globalAlpha = prevImage ? fadeAlpha : 1;
-      ctx.drawImage(curImage, 0, 0, vpW, vpH);
+      drawFittedFrame(ctx, curImage, scene.frameFit, vpW, vpH);
     }
     if (Array.isArray(scene.annotations) && scene.annotations.length) {
       ctx.globalAlpha = prevImage ? fadeAlpha : 1;
@@ -640,7 +665,7 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
     scene.label &&
     (calloutStyle === 'bar' || calloutStyle === 'both' || (!showFloating && calloutStyle !== 'none'));
   if (showBar) {
-    drawCaptionOverlay(ctx, scene, width, height, framed ? padY : 0, director.caption);
+    drawCaptionOverlay(ctx, scene, width, height, winY, director.caption);
   }
 }
 

@@ -15,6 +15,10 @@ export const SESSION_SCHEMA_VERSION = 3;
 /** Hard cap that keeps exported single-file HTML inside a sane size budget. */
 export const MAX_STEPS = 40;
 
+export function projectKey(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : null;
+}
+
 /**
  * Small, collision-safe id. Uses crypto.randomUUID when available (browser +
  * Node 19+), otherwise falls back to a time/random mix.
@@ -219,6 +223,7 @@ function normalizeTargetRect(nRect, rawRect, viewport) {
 }
 
 export function createStep(input = {}) {
+  const id = input.id || createId('step');
   const viewport = {
     width: Math.max(1, Math.round(Number(input.viewport?.width) || 1280)),
     height: Math.max(1, Math.round(Number(input.viewport?.height) || 800)),
@@ -234,7 +239,10 @@ export function createStep(input = {}) {
   const rawScale = input.scale ?? (zoomEnabled ? 1.55 : 1);
 
   return {
-    id: input.id || createId('step'),
+    id,
+    originId: projectKey(input.originId) || projectKey(id) || createId('step'),
+    source: input.source === 'desktop' || input.source === 'browser' ? input.source
+      : input.desktop ? 'desktop' : input.pageUrl ? 'browser' : null,
     kind,
     label: typeof input.label === 'string' ? input.label.slice(0, 240) : '',
     note: typeof input.note === 'string' ? input.note.slice(0, 600) : '',
@@ -286,9 +294,10 @@ function normalizeRectInput(rect) {
  */
 export function createSession(input = {}) {
   const now = Date.now();
+  const id = input.id || createId('session');
   const steps = (Array.isArray(input.steps) ? input.steps : []).slice(0, MAX_STEPS).map(createStep);
   return {
-    id: input.id || createId('session'),
+    id,
     schema: SESSION_SCHEMA_VERSION,
     title: typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 120) : 'Untitled Demo',
     description: typeof input.description === 'string' ? input.description.slice(0, 500) : '',
@@ -296,6 +305,10 @@ export function createSession(input = {}) {
     motion: typeof input.motion === 'string' && input.motion ? input.motion.slice(0, 24) : 'smooth',
     stageStyle: input.stageStyle === 'bleed' ? 'bleed' : 'framed',
     director: input.director && typeof input.director === 'object' ? JSON.parse(JSON.stringify(input.director)) : null,
+    projectId: projectKey(input.projectId) || projectKey(id),
+    revisionId: projectKey(input.revisionId),
+    ancestors: Array.isArray(input.ancestors) ? [...new Set(input.ancestors.map(projectKey).filter(Boolean))].slice(-2048) : [],
+    historyOf: projectKey(input.historyOf),
     createdAt: Number(input.createdAt) || now,
     updatedAt: Number(input.updatedAt) || now,
     viewport: {
@@ -371,6 +384,7 @@ export function duplicateStep(session, stepId) {
   const copy = createStep({
     ...source,
     id: createId('step'),
+    originId: null,
     label: source.label ? `${source.label} (copy)` : '',
     timestamp: Date.now(),
     regions: (source.regions || []).map((r) => ({ ...r })),

@@ -151,7 +151,11 @@ Details and limits: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Transfer projects between clients
 
-In the source Studio, choose **More → Transfer project (.clickdemo.json)**. Open **Import project** in the other client. The bundle carries step order, redacted screenshots, captions, annotations, camera settings, and Director settings. Each import creates an editable local copy. Export a new bundle to transfer subsequent edits.
+In the source Studio, choose **More → Transfer project (.clickdemo.json)**. Open **Import project** in the other client to preview the changes. The bundle carries a project ID and revision along with its redacted screenshots, step order, captions, annotations, and Director settings. Both clients can import a new project, apply a newer version, or save an independently edited version to local history. Use **Versions** to create and restore checkpoints.
+
+Use **Append recording** to combine browser and Windows steps in one timeline. The original step source, screenshot dimensions, click targets, and annotations travel with each step.
+
+Use **More → Brand presets** to save and transfer reusable styling and export options. **Batch export ZIP** packages your choice of interactive HTML, MP4, and illustrated Markdown in one file after a shared redaction pass.
 
 ## Architecture
 
@@ -199,7 +203,7 @@ CI runs Node and Rust tests, browser and desktop end-to-end checks, and validate
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for the two-client roadmap and proposed project handoff upgrades.
+See [ROADMAP.md](ROADMAP.md) for the two-client roadmap and implementation history.
 
 ## License
 

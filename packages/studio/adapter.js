@@ -7,6 +7,8 @@
  */
 
 import {
+  commitProject,
+  listProjectVersions,
   deleteFrame,
   deleteSession,
   listSessions,
@@ -187,6 +189,7 @@ export function createStandaloneWebAdapter(options = {}) {
               sessions: sessions.map((s) => ({
                 id: s.id,
                 title: s.title,
+                projectId: s.projectId,
                 updatedAt: s.updatedAt,
                 createdAt: s.createdAt,
                 stepCount: s.steps.length,
@@ -214,6 +217,10 @@ export function createStandaloneWebAdapter(options = {}) {
             const frame = await loadFrame(extra.id);
             return frame ? { ok: true, frame } : { ok: false, reason: 'not_found' };
           }
+          case 'LIST_PROJECT_VERSIONS':
+            return { ok: true, versions: await listProjectVersions(extra.id) };
+          case 'COMMIT_PROJECT':
+            return { ok: true, session: await commitProject(extra) };
           case 'SAVE_SESSION': {
             const saved = await saveSession(extra.session);
             return { ok: true, session: saved };

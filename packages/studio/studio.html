@@ -100,11 +100,16 @@
           <button id="undo-btn" class="icon-btn" type="button" data-i18n-title="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
           <button id="redo-btn" class="icon-btn" type="button" data-i18n-title="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>↷</button>
           <button id="ai-director-btn" class="btn ai-btn" type="button" data-i18n="btnAiDirector">✨ AI Director</button>
+          <button id="project-history-btn" class="btn" type="button" aria-haspopup="dialog" data-i18n="projectHistory">Versions</button>
+          <button id="project-append-btn" class="btn" type="button" aria-haspopup="dialog" data-i18n="projectAppend">Append recording</button>
           <button id="delete-btn" class="btn danger-ghost" type="button" data-i18n="btnDelete">Delete</button>
           <button id="export-html-btn" class="btn primary" type="button" data-i18n="btnExportHtml">Export HTML</button>
           <div class="menu-wrap">
             <button id="export-more-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="btnMore">More ▾</button>
             <div id="export-menu" class="menu" hidden>
+              <button type="button" data-export="batch" aria-haspopup="dialog" data-i18n="batchExport">Batch export ZIP</button>
+              <button type="button" data-export="presets" aria-haspopup="dialog" data-i18n="brandPresets">Brand presets</button>
+              <hr />
               <button type="button" data-export="blog-md" data-i18n="menuBlogMd">Markdown Blog Bundle (.md + assets)</button>
               <button type="button" data-export="blog-copy" data-i18n="menuBlogCopy">Copy Rich Blog Article (WeChat / Zhihu / Notion)</button>
               <button type="button" data-export="blog-png" data-i18n="menuBlogPng">Vertical Long Guide (PNG)</button>
@@ -584,6 +589,26 @@
       </div>
     </div>
   </div>
+
+  <dialog id="project-dialog" class="workbench-dialog" aria-labelledby="project-dialog-title">
+    <h2 id="project-dialog-title"></h2>
+    <div id="project-dialog-body" class="workbench-dialog-body"></div>
+    <p id="project-dialog-error" class="workbench-dialog-error" role="alert" hidden></p>
+    <div class="workbench-dialog-footer">
+      <div id="project-dialog-actions"></div>
+      <button id="project-dialog-close" class="btn" type="button" autofocus data-i18n="aiCloseBtn">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="deliverables-dialog" class="workbench-dialog" aria-labelledby="deliverables-title">
+    <h2 id="deliverables-title"></h2>
+    <div id="deliverables-body" class="workbench-dialog-body"></div>
+    <p id="deliverables-error" class="workbench-dialog-error" role="alert" hidden></p>
+    <div class="workbench-dialog-footer">
+      <div id="deliverables-actions"></div>
+      <button id="deliverables-close" class="btn" type="button" autofocus data-i18n="aiCloseBtn">Close</button>
+    </div>
+  </dialog>
 
   <script type="module" src="studio.js"></script>
 </body>

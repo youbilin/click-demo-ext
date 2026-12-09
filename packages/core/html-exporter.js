@@ -65,10 +65,11 @@ body {
 }
 .cd-stage-shell:not(.is-framed) .cd-window { border-radius: 12px; border-color: rgba(148,163,184,0.24); }
 .cd-layer {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill;
+  position: absolute; inset: 0; width: 100%; height: 100%; background: #0f172a;
   transform-origin: 0 0; will-change: transform, opacity; opacity: 0;
   image-rendering: auto; pointer-events: none; user-select: none; -webkit-user-drag: none;
 }
+.cd-layer img { position: absolute; object-fit: fill; }
 .cd-layer.is-active { opacity: 1; }
 .cd-annotations {
   position: absolute; inset: 0; width: 100%; height: 100%;
@@ -411,10 +412,16 @@ export function playerRuntime() {
     }
     var ph2 = stage.querySelector('.cd-placeholder');
     if (ph2) ph2.remove();
-    if (url === activeFrame) return false;
-    var hadPrev = Boolean(activeFrame);
-    activeFrame = url;
-    back.setAttribute('src', url);
+    if (index === activeFrame) return false;
+    var hadPrev = activeFrame !== null;
+    activeFrame = index;
+    var fit = scenes[index].frameFit;
+    var image = back.firstElementChild;
+    image.style.left = (fit.x * 100) + '%';
+    image.style.top = (fit.y * 100) + '%';
+    image.style.width = (fit.w * 100) + '%';
+    image.style.height = (fit.h * 100) + '%';
+    image.setAttribute('src', url);
     if (initialCam) back.style.transform = cameraCss(initialCam);
     back.style.opacity = hadPrev ? '0' : '1';
     back.style.zIndex = '2';
@@ -1155,7 +1162,10 @@ function chipLabel(step, index) {
 export function exportInteractiveHtml(session, options = {}) {
   const steps = (session.steps || []).slice(0, MAX_STEPS);
   const safeSession = { ...session, steps };
+  const viewport = safeSession.viewport?.width && safeSession.viewport?.height
+    ? safeSession.viewport : { width: 1280, height: 800 };
   const timeline = buildTimeline(safeSession, {
+    fitViewport: viewport,
     motion: { ...DEFAULT_MOTION, ...(options.motion || {}) },
     finalHoldMs: options.finalHoldMs,
   });
@@ -1165,9 +1175,7 @@ export function exportInteractiveHtml(session, options = {}) {
   const theme = options.theme || 'auto';
   const title = escapeHtml(redactText(session.title || (lang === 'zh' ? '交互式产品演示' : 'Interactive Product Demo')));
   const frames = resolveFrames(safeSession, options.frames);
-  const aspect = safeSession.viewport?.width && safeSession.viewport?.height
-    ? safeSession.viewport.width / safeSession.viewport.height
-    : 16 / 10;
+  const aspect = viewport.width / viewport.height;
 
   const scenes = timeline.scenes.map((scene) => ({
     index: scene.index,
@@ -1181,12 +1189,13 @@ export function exportInteractiveHtml(session, options = {}) {
     calloutBody: redactText(scene.calloutBody || ''),
     spotlight: scene.spotlight !== false,
     point: scene.point,
+    frameFit: scene.frameFit,
     nRect: scene.nRect || null,
     camera: scene.camera,
     durationMs: scene.durationMs,
     holdMs: scene.holdMs,
     trail: scene.trail,
-    annotations: Array.isArray(scene.annotations) ? scene.annotations : [],
+    annotations: scene.annotations.map((annotation) => ({ ...annotation, label: redactText(annotation.label || '') })),
     keystroke: scene.keystroke || null,
     frameId: scene.frameId,
   }));
@@ -1306,8 +1315,8 @@ ${mode === 'embed' ? EMBED_CSS : ''}
 ${head}  <div class="${shellClass}">
   <div class="cd-window">
 ${chromeHtml}  <div class="cd-stage" tabindex="0" role="group" aria-label="${title}">
-    <img class="cd-layer" data-cd="layer-a" alt="" />
-    <img class="cd-layer" data-cd="layer-b" alt="" />
+    <div class="cd-layer" data-cd="layer-a"><img alt="" /></div>
+    <div class="cd-layer" data-cd="layer-b"><img alt="" /></div>
     <svg class="cd-annotations" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>
     <div class="cd-keystroke" aria-hidden="true"></div>
     <div class="cd-ripple"></div>
@@ -1410,7 +1419,7 @@ ${items}
  * When `options.frames` is provided, emits a portable project bundle that
  * re-imports with its redacted screenshots intact.
  */
-export function exportSessionJson(session, options = {}) {
+export function redactProjectText(session) {
   const dir = session.director ? normalizeDirector(session.director, { stageStyle: session.stageStyle }) : null;
   if (dir) {
     dir.backdrop.windowTitle = redactText(dir.backdrop.windowTitle || '');
@@ -1420,8 +1429,9 @@ export function exportSessionJson(session, options = {}) {
     dir.outro.title = redactText(dir.outro.title || '');
     dir.outro.subtitle = redactText(dir.outro.subtitle || '');
     dir.outro.ctaLabel = redactText(dir.outro.ctaLabel || '');
+    if (redactText(dir.outro.ctaUrl) !== dir.outro.ctaUrl) dir.outro.ctaUrl = '';
   }
-  const cleanSession = {
+  return {
     ...session,
     title: redactText(session.title || ''),
     description: redactText(session.description || ''),
@@ -1432,10 +1442,16 @@ export function exportSessionJson(session, options = {}) {
       note: redactText(step.note),
       calloutTitle: redactText(step.calloutTitle || ''),
       calloutBody: redactText(step.calloutBody || ''),
+      ...(step.annotations ? { annotations: step.annotations.map((item) => ({ ...item, label: redactText(item.label) })) } : {}),
     })),
   };
+}
+
+export function exportSessionJson(session, options = {}) {
+  const cleanSession = redactProjectText(session);
   if (options.frames) {
-    return JSON.stringify({ format: 'clickdemo-bundle', version: 1, session: cleanSession, frames: options.frames }, null, 2);
+    const history = options.projectHistory && session.revisionId ? { projectHistory: 1 } : {};
+    return JSON.stringify({ format: 'clickdemo-bundle', version: 1, ...history, session: cleanSession, frames: options.frames }, null, 2);
   }
   return JSON.stringify(cleanSession, null, 2);
 }

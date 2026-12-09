@@ -33,7 +33,8 @@ import {
 import { buildTimeline } from '../packages/core/motion-engine.js';
 import { exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../packages/core/html-exporter.js';
 import { addRegion, isFrameAwaitingReview, moveStepTo, removeStep, updateStep } from '../packages/core/model.js';
-import { bytesToDataUrl, dataUrlToBytes, sanitizeImportedSession } from '../packages/core/storage.js';
+import { bytesToDataUrl, dataUrlToBytes, isVersionedBundle, sanitizeImportedSession } from '../packages/core/storage.js';
+import { advanceProject } from '../packages/core/project-versions.js';
 
 const SERVER_INFO = { name: 'clickdemo-mcp', version: '1.0.0' };
 const PROTOCOL_VERSION = '2024-11-05';
@@ -170,10 +171,11 @@ function loadProject(projectPath) {
   const frames = format === 'folder'
     ? readFolderFrames(projectDir, session)
     : (raw?.frames && typeof raw.frames === 'object' ? { ...raw.frames } : {});
-  return { abs: format === 'folder' ? projectDir : abs, format, projectDir, session, frames };
+  return { abs: format === 'folder' ? projectDir : abs, format, projectDir, session, frames, versioned: isVersionedBundle(raw, session) };
 }
 
 function saveProject(target, session, frames) {
+  if (session.historyOf) throw new Error('Restore this checkpoint in Studio before editing it.');
   const info = typeof target === 'string'
     ? {
         abs: target,
@@ -181,6 +183,8 @@ function saveProject(target, session, frames) {
         projectDir: existsSync(target) && statSync(target).isDirectory() ? target : dirname(target),
       }
     : target;
+
+  if (session.revisionId && (info.format === 'folder' || info.versioned)) session = advanceProject({ ...session, updatedAt: Date.now() });
 
   if (info.format === 'folder') {
     mkdirSync(info.projectDir, { recursive: true });
@@ -208,7 +212,7 @@ function saveProject(target, session, frames) {
   }
 
   mkdirSync(dirname(info.abs), { recursive: true });
-  writeFileSync(info.abs, exportSessionJson(session, { frames }), 'utf8');
+  writeFileSync(info.abs, exportSessionJson(session, { frames, projectHistory: info.versioned }), 'utf8');
 }
 
 function findStepIndex(session, { stepIndex, stepId } = {}) {
@@ -496,7 +500,7 @@ export async function handleToolCall(name, args = {}) {
           if (!sSt.isFile() || sSt.size > 40 * 1024 * 1024) return;
           const raw = JSON.parse(readFileSync(sessionPath, 'utf8'));
           const s = raw?.session || raw;
-          if (!Array.isArray(s?.steps)) return;
+          if (!Array.isArray(s?.steps) || s.historyOf) return;
           const framesDir = join(folderPath, 'frames');
           let frameCount = 0;
           let totalBytes = sSt.size;

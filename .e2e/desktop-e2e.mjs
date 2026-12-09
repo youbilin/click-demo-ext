@@ -147,10 +147,14 @@ try {
   const extensionBundle = process.argv[2] || bundlePath;
   const expected = JSON.parse(await readFile(extensionBundle, 'utf8'));
   await studio.locator('#import-input').setInputFiles(extensionBundle);
+  if (process.argv[2]) await studio.locator('[data-project-action="import"]').click();
+  else await studio.locator('[data-project-action="copy"]').click();
+  let browserId;
   await waitFor('imported project', async () => {
     const list = await invoke('workspace_list_sessions');
     const item = list.sessions?.find((session) => session.id !== id && session.title === expected.session.title);
     if (!item) return false;
+    browserId = item.id;
     const [{ frames }, { session }] = await Promise.all([
       invoke('workspace_get_session_frames', { id: item.id }),
       invoke('workspace_get_session', { id: item.id }),
@@ -159,8 +163,78 @@ try {
     return JSON.stringify(Object.values(frames).sort()) === JSON.stringify(Object.values(expected.frames).sort())
       && JSON.stringify(editingFields(session.steps)) === JSON.stringify(editingFields(expected.session.steps));
   });
+
+  if (process.argv[2]) {
+    await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
+    await studio.locator('.session-item').filter({ hasText: expected.session.title }).click();
+    const history = async () => (await invoke('workspace_list_project_versions', { id: browserId })).versions;
+    const project = async () => (await invoke('workspace_get_session', { id: browserId })).session;
+    const initialId = (await project()).steps[0].originId;
+    await studio.locator('.step-item[data-index="0"] button[title="Move down"]').click();
+    const desktopBranch = await waitFor('desktop reorder', async () => {
+      const session = await project();
+      return session.steps[1]?.originId === initialId ? session : null;
+    });
+
+    const editedPath = join(dirname(extensionBundle), 'browser-edited.clickdemo.json');
+    const edited = JSON.parse(await readFile(editedPath, 'utf8'));
+    await studio.locator('#import-input').setInputFiles(editedPath);
+    await studio.locator('[data-project-action="keep"]').click();
+    const saved = await waitFor('preserved browser version', async () =>
+      (await history()).find((row) => row.revisionId === edited.session.revisionId));
+    assert.equal((await project()).revisionId, desktopBranch.revisionId);
+
+    await studio.locator('#project-history-btn').click();
+    await studio.locator(`[data-revision="${saved.revisionId}"] [data-project-action="restore"]`).click();
+    await waitFor('restored browser edit', async () => {
+      const session = await project();
+      return session.steps[0].originId === initialId && session.steps.some((step) => step.note === 'Browser-edited subtitle');
+    });
+    assert.ok((await history()).some((row) => row.revisionId === desktopBranch.revisionId));
+    await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
+    await studio.locator('#import-input').setInputFiles(editedPath);
+    await studio.locator('[data-project-action="open-local"]').waitFor();
+    assert.equal(await studio.locator('[data-project-action="keep"]').count(), 0);
+    await studio.locator('#project-dialog-close').click();
+
+    await studio.locator('#project-append-btn').click();
+    await studio.locator('[data-project-action="append-local"]').click();
+    const merged = await waitFor('mixed browser and desktop recording', async () => {
+      const session = await project();
+      return session.steps.at(-1)?.source === 'desktop' ? session : null;
+    });
+    assert.equal(merged.steps.at(-1).viewport.width, bundle.session.steps[0].viewport.width);
+    assert.equal(merged.steps.at(-1).viewport.height, bundle.session.steps[0].viewport.height);
+    await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
+    await studio.locator(`.step-item[data-index="${merged.steps.length - 1}"] button[title="Move up"]`).click();
+    await waitFor('browser → desktop → browser timeline', async () => {
+      const sources = (await project()).steps.map((step) => step.source);
+      return sources.join(',') === 'browser,desktop,browser';
+    });
+    await studio.locator('#export-more-btn').click();
+    await studio.locator('[data-export="batch"]').click();
+    await studio.evaluate(() => {
+      globalThis.__exportedFile = null;
+      globalThis.__CLICKDEMO_ADAPTER__.saveFile = async (filename, blob) => {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const view = new DataView(bytes.buffer);
+        const names = [];
+        for (let offset = 0; view.getUint32(offset, true) === 0x04034b50;) {
+          const length = view.getUint16(offset + 26, true);
+          names.push(new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + length)));
+          offset += 30 + length + view.getUint32(offset + 18, true);
+        }
+        globalThis.__exportedFile = { filename, names };
+        return { ok: true };
+      };
+    });
+    await studio.locator('[data-deliverable-action="batch-create"]').click();
+    const zip = await waitFor('desktop mixed project batch ZIP', () => studio.evaluate(() => globalThis.__exportedFile), 180_000);
+    for (const suffix of ['.html', '.mp4', '.md']) assert.ok(zip.names.some((entry) => entry.endsWith(suffix)), zip.names.join(', '));
+    assert.ok(zip.names.some((entry) => entry.startsWith('assets/')));
+  }
   assert.deepEqual(errors, []);
-  console.log(`Desktop recording, undo, OCR, export and project import passed. Export: ${outputPath}`);
+  console.log(`Desktop recording, undo, OCR, project transfer, and requested version workflows passed. Export: ${outputPath}`);
 } finally {
   killTree(app);
   killTree(target);
