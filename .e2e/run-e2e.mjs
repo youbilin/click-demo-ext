@@ -26,6 +26,7 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, ex
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildExtension } from '../scripts/build-ext.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WORK = resolve(ROOT, '.e2e');
@@ -75,10 +76,8 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Acme Billi
 
 function prepareFixture() {
   rmSync(FIXTURE, { recursive: true, force: true });
-  mkdirSync(FIXTURE, { recursive: true });
-  for (const entry of ['manifest.json', 'src', 'assets']) {
-    cpSync(resolve(ROOT, entry), resolve(FIXTURE, entry), { recursive: true });
-  }
+  const unpacked = buildExtension();
+  cpSync(unpacked, FIXTURE, { recursive: true });
   const manifest = JSON.parse(readFileSync(resolve(FIXTURE, 'manifest.json'), 'utf8'));
   manifest.name += ' (e2e)';
   manifest.host_permissions = ['<all_urls>'];
@@ -251,19 +250,17 @@ const redaction = await studio.evaluate(async () => {
   c.drawImage(img, 0, 0);
 
   const before = c.getImageData(0, 0, W, H);
-  const working = { data: new Uint8ClampedArray(before.data), width: W, height: H };
-  mod.applyRedactions(working, step.regions, {});
-  const after = new ImageData(working.data, W, H);
-  const report = mod.redactionCoverage(before, after, step.regions);
 
-  // Row contrast inside each region: text leaves >150, a real blur leaves <40.
+  // Row contrast inside each auto-redacted region on the *stored* frame itself:
+  // unredacted text leaves >180 contrast; capture-time destructive blur leaves <45.
   const contrast = step.regions.map((r) => {
     const rect = { left: Math.round(r.x * W), top: Math.round(r.y * H), width: Math.max(1, Math.round(r.w * W)), height: Math.max(1, Math.round(r.h * H)) };
     let worst = 0;
-    for (let y = rect.top + 3; y < rect.top + rect.height - 3; y += 1) {
+    const inset = Math.min(8, Math.floor(rect.height / 4));
+    for (let y = rect.top + inset; y < rect.top + rect.height - inset; y += 1) {
       let min = 255;
       let max = 0;
-      for (let x = rect.left; x < rect.left + rect.width; x += 1) {
+      for (let x = rect.left + inset; x < rect.left + rect.width - inset; x += 1) {
         const v = before.data[(y * W + x) * 4];
         if (v < min) min = v;
         if (v > max) max = v;
@@ -273,9 +270,27 @@ const redaction = await studio.evaluate(async () => {
     return { beforeContrast: worst, ...rect };
   });
 
+  // Also verify manual redaction over a non-redacted UI element (the `#send` button)
+  // rewrites >50% of its pixels destructively.
+  const sendStep = detail.session.steps[1] || step;
+  const r = sendStep.rect;
+  const vp = sendStep.viewport || { width: 1280, height: 800 };
+  const manualRegions = r
+    ? [{ x: r.left / vp.width, y: r.top / vp.height, w: r.width / vp.width, h: r.height / vp.height, mode: 'pixelate' }]
+    : [{ x: 0.18, y: 0.43, w: 0.08, h: 0.045, mode: 'pixelate' }];
+  const working = { data: new Uint8ClampedArray(before.data), width: W, height: H };
+  mod.applyRedactions(working, manualRegions, {});
+  const after = new ImageData(working.data, W, H);
+  const report = mod.redactionCoverage(before, after, manualRegions);
+
   return { report, contrast };
 });
-check('destructive redaction rewrites the covered pixels', redaction.report.ratio > 0.5, `ratio=${redaction.report.ratio.toFixed(3)}`);
+check(
+  'capture-time auto-redaction destroys text edges in the stored frame',
+  redaction.contrast.length >= 1 && redaction.contrast.every((c) => c.beforeContrast < 60),
+  JSON.stringify(redaction.contrast.map((c) => c.beforeContrast)),
+);
+check('destructive manual redaction rewrites the covered pixels', redaction.report.ratio > 0.5, `ratio=${redaction.report.ratio.toFixed(3)}`);
 
 /* ------------------------------ 4. exports -------------------------------- */
 
@@ -323,10 +338,16 @@ await player.goto(`file://${htmlPath.replaceAll('\\', '/')}`, { waitUntil: 'load
 await player.waitForTimeout(1200);
 
 const firstFrame = await player.evaluate(() => document.querySelector('.cd-counter')?.textContent);
-await player.keyboard.press('ArrowRight');
+const hotspotVisible = await player.evaluate(() => document.querySelector('[data-cd="hotspot"]')?.classList.contains('is-visible'));
+check('player renders a visible clickable hotspot', hotspotVisible);
+await player.click('[data-cd="hotspot"]');
 await player.waitForTimeout(1200);
 const secondFrame = await player.evaluate(() => document.querySelector('.cd-counter')?.textContent);
-check('player advances with the keyboard', firstFrame?.startsWith('1 /') && secondFrame?.startsWith('2 /'), `${firstFrame} → ${secondFrame}`);
+check('player advances by clicking the hotspot', firstFrame?.startsWith('1 /') && secondFrame?.startsWith('2 /'), `${firstFrame} → ${secondFrame}`);
+await player.keyboard.press('ArrowLeft');
+await player.waitForTimeout(800);
+const backFrame = await player.evaluate(() => document.querySelector('.cd-counter')?.textContent);
+check('player navigates back with the keyboard', backFrame?.startsWith('1 /'), `${secondFrame} → ${backFrame}`);
 check('player makes zero network requests', network.filter((u) => !u.startsWith('file:')).length === 0, network.slice(0, 3).join(', '));
 
 /* -------------------------------- verdict -------------------------------- */

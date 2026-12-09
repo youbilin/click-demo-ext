@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = resolve(ROOT, 'assets/icons');
+const DESKTOP_ICON_DIR = resolve(ROOT, 'apps/desktop/src-tauri/icons');
 const SIZES = [16, 32, 48, 128];
 
 /* --------------------------------- PNG core -------------------------------- */
@@ -71,6 +72,38 @@ function encodePng(width, height, rgba) {
     chunk('IDAT', deflateSync(raw, { level: 9 })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+/**
+ * Packs pre-rendered PNG buffers into a multi-resolution Windows `.ico` container.
+ */
+function encodeIco(pngEntries) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0); // reserved
+  header.writeUInt16LE(1, 2); // image type: icon
+  header.writeUInt16LE(pngEntries.length, 4);
+
+  const dirEntries = [];
+  const payloads = [];
+  let offset = 6 + pngEntries.length * 16;
+
+  for (const { size, data } of pngEntries) {
+    const dim = size >= 256 ? 0 : size;
+    const entry = Buffer.alloc(16);
+    entry[0] = dim;
+    entry[1] = dim;
+    entry[2] = 0; // palette colors
+    entry[3] = 0; // reserved
+    entry.writeUInt16LE(1, 4); // color planes
+    entry.writeUInt16LE(32, 6); // bits per pixel
+    entry.writeUInt32LE(data.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    dirEntries.push(entry);
+    payloads.push(data);
+    offset += data.length;
+  }
+
+  return Buffer.concat([header, ...dirEntries, ...payloads]);
 }
 
 /* -------------------------------- rendering -------------------------------- */
@@ -224,18 +257,32 @@ function renderIcon(size) {
 }
 
 mkdirSync(OUT_DIR, { recursive: true });
+mkdirSync(DESKTOP_ICON_DIR, { recursive: true });
 
 const written = [];
+const pngBySize = new Map();
 for (const size of SIZES) {
   const png = renderIcon(size);
+  pngBySize.set(size, png);
   const path = resolve(OUT_DIR, `icon-${size}.png`);
   writeFileSync(path, png);
   written.push(`${path} (${png.length} bytes)`);
 }
 
 // The Chrome Web Store wants a 128px icon on its own; keep a copy with a clear name.
-const store = renderIcon(128);
+const store = pngBySize.get(128) || renderIcon(128);
 writeFileSync(resolve(OUT_DIR, 'store-128.png'), store);
+
+// Windows multi-resolution .ico + desktop PNGs for Tauri bundle & tray icon.
+const ico = encodeIco(SIZES.map((size) => ({ size, data: pngBySize.get(size) })));
+const icoPath = resolve(OUT_DIR, 'icon.ico');
+writeFileSync(icoPath, ico);
+written.push(`${icoPath} (${ico.length} bytes)`);
+
+writeFileSync(resolve(DESKTOP_ICON_DIR, 'icon.ico'), ico);
+writeFileSync(resolve(DESKTOP_ICON_DIR, '32x32.png'), pngBySize.get(32));
+writeFileSync(resolve(DESKTOP_ICON_DIR, '128x128.png'), store);
+writeFileSync(resolve(DESKTOP_ICON_DIR, 'icon.png'), store);
 
 console.log(`Generated ${written.length} icons:`);
 for (const line of written) console.log(`  ${line}`);

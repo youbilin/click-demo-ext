@@ -1,0 +1,1221 @@
+use crate::capture::{
+    capture_rect_rgba_scaled, encode_exact_rgba_to_webp_data_url, get_cursor_position,
+    get_window_rect_live, window_info_at_point, PhysicalRect, DEFAULT_MAX_CAPTURE_WIDTH,
+};
+use crate::input_hook::{now_millis, InputHookHandle, MouseButtonKind, RawInputEvent};
+use crate::ocr::{blur_rgba_regions_in_place, enqueue_step_ocr, RedactionBox};
+use crate::overlay::{close_hud_window, open_hud_window};
+use crate::tray::show_main_window;
+use crate::uia::{normalize_uia_rect, query_element_at_point, suggest_scale_for_nrect};
+use crate::AppState;
+use crossbeam_channel::{bounded, Receiver, Sender};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const MAX_STEPS: usize = 40;
+const DOUBLE_CLICK_MS: u64 = 320;
+const DOUBLE_CLICK_RADIUS_PX: i32 = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordingStatus {
+    Idle,
+    Selecting,
+    Recording,
+    Paused,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum CaptureTarget {
+    Window {
+        hwnd: u64,
+        pid: u32,
+        title: String,
+        #[serde(rename = "appName")]
+        app_name: String,
+        rect: PhysicalRect,
+    },
+    Region {
+        rect: PhysicalRect,
+    },
+    Display {
+        id: String,
+        name: String,
+        rect: PhysicalRect,
+    },
+}
+
+impl CaptureTarget {
+    pub fn mode_str(&self) -> &'static str {
+        match self {
+            CaptureTarget::Window { .. } => "window",
+            CaptureTarget::Region { .. } => "region",
+            CaptureTarget::Display { .. } => "display",
+        }
+    }
+
+    pub fn initial_rect(&self) -> PhysicalRect {
+        match self {
+            CaptureTarget::Window { rect, .. }
+            | CaptureTarget::Region { rect }
+            | CaptureTarget::Display { rect, .. } => *rect,
+        }
+    }
+
+    pub fn live_rect(&self) -> PhysicalRect {
+        match self {
+            CaptureTarget::Window { hwnd, rect, .. } => get_window_rect_live(*hwnd).unwrap_or(*rect),
+            CaptureTarget::Region { rect } | CaptureTarget::Display { rect, .. } => *rect,
+        }
+    }
+
+    pub fn default_title(&self) -> String {
+        match self {
+            CaptureTarget::Window {
+                title, app_name, ..
+            } => {
+                if !title.trim().is_empty() {
+                    title.trim().chars().take(80).collect()
+                } else if !app_name.trim().is_empty() {
+                    format!("{app_name} Tutorial")
+                } else {
+                    "Desktop Tutorial".to_string()
+                }
+            }
+            CaptureTarget::Region { rect } => {
+                format!("Screen Region ({}×{})", rect.width, rect.height)
+            }
+            CaptureTarget::Display { name, .. } => {
+                if !name.trim().is_empty() {
+                    name.trim().chars().take(80).collect()
+                } else {
+                    "Full Screen Tutorial".to_string()
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingSnapshot {
+    pub status: RecordingStatus,
+    pub recording: bool,
+    pub paused: bool,
+    pub session_id: Option<String>,
+    pub step_count: usize,
+    pub max_steps: usize,
+    pub capture_mode: Option<String>,
+    pub message: String,
+}
+
+impl Default for RecordingSnapshot {
+    fn default() -> Self {
+        Self {
+            status: RecordingStatus::Idle,
+            recording: false,
+            paused: false,
+            session_id: None,
+            step_count: 0,
+            max_steps: MAX_STEPS,
+            capture_mode: None,
+            message: String::new(),
+        }
+    }
+}
+
+enum WorkerMsg {
+    Input(RawInputEvent),
+    CaptureResult,
+    Stop,
+}
+
+struct ActiveRecording {
+    session_id: String,
+    capture_mode: String,
+    paused: Arc<AtomicBool>,
+    step_count: Arc<AtomicUsize>,
+    worker_tx: Sender<WorkerMsg>,
+    hook: Option<InputHookHandle>,
+    worker_join: Option<JoinHandle<usize>>,
+}
+
+struct LastClick {
+    x: i32,
+    y: i32,
+    timestamp_ms: u64,
+    step_index: usize,
+}
+
+pub struct RecordingController {
+    active: Mutex<Option<ActiveRecording>>,
+}
+
+impl Default for RecordingController {
+    fn default() -> Self {
+        Self {
+            active: Mutex::new(None),
+        }
+    }
+}
+
+fn make_id(prefix: &str, counter: usize) -> String {
+    let ts = now_millis();
+    format!("{prefix}_{ts:x}_{counter:02}")
+}
+
+fn friendly_app_label(app_name: &str) -> String {
+    let trimmed = app_name.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    trimmed
+        .strip_suffix(".exe")
+        .or_else(|| trimmed.strip_suffix(".EXE"))
+        .unwrap_or(trimmed)
+        .to_string()
+}
+
+fn build_step_label(
+    kind: &str,
+    app_name: &str,
+    control_name: Option<&str>,
+    keystroke_display: Option<&str>,
+) -> String {
+    let app = friendly_app_label(app_name);
+    let ctrl = control_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(48).collect::<String>());
+    match kind {
+        "right-click" => {
+            if let Some(c) = ctrl {
+                format!("Right-click \"{c}\"")
+            } else if app.is_empty() {
+                "Right-click".to_string()
+            } else {
+                format!("Right-click in {app}")
+            }
+        }
+        "double-click" => {
+            if let Some(c) = ctrl {
+                format!("Double-click \"{c}\"")
+            } else if app.is_empty() {
+                "Double-click".to_string()
+            } else {
+                format!("Double-click in {app}")
+            }
+        }
+        "shortcut" => {
+            let keys = keystroke_display.unwrap_or("Shortcut");
+            if app.is_empty() {
+                format!("Press {keys}")
+            } else {
+                format!("Press {keys} in {app}")
+            }
+        }
+        "input" => {
+            if app.is_empty() {
+                "Confirm input (Enter)".to_string()
+            } else {
+                format!("Confirm input in {app} (Enter)")
+            }
+        }
+        "result" => "Result overview".to_string(),
+        _ => {
+            if let Some(c) = ctrl {
+                format!("Click \"{c}\"")
+            } else if app.is_empty() {
+                "Click".to_string()
+            } else {
+                format!("Click in {app}")
+            }
+        }
+    }
+}
+
+fn read_auto_redact_enabled(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let Ok(ws) = state.workspace.lock() else {
+        return true;
+    };
+    ws.get_settings()
+        .ok()
+        .and_then(|s| s.get("autoRedact").and_then(Value::as_bool))
+        .unwrap_or(true)
+}
+
+/// Appends a captured step to the latest persisted session under the workspace lock so
+/// background OCR updates on earlier steps are never overwritten by a stale in-memory copy.
+fn persist_appended_step(
+    app: &AppHandle,
+    session_id: &str,
+    fallback_session: &mut Value,
+    step: Value,
+    out_w: u32,
+    out_h: u32,
+) -> Option<(usize, usize)> {
+    let state = app.state::<AppState>();
+    let Ok(ws) = state.workspace.lock() else {
+        return None;
+    };
+    let mut latest = ws
+        .get_session(session_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| fallback_session.clone());
+    let pushed = if let Some(steps) = latest.get_mut("steps").and_then(Value::as_array_mut) {
+        let step_index = steps.len();
+        steps.push(step);
+        Some((step_index, steps.len()))
+    } else {
+        None
+    };
+    if let Some((step_index, new_count)) = pushed {
+        latest["viewport"] = json!({ "width": out_w, "height": out_h });
+        latest["updatedAt"] = json!(now_millis());
+        let _ = ws.save_session(latest.clone());
+        *fallback_session = latest;
+        Some((step_index, new_count))
+    } else {
+        None
+    }
+}
+
+fn persist_double_click_merge(
+    app: &AppHandle,
+    session_id: &str,
+    fallback_session: &mut Value,
+    step_index: usize,
+) -> Option<(usize, String)> {
+    let state = app.state::<AppState>();
+    let Ok(ws) = state.workspace.lock() else {
+        return None;
+    };
+    let mut latest = ws
+        .get_session(session_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| fallback_session.clone());
+    let merged_info = if let Some(steps) = latest.get_mut("steps").and_then(Value::as_array_mut) {
+        if let Some(prev_step) = steps.get_mut(step_index) {
+            let app_name = prev_step
+                .pointer("/desktop/appName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let ctrl_name = prev_step
+                .pointer("/desktop/controlName")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let new_label = build_step_label(
+                "double-click",
+                &app_name,
+                ctrl_name.as_deref(),
+                None,
+            );
+            prev_step["kind"] = json!("double-click");
+            prev_step["label"] = json!(new_label);
+            Some((steps.len(), new_label))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some((total_steps, new_label)) = merged_info {
+        latest["updatedAt"] = json!(now_millis());
+        let _ = ws.save_session(latest.clone());
+        *fallback_session = latest;
+        Some((total_steps, new_label))
+    } else {
+        None
+    }
+}
+
+fn is_double_click(prev: &LastClick, x: i32, y: i32, ts: u64) -> bool {
+    ts.saturating_sub(prev.timestamp_ms) <= DOUBLE_CLICK_MS
+        && (x - prev.x).abs() <= DOUBLE_CLICK_RADIUS_PX
+        && (y - prev.y).abs() <= DOUBLE_CLICK_RADIUS_PX
+}
+
+fn run_capture_worker(
+    app: AppHandle,
+    target: CaptureTarget,
+    mut session: Value,
+    paused: Arc<AtomicBool>,
+    step_count_atomic: Arc<AtomicUsize>,
+    rx: Receiver<WorkerMsg>,
+) -> usize {
+    let self_pid = std::process::id();
+    let session_id = session["id"].as_str().unwrap_or("").to_string();
+    let mut last_click: Option<LastClick> = None;
+
+    while let Ok(msg) = rx.recv() {
+        match msg {
+            WorkerMsg::Stop => break,
+            WorkerMsg::CaptureResult => {
+                if step_count_atomic.load(Ordering::SeqCst) >= MAX_STEPS {
+                    continue;
+                }
+                let rect = target.live_rect();
+                if !rect.is_valid() {
+                    continue;
+                }
+                let Ok((rgba, out_w, out_h)) =
+                    capture_rect_rgba_scaled(rect, DEFAULT_MAX_CAPTURE_WIDTH)
+                else {
+                    continue;
+                };
+                let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h) else {
+                    continue;
+                };
+                let idx = step_count_atomic.load(Ordering::SeqCst);
+                let step_id = make_id("step", idx + 1);
+                let auto_redact = read_auto_redact_enabled(&app);
+                let saved_frame_id = {
+                    let state = app.state::<AppState>();
+                    let Ok(ws) = state.workspace.lock() else {
+                        continue;
+                    };
+                    ws.save_frame(&session_id, &step_id, &data_url, None).ok()
+                };
+                let Some(frame_id) = saved_frame_id else {
+                    continue;
+                };
+
+                let (app_name, window_title) = match &target {
+                    CaptureTarget::Window {
+                        app_name, title, ..
+                    } => (app_name.clone(), title.clone()),
+                    _ => (String::new(), String::new()),
+                };
+                let label = build_step_label("result", &app_name, None, None);
+                let step = json!({
+                    "id": step_id,
+                    "kind": "result",
+                    "label": label,
+                    "note": "",
+                    "calloutTitle": "",
+                    "calloutBody": "",
+                    "spotlight": false,
+                    "selector": "",
+                    "pageUrl": "",
+                    "nx": 0.5,
+                    "ny": 0.5,
+                    "x": (out_w as f64) * 0.5,
+                    "y": (out_h as f64) * 0.5,
+                    "viewport": { "width": out_w, "height": out_h },
+                    "devicePixelRatio": 1,
+                    "rect": Value::Null,
+                    "nRect": Value::Null,
+                    "scroll": { "x": 0, "y": 0 },
+                    "zoomEnabled": false,
+                    "scale": 1.0,
+                    "timestamp": now_millis(),
+                    "durationMs": 900,
+                    "holdMs": 1800,
+                    "frameId": frame_id,
+                    "piiTypes": [],
+                    "regions": [],
+                    "desktop": {
+                        "appName": app_name,
+                        "windowTitle": window_title,
+                        "controlName": "",
+                        "controlType": "",
+                        "captureMode": target.mode_str(),
+                    },
+                    "keystroke": Value::Null,
+                    "annotations": [],
+                    "ocrStatus": if auto_redact { "pending" } else { "skipped" },
+                });
+
+                if let Some((_, new_count)) = persist_appended_step(
+                    &app,
+                    &session_id,
+                    &mut session,
+                    step,
+                    out_w,
+                    out_h,
+                ) {
+                    step_count_atomic.store(new_count, Ordering::SeqCst);
+                    last_click = None;
+                    if auto_redact {
+                        enqueue_step_ocr(
+                            app.clone(),
+                            session_id.clone(),
+                            step_id,
+                            rgba,
+                            out_w,
+                            out_h,
+                        );
+                    }
+                    let _ = app.emit(
+                        "clickdemo://step-captured",
+                        json!({
+                            "sessionId": session_id,
+                            "stepCount": new_count,
+                            "maxSteps": MAX_STEPS,
+                            "kind": "result",
+                            "label": label,
+                        }),
+                    );
+                }
+            }
+            WorkerMsg::Input(event) => {
+                if paused.load(Ordering::Relaxed) {
+                    continue;
+                }
+
+                match event {
+                    RawInputEvent::MouseClick {
+                        x,
+                        y,
+                        button,
+                        timestamp_ms,
+                    } => {
+                        let pt_info = window_info_at_point(x, y);
+                        // Ignore any clicks on ClickVideo's own floating HUD or main window.
+                        if let Some(ref info) = pt_info {
+                            if info.pid == self_pid {
+                                continue;
+                            }
+                        }
+
+                        let capture_rect = target.live_rect();
+                        if !capture_rect.is_valid() {
+                            continue;
+                        }
+
+                        // Filter points outside target region/display/window.
+                        let in_target = match &target {
+                            CaptureTarget::Window { pid, .. } => {
+                                capture_rect.contains_point(x, y)
+                                    || pt_info
+                                        .as_ref()
+                                        .map(|i| i.pid == *pid)
+                                        .unwrap_or(false)
+                            }
+                            CaptureTarget::Region { .. } | CaptureTarget::Display { .. } => {
+                                capture_rect.contains_point(x, y)
+                            }
+                        };
+                        if !in_target {
+                            continue;
+                        }
+
+                        // Merge rapid double-click on same position into previous step.
+                        if button == MouseButtonKind::Left {
+                            if let Some(ref prev) = last_click {
+                                if is_double_click(prev, x, y, timestamp_ms) {
+                                    if let Some((total_steps, new_label)) =
+                                        persist_double_click_merge(
+                                            &app,
+                                            &session_id,
+                                            &mut session,
+                                            prev.step_index,
+                                        )
+                                    {
+                                        let _ = app.emit(
+                                            "clickdemo://step-captured",
+                                            json!({
+                                                "sessionId": session_id,
+                                                "stepCount": total_steps,
+                                                "maxSteps": MAX_STEPS,
+                                                "kind": "double-click",
+                                                "label": new_label,
+                                                "merged": true,
+                                            }),
+                                        );
+                                        last_click = None;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+
+                        if step_count_atomic.load(Ordering::SeqCst) >= MAX_STEPS {
+                            continue;
+                        }
+
+                        // Capture frame FIRST so dropdowns/context menus are frozen before they dismiss.
+                        let Ok((mut rgba, out_w, out_h)) =
+                            capture_rect_rgba_scaled(capture_rect, DEFAULT_MAX_CAPTURE_WIDTH)
+                        else {
+                            continue;
+                        };
+
+                        // Query Windows UI Automation on dedicated STA thread (80ms timeout fallback).
+                        let uia_info = query_element_at_point(x, y);
+                        let control_name = uia_info
+                            .as_ref()
+                            .map(|u| u.control_name.clone())
+                            .unwrap_or_default();
+                        let control_type = uia_info
+                            .as_ref()
+                            .map(|u| u.control_type.clone())
+                            .unwrap_or_default();
+                        let nrect = uia_info
+                            .as_ref()
+                            .and_then(|u| u.bounding_rect)
+                            .and_then(|r| normalize_uia_rect(r, capture_rect));
+                        let (zoom_enabled, scale) = suggest_scale_for_nrect(nrect);
+
+                        let auto_redact = read_auto_redact_enabled(&app);
+                        let mut initial_regions: Vec<Value> = Vec::new();
+                        let mut initial_pii_types: Vec<String> = Vec::new();
+                        if auto_redact {
+                            if let (Some(u), Some(nr)) = (uia_info.as_ref(), nrect) {
+                                if u.is_password {
+                                    let pw_box = RedactionBox {
+                                        x: nr.x,
+                                        y: nr.y,
+                                        w: nr.w,
+                                        h: nr.h,
+                                        mode: "blur".to_string(),
+                                        source: "auto".to_string(),
+                                        baked: true,
+                                        pii_types: vec!["password".to_string()],
+                                    };
+                                    blur_rgba_regions_in_place(&mut rgba, out_w, out_h, &[pw_box.clone()]);
+                                    if let Ok(v) = serde_json::to_value(&pw_box) {
+                                        initial_regions.push(v);
+                                    }
+                                    initial_pii_types.push("password".to_string());
+                                }
+                            }
+                        }
+
+                        let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h)
+                        else {
+                            continue;
+                        };
+
+                        let (nx, ny) = capture_rect.normalize_point(x, y);
+                        let kind = match button {
+                            MouseButtonKind::Left => "click",
+                            MouseButtonKind::Right => "right-click",
+                        };
+                        let (app_name, window_title) = match (&target, pt_info) {
+                            (_, Some(info)) => (info.app_name, info.window_title),
+                            (
+                                CaptureTarget::Window {
+                                    app_name, title, ..
+                                },
+                                None,
+                            ) => (app_name.clone(), title.clone()),
+                            _ => (String::new(), String::new()),
+                        };
+                        let label = build_step_label(
+                            kind,
+                            &app_name,
+                            if control_name.is_empty() {
+                                None
+                            } else {
+                                Some(control_name.as_str())
+                            },
+                            None,
+                        );
+                        let idx = step_count_atomic.load(Ordering::SeqCst);
+                        let step_id = make_id("step", idx + 1);
+
+                        let saved_frame_id = {
+                            let state = app.state::<AppState>();
+                            let Ok(ws) = state.workspace.lock() else {
+                                continue;
+                            };
+                            ws.save_frame(&session_id, &step_id, &data_url, None).ok()
+                        };
+                        let Some(frame_id) = saved_frame_id else {
+                            continue;
+                        };
+
+                        let nrect_json = nrect.map(|r| {
+                            json!({
+                                "x": r.x,
+                                "y": r.y,
+                                "w": r.w,
+                                "h": r.h,
+                            })
+                        });
+                        let rect_json = nrect.map(|r| {
+                            json!({
+                                "x": ((r.x * out_w as f64) * 100.0).round() / 100.0,
+                                "y": ((r.y * out_h as f64) * 100.0).round() / 100.0,
+                                "w": ((r.w * out_w as f64) * 100.0).round() / 100.0,
+                                "h": ((r.h * out_h as f64) * 100.0).round() / 100.0,
+                            })
+                        });
+
+                        let step = json!({
+                            "id": step_id,
+                            "kind": kind,
+                            "label": label,
+                            "note": "",
+                            "calloutTitle": "",
+                            "calloutBody": "",
+                            "spotlight": true,
+                            "selector": "",
+                            "pageUrl": "",
+                            "nx": nx,
+                            "ny": ny,
+                            "x": ((nx * (out_w as f64)) * 100.0).round() / 100.0,
+                            "y": ((ny * (out_h as f64)) * 100.0).round() / 100.0,
+                            "viewport": { "width": out_w, "height": out_h },
+                            "devicePixelRatio": 1,
+                            "rect": rect_json.unwrap_or(Value::Null),
+                            "nRect": nrect_json.unwrap_or(Value::Null),
+                            "scroll": { "x": 0, "y": 0 },
+                            "zoomEnabled": zoom_enabled,
+                            "scale": scale,
+                            "timestamp": timestamp_ms,
+                            "durationMs": 900,
+                            "holdMs": 1400,
+                            "frameId": frame_id,
+                            "piiTypes": initial_pii_types,
+                            "regions": initial_regions,
+                            "desktop": {
+                                "appName": app_name,
+                                "windowTitle": window_title,
+                                "controlName": control_name,
+                                "controlType": control_type,
+                                "captureMode": target.mode_str(),
+                            },
+                            "keystroke": Value::Null,
+                            "annotations": [],
+                            "ocrStatus": if auto_redact { "pending" } else { "skipped" },
+                        });
+
+                        if let Some((step_index, new_count)) = persist_appended_step(
+                            &app,
+                            &session_id,
+                            &mut session,
+                            step,
+                            out_w,
+                            out_h,
+                        ) {
+                            step_count_atomic.store(new_count, Ordering::SeqCst);
+                            if button == MouseButtonKind::Left {
+                                last_click = Some(LastClick {
+                                    x,
+                                    y,
+                                    timestamp_ms,
+                                    step_index,
+                                });
+                            } else {
+                                last_click = None;
+                            }
+                            if auto_redact {
+                                enqueue_step_ocr(
+                                    app.clone(),
+                                    session_id.clone(),
+                                    step_id,
+                                    rgba,
+                                    out_w,
+                                    out_h,
+                                );
+                            }
+                            let _ = app.emit(
+                                "clickdemo://step-captured",
+                                json!({
+                                    "sessionId": session_id,
+                                    "stepCount": new_count,
+                                    "maxSteps": MAX_STEPS,
+                                    "kind": kind,
+                                    "label": label,
+                                }),
+                            );
+                        }
+                    }
+                    RawInputEvent::KeyCombo {
+                        keys,
+                        display,
+                        cursor_x,
+                        cursor_y,
+                        timestamp_ms,
+                    } => {
+                        if step_count_atomic.load(Ordering::SeqCst) >= MAX_STEPS {
+                            continue;
+                        }
+                        let capture_rect = target.live_rect();
+                        if !capture_rect.is_valid() {
+                            continue;
+                        }
+                        let Ok((rgba, out_w, out_h)) =
+                            capture_rect_rgba_scaled(capture_rect, DEFAULT_MAX_CAPTURE_WIDTH)
+                        else {
+                            continue;
+                        };
+                        let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h)
+                        else {
+                            continue;
+                        };
+                        let (cx, cy) = get_cursor_position().unwrap_or((cursor_x, cursor_y));
+                        let inside = capture_rect.contains_point(cx, cy);
+                        let (nx, ny) = if inside {
+                            capture_rect.normalize_point(cx, cy)
+                        } else {
+                            (0.5, 0.5)
+                        };
+                        let pt_info = window_info_at_point(cx, cy);
+                        let (app_name, window_title) = match (&target, pt_info) {
+                            (
+                                CaptureTarget::Window {
+                                    app_name, title, ..
+                                },
+                                _,
+                            ) => (app_name.clone(), title.clone()),
+                            (_, Some(info)) if info.pid != self_pid => {
+                                (info.app_name, info.window_title)
+                            }
+                            _ => (String::new(), String::new()),
+                        };
+                        let label = build_step_label("shortcut", &app_name, None, Some(&display));
+                        let idx = step_count_atomic.load(Ordering::SeqCst);
+                        let step_id = make_id("step", idx + 1);
+                        let auto_redact = read_auto_redact_enabled(&app);
+                        let saved_frame_id = {
+                            let state = app.state::<AppState>();
+                            let Ok(ws) = state.workspace.lock() else {
+                                continue;
+                            };
+                            ws.save_frame(&session_id, &step_id, &data_url, None).ok()
+                        };
+                        let Some(frame_id) = saved_frame_id else {
+                            continue;
+                        };
+
+                        let step = json!({
+                            "id": step_id,
+                            "kind": "shortcut",
+                            "label": label,
+                            "note": "",
+                            "calloutTitle": display,
+                            "calloutBody": "",
+                            "spotlight": false,
+                            "selector": "",
+                            "pageUrl": "",
+                            "nx": nx,
+                            "ny": ny,
+                            "x": ((nx * (out_w as f64)) * 100.0).round() / 100.0,
+                            "y": ((ny * (out_h as f64)) * 100.0).round() / 100.0,
+                            "viewport": { "width": out_w, "height": out_h },
+                            "devicePixelRatio": 1,
+                            "rect": Value::Null,
+                            "nRect": Value::Null,
+                            "scroll": { "x": 0, "y": 0 },
+                            "zoomEnabled": false,
+                            "scale": 1.0,
+                            "timestamp": timestamp_ms,
+                            "durationMs": 900,
+                            "holdMs": 1600,
+                            "frameId": frame_id,
+                            "piiTypes": [],
+                            "regions": [],
+                            "desktop": {
+                                "appName": app_name,
+                                "windowTitle": window_title,
+                                "controlName": "",
+                                "controlType": "",
+                                "captureMode": target.mode_str(),
+                            },
+                            "keystroke": {
+                                "keys": keys,
+                                "display": display,
+                            },
+                            "annotations": [],
+                            "ocrStatus": if auto_redact { "pending" } else { "skipped" },
+                        });
+
+                        if let Some((_, new_count)) = persist_appended_step(
+                            &app,
+                            &session_id,
+                            &mut session,
+                            step,
+                            out_w,
+                            out_h,
+                        ) {
+                            step_count_atomic.store(new_count, Ordering::SeqCst);
+                            last_click = None;
+                            if auto_redact {
+                                enqueue_step_ocr(
+                                    app.clone(),
+                                    session_id.clone(),
+                                    step_id,
+                                    rgba,
+                                    out_w,
+                                    out_h,
+                                );
+                            }
+                            let _ = app.emit(
+                                "clickdemo://step-captured",
+                                json!({
+                                    "sessionId": session_id,
+                                    "stepCount": new_count,
+                                    "maxSteps": MAX_STEPS,
+                                    "kind": "shortcut",
+                                    "label": label,
+                                }),
+                            );
+                        }
+                    }
+                    RawInputEvent::EnterAfterTyping {
+                        cursor_x,
+                        cursor_y,
+                        timestamp_ms,
+                    } => {
+                        if step_count_atomic.load(Ordering::SeqCst) >= MAX_STEPS {
+                            continue;
+                        }
+                        let capture_rect = target.live_rect();
+                        if !capture_rect.is_valid() {
+                            continue;
+                        }
+                        let Ok((rgba, out_w, out_h)) =
+                            capture_rect_rgba_scaled(capture_rect, DEFAULT_MAX_CAPTURE_WIDTH)
+                        else {
+                            continue;
+                        };
+                        let Ok(data_url) = encode_exact_rgba_to_webp_data_url(&rgba, out_w, out_h)
+                        else {
+                            continue;
+                        };
+                        let (cx, cy) = get_cursor_position().unwrap_or((cursor_x, cursor_y));
+                        let inside = capture_rect.contains_point(cx, cy);
+                        let (nx, ny) = if inside {
+                            capture_rect.normalize_point(cx, cy)
+                        } else {
+                            (0.5, 0.5)
+                        };
+                        let pt_info = window_info_at_point(cx, cy);
+                        let (app_name, window_title) = match (&target, pt_info) {
+                            (
+                                CaptureTarget::Window {
+                                    app_name, title, ..
+                                },
+                                _,
+                            ) => (app_name.clone(), title.clone()),
+                            (_, Some(info)) if info.pid != self_pid => {
+                                (info.app_name, info.window_title)
+                            }
+                            _ => (String::new(), String::new()),
+                        };
+                        let label = build_step_label("input", &app_name, None, None);
+                        let idx = step_count_atomic.load(Ordering::SeqCst);
+                        let step_id = make_id("step", idx + 1);
+                        let auto_redact = read_auto_redact_enabled(&app);
+                        let saved_frame_id = {
+                            let state = app.state::<AppState>();
+                            let Ok(ws) = state.workspace.lock() else {
+                                continue;
+                            };
+                            ws.save_frame(&session_id, &step_id, &data_url, None).ok()
+                        };
+                        let Some(frame_id) = saved_frame_id else {
+                            continue;
+                        };
+
+                        let step = json!({
+                            "id": step_id,
+                            "kind": "input",
+                            "label": label,
+                            "note": "",
+                            "calloutTitle": "",
+                            "calloutBody": "",
+                            "spotlight": true,
+                            "selector": "",
+                            "pageUrl": "",
+                            "nx": nx,
+                            "ny": ny,
+                            "x": ((nx * (out_w as f64)) * 100.0).round() / 100.0,
+                            "y": ((ny * (out_h as f64)) * 100.0).round() / 100.0,
+                            "viewport": { "width": out_w, "height": out_h },
+                            "devicePixelRatio": 1,
+                            "rect": Value::Null,
+                            "nRect": Value::Null,
+                            "scroll": { "x": 0, "y": 0 },
+                            "zoomEnabled": inside,
+                            "scale": if inside { 1.45 } else { 1.0 },
+                            "timestamp": timestamp_ms,
+                            "durationMs": 900,
+                            "holdMs": 1500,
+                            "frameId": frame_id,
+                            "piiTypes": [],
+                            "regions": [],
+                            "desktop": {
+                                "appName": app_name,
+                                "windowTitle": window_title,
+                                "controlName": "",
+                                "controlType": "",
+                                "captureMode": target.mode_str(),
+                            },
+                            "keystroke": {
+                                "keys": ["Enter"],
+                                "display": "Enter",
+                            },
+                            "annotations": [],
+                            "ocrStatus": if auto_redact { "pending" } else { "skipped" },
+                        });
+
+                        if let Some((_, new_count)) = persist_appended_step(
+                            &app,
+                            &session_id,
+                            &mut session,
+                            step,
+                            out_w,
+                            out_h,
+                        ) {
+                            step_count_atomic.store(new_count, Ordering::SeqCst);
+                            last_click = None;
+                            if auto_redact {
+                                enqueue_step_ocr(
+                                    app.clone(),
+                                    session_id.clone(),
+                                    step_id,
+                                    rgba,
+                                    out_w,
+                                    out_h,
+                                );
+                            }
+                            let _ = app.emit(
+                                "clickdemo://step-captured",
+                                json!({
+                                    "sessionId": session_id,
+                                    "stepCount": new_count,
+                                    "maxSteps": MAX_STEPS,
+                                    "kind": "input",
+                                    "label": label,
+                                }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    step_count_atomic.load(Ordering::SeqCst)
+}
+
+impl RecordingController {
+    pub fn is_recording(&self) -> bool {
+        self.active
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn snapshot(&self) -> RecordingSnapshot {
+        let Ok(guard) = self.active.lock() else {
+            return RecordingSnapshot::default();
+        };
+        match guard.as_ref() {
+            Some(act) => {
+                let paused = act.paused.load(Ordering::Relaxed);
+                RecordingSnapshot {
+                    status: if paused {
+                        RecordingStatus::Paused
+                    } else {
+                        RecordingStatus::Recording
+                    },
+                    recording: true,
+                    paused,
+                    session_id: Some(act.session_id.clone()),
+                    step_count: act.step_count.load(Ordering::SeqCst),
+                    max_steps: MAX_STEPS,
+                    capture_mode: Some(act.capture_mode.clone()),
+                    message: String::new(),
+                }
+            }
+            None => RecordingSnapshot::default(),
+        }
+    }
+
+    pub fn start_recording(
+        &self,
+        app: &AppHandle,
+        target: CaptureTarget,
+    ) -> Result<RecordingSnapshot, String> {
+        {
+            let guard = self.active.lock().map_err(|e| e.to_string())?;
+            if guard.is_some() {
+                return Err("Recording is already active".to_string());
+            }
+        }
+
+        let initial_rect = target.initial_rect();
+        if !initial_rect.is_valid() {
+            return Err("Selected capture target has invalid dimensions".to_string());
+        }
+
+        let now = now_millis();
+        let session_id = make_id("session", 1);
+        let initial_session = json!({
+            "id": session_id,
+            "schema": 3,
+            "title": target.default_title(),
+            "description": "",
+            "siteUrl": "",
+            "motion": "smooth",
+            "stageStyle": "framed",
+            "director": Value::Null,
+            "createdAt": now,
+            "updatedAt": now,
+            "viewport": {
+                "width": initial_rect.width.min(DEFAULT_MAX_CAPTURE_WIDTH as i32),
+                "height": initial_rect.height,
+            },
+            "steps": [],
+        });
+
+        let ignored_shortcuts = {
+            let state = app.state::<AppState>();
+            let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+            ws.save_session(initial_session.clone())?;
+            let cfg = ws.config();
+            vec![cfg.record_shortcut, cfg.capture_result_shortcut]
+        };
+
+        let paused = Arc::new(AtomicBool::new(false));
+        let step_count = Arc::new(AtomicUsize::new(0));
+        let (worker_tx, worker_rx) = bounded::<WorkerMsg>(64);
+
+        // Forward non-blocking input hook events into WorkerMsg.
+        let (hook_tx, hook_rx) = bounded::<RawInputEvent>(64);
+        let forward_tx = worker_tx.clone();
+        thread::Builder::new()
+            .name("clickvideo-hook-bridge".to_string())
+            .spawn(move || {
+                while let Ok(ev) = hook_rx.recv() {
+                    if forward_tx.try_send(WorkerMsg::Input(ev)).is_err() {
+                        // Drop only if worker queue is saturated; never stall hook.
+                    }
+                }
+            })
+            .map_err(|e| format!("Failed to spawn hook bridge: {e}"))?;
+
+        let hook = InputHookHandle::start(hook_tx, Arc::clone(&paused), ignored_shortcuts)?;
+
+        let app_clone = app.clone();
+        let target_clone = target.clone();
+        let paused_clone = Arc::clone(&paused);
+        let step_count_clone = Arc::clone(&step_count);
+        let worker_join = thread::Builder::new()
+            .name("clickvideo-capture-worker".to_string())
+            .spawn(move || {
+                run_capture_worker(
+                    app_clone,
+                    target_clone,
+                    initial_session,
+                    paused_clone,
+                    step_count_clone,
+                    worker_rx,
+                )
+            })
+            .map_err(|e| format!("Failed to spawn capture worker: {e}"))?;
+
+        let capture_mode = target.mode_str().to_string();
+        {
+            let mut guard = self.active.lock().map_err(|e| e.to_string())?;
+            *guard = Some(ActiveRecording {
+                session_id: session_id.clone(),
+                capture_mode: capture_mode.clone(),
+                paused,
+                step_count,
+                worker_tx,
+                hook: Some(hook),
+                worker_join: Some(worker_join),
+            });
+        }
+
+        let _ = open_hud_window(app, initial_rect);
+        let snap = self.snapshot();
+        let _ = app.emit("clickdemo://recording-status", &snap);
+        Ok(snap)
+    }
+
+    pub fn set_paused(&self, app: &AppHandle, next_paused: bool) -> RecordingSnapshot {
+        if let Ok(guard) = self.active.lock() {
+            if let Some(act) = guard.as_ref() {
+                act.paused.store(next_paused, Ordering::SeqCst);
+            }
+        }
+        let snap = self.snapshot();
+        let _ = app.emit("clickdemo://recording-status", &snap);
+        snap
+    }
+
+    pub fn capture_manual_result(&self) -> Result<(), String> {
+        let guard = self.active.lock().map_err(|e| e.to_string())?;
+        let Some(act) = guard.as_ref() else {
+            return Err("No active recording".to_string());
+        };
+        act.worker_tx
+            .try_send(WorkerMsg::CaptureResult)
+            .map_err(|e| format!("Failed to queue manual capture: {e}"))
+    }
+
+    pub fn stop_recording(&self, app: &AppHandle) -> RecordingSnapshot {
+        let taken = self
+            .active
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+
+        let Some(mut active) = taken else {
+            close_hud_window(app);
+            return RecordingSnapshot::default();
+        };
+
+        if let Some(hook) = active.hook.take() {
+            hook.stop();
+        }
+        let _ = active.worker_tx.send(WorkerMsg::Stop);
+        let final_steps = active
+            .worker_join
+            .take()
+            .and_then(|j| j.join().ok())
+            .unwrap_or_else(|| active.step_count.load(Ordering::SeqCst));
+
+        let session_id = active.session_id.clone();
+        let discarded = final_steps == 0;
+        if discarded {
+            if let Ok(ws) = app.state::<AppState>().workspace.lock() {
+                let _ = ws.delete_session(&session_id);
+            }
+        }
+
+        close_hud_window(app);
+        show_main_window(app);
+
+        let snap = RecordingSnapshot {
+            status: RecordingStatus::Idle,
+            recording: false,
+            paused: false,
+            session_id: if discarded { None } else { Some(session_id.clone()) },
+            step_count: final_steps,
+            max_steps: MAX_STEPS,
+            capture_mode: Some(active.capture_mode),
+            message: if discarded {
+                "No steps captured — empty recording discarded.".to_string()
+            } else {
+                format!("Saved {final_steps} step(s).")
+            },
+        };
+        let _ = app.emit("clickdemo://recording-status", &snap);
+        let _ = app.emit(
+            "clickdemo://recording-complete",
+            json!({
+                "sessionId": if discarded { Value::Null } else { json!(session_id) },
+                "stepCount": final_steps,
+                "discarded": discarded,
+            }),
+        );
+        snap
+    }
+}

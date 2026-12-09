@@ -1,0 +1,929 @@
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const IMAGE_EXTENSIONS: &[(&str, &str)] = &[
+    ("webp", "image/webp"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopConfig {
+    pub workspace_dir: String,
+    pub close_to_tray: bool,
+    pub autostart: bool,
+    pub record_shortcut: String,
+    pub capture_result_shortcut: String,
+}
+
+impl DesktopConfig {
+    pub fn with_workspace_dir(workspace_dir: PathBuf) -> Self {
+        Self {
+            workspace_dir: workspace_dir.to_string_lossy().into_owned(),
+            close_to_tray: true,
+            autostart: false,
+            record_shortcut: "Alt+Shift+R".to_string(),
+            capture_result_shortcut: "Alt+Shift+S".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopConfigPatch {
+    pub workspace_dir: Option<String>,
+    pub close_to_tray: Option<bool>,
+    pub autostart: Option<bool>,
+    pub record_shortcut: Option<String>,
+    pub capture_result_shortcut: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameRecord {
+    pub id: String,
+    pub session_id: String,
+    pub step_id: String,
+    pub mime: String,
+    pub data_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUsage {
+    pub sessions: usize,
+    pub frames: usize,
+    pub bytes: u64,
+    pub workspace_dir: String,
+}
+
+pub struct WorkspaceStore {
+    config_file: PathBuf,
+    config: DesktopConfig,
+}
+
+fn default_workspace_dir() -> PathBuf {
+    if let Some(docs) = dirs::document_dir() {
+        return docs.join("ClickVideo");
+    }
+    if let Some(home) = dirs::home_dir() {
+        return home.join("Documents").join("ClickVideo");
+    }
+    PathBuf::from("ClickVideo")
+}
+
+fn default_config_file() -> PathBuf {
+    if let Some(cfg) = dirs::config_dir() {
+        return cfg.join("ClickVideo").join("app-config.json");
+    }
+    default_workspace_dir().join("app-config.json")
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn default_studio_settings() -> Value {
+    json!({
+        "autoRedact": true,
+        "captureFrames": true,
+        "webpQuality": 0.82,
+        "defaultScale": 1.55,
+        "motion": "smooth",
+        "embedAutoplay": false
+    })
+}
+
+/// Validates ID segments used in file and folder names to prevent path traversal.
+pub fn sanitize_id_segment(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed != raw {
+        return Err("Identifier must not be empty or have leading/trailing whitespace.".to_string());
+    }
+    if raw.len() > 128 {
+        return Err("Identifier exceeds maximum length.".to_string());
+    }
+    if raw == "." || raw == ".." || raw.ends_with('.') {
+        return Err("Identifier cannot be '.' or '..'.".to_string());
+    }
+    for ch in raw.chars() {
+        if ch.is_control()
+            || matches!(
+                ch,
+                '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'
+            )
+        {
+            return Err(format!("Identifier contains forbidden character: {ch}"));
+        }
+    }
+    Ok(raw.to_string())
+}
+
+/// Generates a Windows-safe, human-readable folder name `<slug>_<shortId>`.
+pub fn slugify_folder_name(title: &str, session_id: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in title.chars() {
+        let keep = ch.is_ascii_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&ch);
+        if keep {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.chars().count() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "untitled-demo" } else { slug };
+
+    let tail: String = session_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    let short: String = if tail.chars().count() > 8 {
+        let count = tail.chars().count();
+        tail.chars().skip(count - 8).collect()
+    } else if tail.is_empty() {
+        "demo".to_string()
+    } else {
+        tail
+    };
+    format!("{slug}_{short}")
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data");
+    let tmp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+    fs::write(&tmp, bytes).map_err(|e| format!("Failed to write temp file: {e}"))?;
+    if fs::rename(&tmp, path).is_err() {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        if let Err(err) = fs::rename(&tmp, path) {
+            let write_res = fs::write(path, bytes);
+            let _ = fs::remove_file(&tmp);
+            write_res.map_err(|e| format!("Failed to write target file ({err}): {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_image_data_url(data_url: &str) -> Result<(&'static str, &'static str, Vec<u8>), String> {
+    let rest = data_url
+        .strip_prefix("data:")
+        .ok_or_else(|| "Invalid data URL prefix".to_string())?;
+    let (meta, payload) = rest
+        .split_once(',')
+        .ok_or_else(|| "Malformed data URL missing comma".to_string())?;
+    let meta_lower = meta.to_ascii_lowercase();
+    if !meta_lower.contains(";base64") {
+        return Err("Only base64 image data URLs are supported".to_string());
+    }
+    let mime_raw = meta_lower.split(';').next().unwrap_or("");
+    let (ext, mime) = match mime_raw {
+        "image/webp" => ("webp", "image/webp"),
+        "image/png" => ("png", "image/png"),
+        "image/jpeg" | "image/jpg" => ("jpg", "image/jpeg"),
+        other => return Err(format!("Unsupported image MIME type: {other}")),
+    };
+    let bytes = BASE64
+        .decode(payload.trim())
+        .map_err(|e| format!("Failed to decode base64 frame: {e}"))?;
+    Ok((ext, mime, bytes))
+}
+
+fn mime_for_path(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    IMAGE_EXTENSIONS
+        .iter()
+        .find(|(e, _)| *e == ext)
+        .map(|(_, mime)| *mime)
+}
+
+fn remove_matching_frame_files(frames_dir: &Path, stem: &str, keep_ext: Option<&str>) {
+    for (ext, _) in IMAGE_EXTENSIONS {
+        if keep_ext == Some(*ext) {
+            continue;
+        }
+        let candidate = frames_dir.join(format!("{stem}.{ext}"));
+        if candidate.is_file() {
+            let _ = fs::remove_file(candidate);
+        }
+    }
+}
+
+impl WorkspaceStore {
+    pub fn new_default() -> Result<Self, String> {
+        Self::new_with_paths(default_config_file(), default_workspace_dir())
+    }
+
+    pub fn new_with_paths(
+        config_file: PathBuf,
+        default_workspace_dir: PathBuf,
+    ) -> Result<Self, String> {
+        let mut config = DesktopConfig::with_workspace_dir(default_workspace_dir);
+        if config_file.is_file() {
+            if let Ok(raw) = fs::read_to_string(&config_file) {
+                if let Ok(parsed) = serde_json::from_str::<DesktopConfigPatch>(&raw) {
+                    if let Some(dir) = parsed.workspace_dir.filter(|d| !d.trim().is_empty()) {
+                        config.workspace_dir = dir;
+                    }
+                    if let Some(v) = parsed.close_to_tray {
+                        config.close_to_tray = v;
+                    }
+                    if let Some(v) = parsed.autostart {
+                        config.autostart = v;
+                    }
+                    if let Some(s) = parsed.record_shortcut.filter(|v| !v.trim().is_empty()) {
+                        config.record_shortcut = s;
+                    }
+                    if let Some(s) = parsed
+                        .capture_result_shortcut
+                        .filter(|v| !v.trim().is_empty())
+                    {
+                        config.capture_result_shortcut = s;
+                    }
+                }
+            }
+        }
+        let store = Self {
+            config_file,
+            config,
+        };
+        store.ensure_workspace_dir()?;
+        store.persist_config()?;
+        Ok(store)
+    }
+
+    pub fn config(&self) -> DesktopConfig {
+        self.config.clone()
+    }
+
+    pub fn workspace_path(&self) -> PathBuf {
+        PathBuf::from(&self.config.workspace_dir)
+    }
+
+    fn ensure_workspace_dir(&self) -> Result<PathBuf, String> {
+        let dir = self.workspace_path();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Failed to create workspace directory {}: {e}", dir.display()))?;
+        Ok(dir)
+    }
+
+    fn persist_config(&self) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(&self.config)
+            .map_err(|e| format!("Failed to serialize app config: {e}"))?;
+        atomic_write(&self.config_file, &json)
+    }
+
+    pub fn update_config(&mut self, patch: DesktopConfigPatch) -> Result<DesktopConfig, String> {
+        if let Some(dir) = patch.workspace_dir {
+            let trimmed = dir.trim();
+            if trimmed.is_empty() {
+                return Err("workspaceDir cannot be empty".to_string());
+            }
+            let target = PathBuf::from(trimmed);
+            fs::create_dir_all(&target).map_err(|e| {
+                format!("Failed to access workspace directory {}: {e}", target.display())
+            })?;
+            self.config.workspace_dir = target.to_string_lossy().into_owned();
+        }
+        if let Some(close_to_tray) = patch.close_to_tray {
+            self.config.close_to_tray = close_to_tray;
+        }
+        if let Some(autostart) = patch.autostart {
+            self.config.autostart = autostart;
+        }
+        if let Some(shortcut) = patch.record_shortcut {
+            let trimmed = shortcut.trim();
+            if !trimmed.is_empty() {
+                self.config.record_shortcut = trimmed.to_string();
+            }
+        }
+        if let Some(shortcut) = patch.capture_result_shortcut {
+            let trimmed = shortcut.trim();
+            if !trimmed.is_empty() {
+                self.config.capture_result_shortcut = trimmed.to_string();
+            }
+        }
+        self.persist_config()?;
+        Ok(self.config.clone())
+    }
+
+    pub fn get_settings(&self) -> Result<Value, String> {
+        let mut settings = default_studio_settings();
+        let file = self.workspace_path().join("workspace.json");
+        if file.is_file() {
+            if let Ok(raw) = fs::read_to_string(&file) {
+                if let Ok(Value::Object(extra)) = serde_json::from_str::<Value>(&raw) {
+                    if let Some(base) = settings.as_object_mut() {
+                        for (k, v) in extra {
+                            base.insert(k, v);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(settings)
+    }
+
+    pub fn set_settings(&self, patch: Value) -> Result<Value, String> {
+        self.ensure_workspace_dir()?;
+        let mut settings = self.get_settings()?;
+        if let (Some(base), Value::Object(patch_map)) = (settings.as_object_mut(), patch) {
+            for (k, v) in patch_map {
+                base.insert(k, v);
+            }
+        }
+        let file = self.workspace_path().join("workspace.json");
+        let json = serde_json::to_vec_pretty(&settings)
+            .map_err(|e| format!("Failed to serialize workspace settings: {e}"))?;
+        atomic_write(&file, &json)?;
+        Ok(settings)
+    }
+
+    fn find_project_dir_by_session_id(&self, session_id: &str) -> Result<Option<PathBuf>, String> {
+        let clean_id = sanitize_id_segment(session_id)?;
+        let ws = self.workspace_path();
+        if !ws.is_dir() {
+            return Ok(None);
+        }
+        let entries = fs::read_dir(&ws).map_err(|e| format!("Failed to read workspace: {e}"))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let session_file = path.join("session.json");
+            if !session_file.is_file() {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(&session_file) {
+                if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) {
+                    if map.get("id").and_then(Value::as_str) == Some(clean_id.as_str()) {
+                        return Ok(Some(path));
+                    }
+                }
+            }
+        }
+        let fallback = ws.join(&clean_id);
+        if fallback.is_dir() {
+            return Ok(Some(fallback));
+        }
+        Ok(None)
+    }
+
+    pub fn list_sessions(&self) -> Result<Vec<Value>, String> {
+        let ws = self.workspace_path();
+        if !ws.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut items: Vec<(u64, Value)> = Vec::new();
+        let entries = fs::read_dir(&ws).map_err(|e| format!("Failed to scan workspace: {e}"))?;
+        for entry in entries.flatten() {
+            let folder = entry.path();
+            if !folder.is_dir() {
+                continue;
+            }
+            let session_file = folder.join("session.json");
+            if !session_file.is_file() {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&session_file) else {
+                continue;
+            };
+            let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+                continue;
+            };
+            let Some(steps) = map.get("steps").and_then(Value::as_array) else {
+                continue;
+            };
+            let Some(id) = map.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let region_count: usize = steps
+                .iter()
+                .map(|step| {
+                    step.get("regions")
+                        .and_then(Value::as_array)
+                        .map(|arr| arr.len())
+                        .unwrap_or(0)
+                })
+                .sum();
+            let updated_at = map.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+            let created_at = map.get("createdAt").and_then(Value::as_u64).unwrap_or(updated_at);
+            let summary = json!({
+                "id": id,
+                "title": map.get("title").and_then(Value::as_str).unwrap_or("Untitled Demo"),
+                "updatedAt": updated_at,
+                "createdAt": created_at,
+                "stepCount": steps.len(),
+                "viewport": map.get("viewport").cloned().unwrap_or_else(|| json!({ "width": 1280, "height": 800 })),
+                "siteUrl": map.get("siteUrl").and_then(Value::as_str).unwrap_or(""),
+                "regionCount": region_count,
+                "folderPath": folder.to_string_lossy(),
+            });
+            items.push((updated_at, summary));
+        }
+        items.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(items.into_iter().map(|(_, v)| v).collect())
+    }
+
+    pub fn get_session(&self, id: &str) -> Result<Option<Value>, String> {
+        let Some(project_dir) = self.find_project_dir_by_session_id(id)? else {
+            return Ok(None);
+        };
+        let session_file = project_dir.join("session.json");
+        if !session_file.is_file() {
+            return Ok(None);
+        }
+        let raw = fs::read_to_string(&session_file)
+            .map_err(|e| format!("Failed to read session.json: {e}"))?;
+        let parsed: Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid session.json content: {e}"))?;
+        Ok(Some(parsed))
+    }
+
+    pub fn save_session(&self, mut session: Value) -> Result<Value, String> {
+        self.ensure_workspace_dir()?;
+        let obj = session
+            .as_object_mut()
+            .ok_or_else(|| "Session payload must be a JSON object".to_string())?;
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Session missing id".to_string())?
+            .to_string();
+        let clean_id = sanitize_id_segment(&id)?;
+        // Never persist inline base64 frames inside session.json.
+        obj.remove("frames");
+        if obj.get("updatedAt").and_then(Value::as_u64).unwrap_or(0) == 0 {
+            obj.insert("updatedAt".to_string(), json!(now_millis()));
+        }
+
+        let title = obj
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Untitled Demo");
+
+        let project_dir = match self.find_project_dir_by_session_id(&clean_id)? {
+            Some(existing) => existing,
+            None => {
+                let ws = self.workspace_path();
+                let base_name = slugify_folder_name(title, &clean_id);
+                let mut candidate = ws.join(&base_name);
+                let mut suffix = 2usize;
+                while candidate.exists() {
+                    candidate = ws.join(format!("{base_name}_{suffix}"));
+                    suffix += 1;
+                }
+                candidate
+            }
+        };
+
+        fs::create_dir_all(project_dir.join("frames"))
+            .map_err(|e| format!("Failed to create frames directory: {e}"))?;
+        let json = serde_json::to_vec_pretty(&session)
+            .map_err(|e| format!("Failed to serialize session: {e}"))?;
+        atomic_write(&project_dir.join("session.json"), &json)?;
+        Ok(session)
+    }
+
+    pub fn delete_session(&self, id: &str) -> Result<bool, String> {
+        let Some(project_dir) = self.find_project_dir_by_session_id(id)? else {
+            return Ok(false);
+        };
+        if project_dir.is_dir() {
+            fs::remove_dir_all(&project_dir)
+                .map_err(|e| format!("Failed to delete session directory: {e}"))?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn save_frame(
+        &self,
+        session_id: &str,
+        step_id: &str,
+        data_url: &str,
+        previous_frame_id: Option<&str>,
+    ) -> Result<String, String> {
+        let clean_session = sanitize_id_segment(session_id)?;
+        let clean_step = sanitize_id_segment(step_id)?;
+        let (ext, _mime, bytes) = parse_image_data_url(data_url)?;
+
+        self.ensure_workspace_dir()?;
+        let project_dir = match self.find_project_dir_by_session_id(&clean_session)? {
+            Some(dir) => dir,
+            None => self.workspace_path().join(&clean_session),
+        };
+        let frames_dir = project_dir.join("frames");
+        fs::create_dir_all(&frames_dir)
+            .map_err(|e| format!("Failed to create frames directory: {e}"))?;
+
+        if let Some(prev) = previous_frame_id {
+            if let Ok(clean_prev) = sanitize_id_segment(prev) {
+                if clean_prev != clean_step {
+                    remove_matching_frame_files(&frames_dir, &clean_prev, None);
+                }
+            }
+        }
+        remove_matching_frame_files(&frames_dir, &clean_step, Some(ext));
+
+        let frame_path = frames_dir.join(format!("{clean_step}.{ext}"));
+        atomic_write(&frame_path, &bytes)?;
+        Ok(clean_step)
+    }
+
+    pub fn get_session_frames(&self, session_id: &str) -> Result<HashMap<String, String>, String> {
+        let mut out = HashMap::new();
+        let Some(project_dir) = self.find_project_dir_by_session_id(session_id)? else {
+            return Ok(out);
+        };
+        let frames_dir = project_dir.join("frames");
+        if !frames_dir.is_dir() {
+            return Ok(out);
+        }
+        let entries =
+            fs::read_dir(&frames_dir).map_err(|e| format!("Failed to read frames dir: {e}"))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(mime) = mime_for_path(&path) else {
+                continue;
+            };
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            out.insert(
+                stem.to_string(),
+                format!("data:{mime};base64,{}", BASE64.encode(bytes)),
+            );
+        }
+        Ok(out)
+    }
+
+    pub fn get_frame(&self, frame_id: &str) -> Result<Option<FrameRecord>, String> {
+        let clean_id = sanitize_id_segment(frame_id)?;
+        let ws = self.workspace_path();
+        if !ws.is_dir() {
+            return Ok(None);
+        }
+        let entries = fs::read_dir(&ws).map_err(|e| format!("Failed to scan workspace: {e}"))?;
+        for entry in entries.flatten() {
+            let project_dir = entry.path();
+            if !project_dir.is_dir() {
+                continue;
+            }
+            let frames_dir = project_dir.join("frames");
+            if !frames_dir.is_dir() {
+                continue;
+            }
+            for (ext, mime) in IMAGE_EXTENSIONS {
+                let candidate = frames_dir.join(format!("{clean_id}.{ext}"));
+                if !candidate.is_file() {
+                    continue;
+                }
+                let bytes =
+                    fs::read(&candidate).map_err(|e| format!("Failed to read frame: {e}"))?;
+                let session_id = fs::read_to_string(project_dir.join("session.json"))
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<Map<String, Value>>(&raw).ok())
+                    .and_then(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_default();
+                return Ok(Some(FrameRecord {
+                    id: clean_id.clone(),
+                    session_id,
+                    step_id: clean_id,
+                    mime: (*mime).to_string(),
+                    data_url: format!("data:{mime};base64,{}", BASE64.encode(bytes)),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn delete_frame(
+        &self,
+        frame_id: &str,
+        session_id: Option<&str>,
+        step_id: Option<&str>,
+    ) -> Result<bool, String> {
+        let target_stem = sanitize_id_segment(step_id.unwrap_or(frame_id))?;
+        let clean_frame = sanitize_id_segment(frame_id)?;
+
+        if let Some(sid) = session_id {
+            if let Some(project_dir) = self.find_project_dir_by_session_id(sid)? {
+                let frames_dir = project_dir.join("frames");
+                let mut deleted = false;
+                for stem in [&target_stem, &clean_frame] {
+                    for (ext, _) in IMAGE_EXTENSIONS {
+                        let candidate = frames_dir.join(format!("{stem}.{ext}"));
+                        if candidate.is_file() {
+                            fs::remove_file(candidate)
+                                .map_err(|e| format!("Failed to remove frame: {e}"))?;
+                            deleted = true;
+                        }
+                    }
+                }
+                return Ok(deleted);
+            }
+        }
+
+        let ws = self.workspace_path();
+        if !ws.is_dir() {
+            return Ok(false);
+        }
+        let mut deleted = false;
+        if let Ok(entries) = fs::read_dir(&ws) {
+            for entry in entries.flatten() {
+                let frames_dir = entry.path().join("frames");
+                if !frames_dir.is_dir() {
+                    continue;
+                }
+                for (ext, _) in IMAGE_EXTENSIONS {
+                    let candidate = frames_dir.join(format!("{clean_frame}.{ext}"));
+                    if candidate.is_file() {
+                        fs::remove_file(candidate)
+                            .map_err(|e| format!("Failed to remove frame: {e}"))?;
+                        deleted = true;
+                    }
+                }
+            }
+        }
+        Ok(deleted)
+    }
+
+    pub fn delete_session_frames(&self, session_id: &str) -> Result<bool, String> {
+        let Some(project_dir) = self.find_project_dir_by_session_id(session_id)? else {
+            return Ok(false);
+        };
+        let frames_dir = project_dir.join("frames");
+        if frames_dir.is_dir() {
+            fs::remove_dir_all(&frames_dir)
+                .map_err(|e| format!("Failed to remove frames directory: {e}"))?;
+            fs::create_dir_all(&frames_dir)
+                .map_err(|e| format!("Failed to recreate frames directory: {e}"))?;
+        }
+        Ok(true)
+    }
+
+    pub fn storage_usage(&self) -> Result<StorageUsage, String> {
+        let ws = self.workspace_path();
+        let mut sessions = 0usize;
+        let mut frames = 0usize;
+        let mut bytes = 0u64;
+
+        if ws.is_dir() {
+            for entry in fs::read_dir(&ws).map_err(|e| format!("Failed to scan workspace: {e}"))? {
+                let Ok(entry) = entry else { continue };
+                let folder = entry.path();
+                if !folder.is_dir() {
+                    continue;
+                }
+                if folder.join("session.json").is_file() {
+                    sessions += 1;
+                }
+                let frames_dir = folder.join("frames");
+                if !frames_dir.is_dir() {
+                    continue;
+                }
+                if let Ok(frame_entries) = fs::read_dir(&frames_dir) {
+                    for f in frame_entries.flatten() {
+                        let fp = f.path();
+                        if fp.is_file() && mime_for_path(&fp).is_some() {
+                            frames += 1;
+                            if let Ok(meta) = f.metadata() {
+                                bytes += meta.len();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(StorageUsage {
+            sessions,
+            frames,
+            bytes,
+            workspace_dir: self.config.workspace_dir.clone(),
+        })
+    }
+
+    pub fn clear_all(&self) -> Result<(), String> {
+        let ws = self.workspace_path();
+        if !ws.is_dir() {
+            return Ok(());
+        }
+        for entry in fs::read_dir(&ws).map_err(|e| format!("Failed to scan workspace: {e}"))? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if path.is_dir() && (path.join("session.json").is_file() || path.join("frames").is_dir())
+            {
+                fs::remove_dir_all(&path)
+                    .map_err(|e| format!("Failed to clear project folder: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_root(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clickdemo-ws-test-{tag}-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn session_crud_reuses_folder_when_renamed() {
+        let root = make_temp_root("crud");
+        let store =
+            WorkspaceStore::new_with_paths(root.join("app-config.json"), root.join("ClickDemo"))
+                .unwrap();
+
+        let saved = store
+            .save_session(json!({
+                "id": "session_abc12345",
+                "title": "VS Code Debug Guide",
+                "updatedAt": 1000,
+                "steps": [{ "id": "step_1", "label": "Open Run panel", "regions": [] }]
+            }))
+            .unwrap();
+        assert_eq!(saved["id"], "session_abc12345");
+
+        let listed = store.list_sessions().unwrap();
+        assert_eq!(listed.len(), 1);
+        let original_folder = listed[0]["folderPath"].as_str().unwrap().to_string();
+
+        // Renaming title must reuse the existing directory instead of duplicating it.
+        store
+            .save_session(json!({
+                "id": "session_abc12345",
+                "title": "VS Code 调试教程",
+                "updatedAt": 2000,
+                "steps": [{ "id": "step_1", "label": "Open Run panel", "regions": [{ "x": 0.1 }] }]
+            }))
+            .unwrap();
+
+        let listed_after = store.list_sessions().unwrap();
+        assert_eq!(listed_after.len(), 1);
+        assert_eq!(listed_after[0]["folderPath"].as_str().unwrap(), original_folder);
+        assert_eq!(listed_after[0]["regionCount"], 1);
+
+        let loaded = store.get_session("session_abc12345").unwrap().unwrap();
+        assert_eq!(loaded["title"], "VS Code 调试教程");
+
+        assert_eq!(store.delete_session("session_abc12345").unwrap(), true);
+        assert_eq!(store.list_sessions().unwrap().len(), 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn frames_store_binary_and_keep_session_json_free_of_base64() {
+        let root = make_temp_root("frames");
+        let store =
+            WorkspaceStore::new_with_paths(root.join("app-config.json"), root.join("ClickDemo"))
+                .unwrap();
+
+        store
+            .save_session(json!({
+                "id": "session_frame_01",
+                "title": "Frame Test",
+                "updatedAt": 100,
+                "frames": { "step_1": TINY_PNG_DATA_URL },
+                "steps": [{ "id": "step_1", "label": "Step 1" }]
+            }))
+            .unwrap();
+
+        let frame_id = store
+            .save_frame("session_frame_01", "step_1", TINY_PNG_DATA_URL, None)
+            .unwrap();
+        assert_eq!(frame_id, "step_1");
+
+        let project_folder = PathBuf::from(
+            store.list_sessions().unwrap()[0]["folderPath"]
+                .as_str()
+                .unwrap(),
+        );
+        let session_text = fs::read_to_string(project_folder.join("session.json")).unwrap();
+        assert!(!session_text.contains("data:image"));
+        assert!(project_folder.join("frames").join("step_1.png").is_file());
+
+        let frames = store.get_session_frames("session_frame_01").unwrap();
+        assert_eq!(frames.get("step_1").unwrap(), TINY_PNG_DATA_URL);
+
+        let single = store.get_frame("step_1").unwrap().unwrap();
+        assert_eq!(single.session_id, "session_frame_01");
+        assert_eq!(single.data_url, TINY_PNG_DATA_URL);
+
+        let usage = store.storage_usage().unwrap();
+        assert_eq!(usage.sessions, 1);
+        assert_eq!(usage.frames, 1);
+        assert!(usage.bytes > 0);
+
+        assert_eq!(
+            store
+                .delete_frame("step_1", Some("session_frame_01"), Some("step_1"))
+                .unwrap(),
+            true
+        );
+        assert_eq!(store.get_session_frames("session_frame_01").unwrap().len(), 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_path_traversal_identifiers() {
+        assert!(sanitize_id_segment("../escape").is_err());
+        assert!(sanitize_id_segment("a/b").is_err());
+        assert!(sanitize_id_segment("a\\b").is_err());
+        assert!(sanitize_id_segment("..").is_err());
+        assert!(sanitize_id_segment("").is_err());
+        assert!(sanitize_id_segment("step_1234").is_ok());
+
+        let root = make_temp_root("traversal");
+        let store =
+            WorkspaceStore::new_with_paths(root.join("app-config.json"), root.join("ClickDemo"))
+                .unwrap();
+        assert!(store
+            .save_frame("../escape", "step_1", TINY_PNG_DATA_URL, None)
+            .is_err());
+        assert!(store
+            .save_frame("session_ok", "..\\evil", TINY_PNG_DATA_URL, None)
+            .is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn settings_merge_and_custom_workspace_switch_work() {
+        let root = make_temp_root("settings");
+        let ws_a = root.join("WorkspaceA");
+        let ws_b = root.join("WorkspaceB");
+        let mut store =
+            WorkspaceStore::new_with_paths(root.join("app-config.json"), ws_a.clone()).unwrap();
+
+        let patched = store.set_settings(json!({ "lang": "zh", "autoRedact": false })).unwrap();
+        assert_eq!(patched["lang"], "zh");
+        assert_eq!(patched["autoRedact"], false);
+        assert_eq!(patched["captureFrames"], true);
+
+        store
+            .save_session(json!({
+                "id": "session_in_a",
+                "title": "In A",
+                "updatedAt": 1,
+                "steps": []
+            }))
+            .unwrap();
+        assert_eq!(store.list_sessions().unwrap().len(), 1);
+
+        let updated_cfg = store
+            .update_config(DesktopConfigPatch {
+                workspace_dir: Some(ws_b.to_string_lossy().into_owned()),
+                close_to_tray: Some(false),
+                record_shortcut: Some("Ctrl+Shift+9".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(updated_cfg.close_to_tray, false);
+        assert_eq!(updated_cfg.record_shortcut, "Ctrl+Shift+9");
+        assert_eq!(store.list_sessions().unwrap().len(), 0);
+        assert!(ws_b.is_dir());
+
+        let _ = fs::remove_dir_all(root);
+    }
+}

@@ -12,9 +12,11 @@ import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSy
 import { resolve, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
+import { buildExtension } from './build-ext.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const manifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.json'), 'utf8'));
+const UNPACKED_DIR = buildExtension();
+const manifest = JSON.parse(readFileSync(resolve(UNPACKED_DIR, 'manifest.json'), 'utf8'));
 
 const INCLUDE = ['manifest.json', 'src', 'assets'];
 const OUT_DIR = resolve(ROOT, 'dist');
@@ -30,7 +32,7 @@ function walk(path, base = path) {
   return [{ abs: path, rel: relative(base, path), size: stats.size }];
 }
 
-const files = INCLUDE.flatMap((entry) => walk(resolve(ROOT, entry), ROOT))
+const files = INCLUDE.flatMap((entry) => walk(resolve(UNPACKED_DIR, entry), UNPACKED_DIR))
   .filter((file) => !file.rel.endsWith('.map'))
   .sort((a, b) => a.rel.localeCompare(b.rel));
 

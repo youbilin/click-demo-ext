@@ -12,3 +12,8 @@ dist/
 .e2e/profile/
 .e2e/profile-*/
 .e2e/artifacts/
+
+# Monorepo build outputs
+apps/extension/dist-unpacked/
+apps/desktop/dist-web/
+apps/desktop/src-tauri/target/

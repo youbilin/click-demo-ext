@@ -31,6 +31,9 @@ jobs:
       - name: Repository checks
         run: node scripts/check.mjs
 
+      - name: Build unpacked extension
+        run: node scripts/build-ext.mjs
+
       - name: Sample export still builds
         run: node scripts/export-sample.mjs
 
@@ -151,3 +154,24 @@ jobs:
 
       - id: deploy
         uses: actions/deploy-pages@v4
+
+  desktop-windows:
+    name: Desktop (Windows Tauri)
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate icons and desktop web payload
+        run: |
+          node scripts/make-icons.mjs
+          node scripts/build-desktop-web.mjs
+
+      - name: Run Tauri Rust tests and check
+        run: |
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+          cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml

@@ -1,0 +1,299 @@
+/**
+ * Blog Article View for ClickVideo Studio.
+ *
+ * Lets authors review and polish a captured desktop/web tutorial as a clean,
+ * vertical long-form article (editable title, intro description, per-step
+ * headings, Markdown notes, live annotated screenshots, reorder/delete/add-note)
+ * and export the Blog Trio in one click:
+ *   1. Markdown + annotated assets folder
+ *   2. Rich HTML + Markdown clipboard copy (WeChat / Zhihu / Juejin / Notion)
+ *   3. Vertical long tutorial PNG
+ */
+
+import { addStep, moveStep, removeStep, updateStep } from '../core/model.js';
+import { renderAnnotatedFrameCanvas } from '../core/blog-exporter.js';
+import { redactText } from '../core/pii-redactor.js';
+
+export function createBlogViewController({
+  container,
+  getSession,
+  setSession,
+  getRedactedCanvasFor,
+  pushUndo,
+  persistSession,
+  renderEditor,
+  renderTimeline,
+  renderInspector,
+  jumpToDemoStep,
+  onExportMarkdownBundle,
+  onCopyRichArticle,
+  onExportLongGuide,
+  tr,
+  toast,
+}) {
+  let renderSeq = 0;
+
+  async function render() {
+    if (!container) return;
+    const session = getSession();
+    const mySeq = ++renderSeq;
+    container.innerHTML = '';
+    if (!session) return;
+
+    const shell = document.createElement('div');
+    shell.className = 'blog-shell';
+
+    // Sticky blog export action bar.
+    const actionBar = document.createElement('div');
+    actionBar.className = 'blog-toolbar';
+
+    const leftSummary = document.createElement('div');
+    leftSummary.className = 'blog-toolbar-meta';
+    leftSummary.textContent = tr('blogBarHint', { n: session.steps?.length || 0 });
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'blog-toolbar-actions';
+
+    const btnMd = document.createElement('button');
+    btnMd.type = 'button';
+    btnMd.className = 'btn primary';
+    btnMd.textContent = tr('btnExportBlogMd');
+    btnMd.addEventListener('click', () => onExportMarkdownBundle());
+
+    const btnCopy = document.createElement('button');
+    btnCopy.type = 'button';
+    btnCopy.className = 'btn';
+    btnCopy.textContent = tr('btnCopyBlogRich');
+    btnCopy.addEventListener('click', () => onCopyRichArticle());
+
+    const btnLong = document.createElement('button');
+    btnLong.type = 'button';
+    btnLong.className = 'btn';
+    btnLong.textContent = tr('btnExportLongGuide');
+    btnLong.addEventListener('click', () => onExportLongGuide());
+
+    btnRow.append(btnMd, btnCopy, btnLong);
+    actionBar.append(leftSummary, btnRow);
+    shell.appendChild(actionBar);
+
+    // Editorial article card.
+    const article = document.createElement('article');
+    article.className = 'blog-article';
+
+    const titleInput = document.createElement('input');
+    titleInput.type = 'text';
+    titleInput.className = 'blog-title-input';
+    titleInput.maxLength = 120;
+    titleInput.value = session.title || '';
+    titleInput.placeholder = tr('blogTitlePlaceholder');
+    titleInput.addEventListener('focus', () => pushUndo());
+    titleInput.addEventListener('input', () => {
+      const s = getSession();
+      if (!s) return;
+      s.title = titleInput.value.slice(0, 120);
+      renderEditor();
+    });
+    titleInput.addEventListener('blur', () => persistSession());
+
+    const descInput = document.createElement('textarea');
+    descInput.className = 'blog-desc-input';
+    descInput.rows = 2;
+    descInput.maxLength = 600;
+    descInput.value = session.description || '';
+    descInput.placeholder = tr('blogDescPlaceholder');
+    descInput.addEventListener('focus', () => pushUndo());
+    descInput.addEventListener('input', () => {
+      const s = getSession();
+      if (!s) return;
+      s.description = descInput.value.slice(0, 600);
+    });
+    descInput.addEventListener('blur', () => persistSession());
+
+    article.append(titleInput, descInput);
+
+    const steps = session.steps || [];
+    const previewJobs = [];
+
+    steps.forEach((step, idx) => {
+      const card = document.createElement('section');
+      card.className = 'blog-step-card';
+
+      const head = document.createElement('div');
+      head.className = 'blog-step-head';
+
+      const num = document.createElement('span');
+      num.className = 'blog-step-num';
+      num.textContent = String(idx + 1);
+
+      const labelInput = document.createElement('input');
+      labelInput.type = 'text';
+      labelInput.className = 'blog-step-heading';
+      labelInput.maxLength = 240;
+      labelInput.value = step.label || '';
+      labelInput.placeholder = tr('blogStepTitlePlaceholder', { n: idx + 1 });
+      labelInput.addEventListener('focus', () => pushUndo());
+      labelInput.addEventListener('input', () => {
+        const s = getSession();
+        if (!s) return;
+        const next = updateStep(s, step.id, { label: labelInput.value });
+        setSession(next.session);
+        renderTimeline();
+      });
+      labelInput.addEventListener('blur', () => persistSession());
+
+      const controls = document.createElement('div');
+      controls.className = 'blog-step-controls';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn tiny';
+      editBtn.textContent = tr('blogAnnotateStep');
+      editBtn.addEventListener('click', () => jumpToDemoStep(idx));
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'mini-btn';
+      upBtn.textContent = '↑';
+      upBtn.disabled = idx === 0;
+      upBtn.title = tr('btnPrev');
+      upBtn.addEventListener('click', async () => {
+        pushUndo();
+        setSession(moveStep(getSession(), step.id, -1));
+        await persistSession();
+        renderTimeline();
+        renderInspector();
+        render();
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'mini-btn';
+      downBtn.textContent = '↓';
+      downBtn.disabled = idx === steps.length - 1;
+      downBtn.title = tr('btnNext');
+      downBtn.addEventListener('click', async () => {
+        pushUndo();
+        setSession(moveStep(getSession(), step.id, 1));
+        await persistSession();
+        renderTimeline();
+        renderInspector();
+        render();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'mini-btn';
+      delBtn.textContent = '✕';
+      delBtn.title = tr('btnDelete');
+      delBtn.addEventListener('click', async () => {
+        pushUndo();
+        setSession(removeStep(getSession(), step.id));
+        await persistSession();
+        renderEditor();
+        renderTimeline();
+        renderInspector();
+        render();
+        toast(tr('toastStepDeleted'));
+      });
+
+      controls.append(editBtn, upBtn, downBtn, delBtn);
+      head.append(num, labelInput, controls);
+      card.appendChild(head);
+
+      // Context metadata pills (appName, keystroke, annotation/redaction counts).
+      const metaBits = [];
+      if (step.desktop?.appName) metaBits.push(`🪟 ${redactText(step.desktop.appName.replace(/\.exe$/i, ''))}`);
+      if (step.keystroke?.display) metaBits.push(`⌨ ${step.keystroke.display}`);
+      if (step.annotations?.length) metaBits.push(`✏️ ${step.annotations.length}`);
+      if (step.regions?.length) metaBits.push(`🛡️ ${step.regions.length}`);
+      if (metaBits.length) {
+        const pills = document.createElement('div');
+        pills.className = 'blog-step-pills';
+        for (const text of metaBits) {
+          const span = document.createElement('span');
+          span.className = 'blog-pill';
+          span.textContent = text;
+          pills.appendChild(span);
+        }
+        card.appendChild(pills);
+      }
+
+      // Markdown / tutorial prose note.
+      const noteInput = document.createElement('textarea');
+      noteInput.className = 'blog-step-note';
+      noteInput.rows = 2;
+      noteInput.maxLength = 1200;
+      noteInput.value = step.note || '';
+      noteInput.placeholder = tr('blogNotePlaceholder');
+      noteInput.addEventListener('focus', () => pushUndo());
+      noteInput.addEventListener('input', () => {
+        const s = getSession();
+        if (!s) return;
+        const next = updateStep(s, step.id, { note: noteInput.value });
+        setSession(next.session);
+      });
+      noteInput.addEventListener('blur', () => persistSession());
+      card.appendChild(noteInput);
+
+      // Annotated screenshot preview slot.
+      if (step.frameId) {
+        const figure = document.createElement('div');
+        figure.className = 'blog-step-figure';
+        figure.title = tr('blogClickToAnnotate');
+        figure.addEventListener('click', () => jumpToDemoStep(idx));
+        const previewCanvas = document.createElement('canvas');
+        previewCanvas.className = 'blog-step-canvas';
+        figure.appendChild(previewCanvas);
+        card.appendChild(figure);
+        previewJobs.push({ step, canvas: previewCanvas });
+      }
+
+      article.appendChild(card);
+    });
+
+    // Add pure text note step button at the bottom of the article.
+    const addNoteBtn = document.createElement('button');
+    addNoteBtn.type = 'button';
+    addNoteBtn.className = 'btn blog-add-note-btn';
+    addNoteBtn.textContent = tr('blogAddTextStep');
+    addNoteBtn.addEventListener('click', async () => {
+      const s = getSession();
+      if (!s) return;
+      pushUndo();
+      const next = addStep(s, {
+        kind: 'result',
+        label: tr('blogTextStepDefaultTitle'),
+        note: '',
+        zoomEnabled: false,
+        scale: 1,
+      });
+      setSession(next.session);
+      await persistSession();
+      renderEditor();
+      renderTimeline();
+      renderInspector();
+      render();
+    });
+    article.appendChild(addNoteBtn);
+
+    shell.appendChild(article);
+    container.appendChild(shell);
+
+    // Populate annotated frame canvases lazily so large guides open instantly.
+    for (const job of previewJobs) {
+      if (mySeq !== renderSeq) return;
+      const base = await getRedactedCanvasFor(job.step);
+      if (mySeq !== renderSeq || !base) continue;
+      const targetW = Math.min(960, base.width || 1280);
+      const targetH = Math.max(2, Math.round(targetW * ((base.height || 800) / Math.max(1, base.width || 1280))));
+      renderAnnotatedFrameCanvas(base, job.step, {
+        canvas: job.canvas,
+        width: targetW,
+        height: targetH,
+        showHotspot: true,
+      });
+    }
+  }
+
+  return { render };
+}

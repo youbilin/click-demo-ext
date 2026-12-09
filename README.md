@@ -61,20 +61,34 @@ Desktop screen recorders solve a different problem and pay for it with OS-level 
 
 ## Quick start
 
+### Windows Desktop App (**ClickVideo** · Tauri v2)
+
+Record **any Windows application, screen region, or full display** — with Windows UI Automation, offline Windows OCR PII blur, non-destructive vector annotations, Light/Dark Studio, and **Blog Trio** export (Markdown + assets folder, one-click rich article copy for WeChat/Zhihu/Juejin/Notion, vertical long guide PNG):
+
 ```bash
 git clone https://github.com/youbilin/click-demo-ext.git
 cd click-demo-ext
-node scripts/test.mjs          # 37 unit tests, no dependencies
+node scripts/desktop.mjs dev   # launch ClickVideo Desktop locally
+node scripts/desktop.mjs build # build standalone Windows release .exe
+```
+
+See [apps/desktop/README.md](apps/desktop/README.md) for details.
+
+### Chrome Extension (MV3)
+
+```bash
+node scripts/test.mjs          # unit tests, zero dependencies
 node scripts/export-sample.mjs # writes dist/sample-demo.html (open it directly)
 ```
 
 Load it:
 
-1. `chrome://extensions/` → enable **Developer mode**
-2. **Load unpacked** → pick the cloned folder
-3. Open any http(s) page → click the toolbar icon → **Start recording** (or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>)
-4. Click through the flow → press the shortcut again to stop
-5. **Open Studio** to blur anything private and export
+1. `node scripts/build-ext.mjs` → builds `apps/extension/dist-unpacked/`
+2. `chrome://extensions/` → enable **Developer mode**
+3. **Load unpacked** → pick `apps/extension/dist-unpacked/`
+4. Open any http(s) page → click the toolbar icon → **Start recording** (or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>)
+5. Click through the flow → press the shortcut again to stop
+6. **Open Studio** to blur anything private and export
 
 Full walkthrough and troubleshooting: [docs/USAGE.md](docs/USAGE.md).
 
@@ -140,16 +154,17 @@ Details and limits: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 | Module | Role |
 | --- | --- |
-| `src/core/model.js` | session/step/region model, normalized coordinates, frame reconciliation |
-| `src/core/motion-engine.js` | camera math, easing, cursor spline, playback timeline |
-| `src/core/pii-redactor.js` | PII detection + destructive pixel redaction |
-| `src/core/storage.js` | IndexedDB (sessions + frames) with an in-memory test backend |
-| `src/core/html-exporter.js` | single-file player, embed card, gallery, JSON |
-| `src/core/gif-encoder.js` | GIF89a: palette, 32³ quantizer LUT, LZW writer |
-| `src/core/mp4-muxer.js` | AVC level selection, ISO-BMFF muxer, WebCodecs renderer |
-| `src/background/service-worker.js` | MV3 state machine, capture orchestration, message API |
-| `src/content/recorder.js` | click/Enter capture, stable selectors, on-screen PII scan |
-| `src/studio/` | the workbench UI |
+| `packages/core/model.js` | session/step/region/annotation model (schema v3), normalized coordinates, frame reconciliation |
+| `packages/core/motion-engine.js` | camera math, easing, cursor spline, playback timeline |
+| `packages/core/pii-redactor.js` | PII detection + destructive pixel redaction |
+| `packages/core/storage.js` | IndexedDB / pluggable storage backend (sessions + frames) with an in-memory test backend |
+| `packages/core/html-exporter.js` | single-file player, embed card, gallery, JSON |
+| `packages/core/gif-encoder.js` | GIF89a: palette, 32³ quantizer LUT, LZW writer |
+| `packages/core/mp4-muxer.js` | AVC level selection, ISO-BMFF muxer, WebCodecs renderer |
+| `packages/studio/` | platform-agnostic workbench UI (`adapter.js` isolates extension/desktop host APIs) |
+| `apps/extension/src/background/service-worker.js` | MV3 state machine, capture orchestration, message API |
+| `apps/extension/src/content/recorder.js` | click/Enter capture, stable selectors, on-screen PII scan |
+| `apps/desktop/` | Windows Tauri v2 desktop recorder shell (in progress) |
 
 Deeper write-up, including the coordinate model and why `innerHeight` lies: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -157,7 +172,8 @@ Deeper write-up, including the coordinate model and why `innerHeight` lies: [doc
 
 ```bash
 node scripts/test.mjs      # unit tests (Node 20+, zero deps)
-node scripts/check.mjs     # manifest, permissions, stray secrets, docs
+node scripts/check.mjs     # manifest, permissions, platform decoupling, stray secrets, docs
+node scripts/build-ext.mjs # assemble unpacked Chrome MV3 bundle → apps/extension/dist-unpacked/
 node scripts/make-icons.mjs
 node scripts/export-sample.mjs
 node scripts/package.mjs   # reproducible Web Store zip → dist/

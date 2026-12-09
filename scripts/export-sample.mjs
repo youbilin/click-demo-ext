@@ -14,8 +14,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSy
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createSession } from '../src/core/model.js';
-import { exportGalleryHtml, exportInteractiveHtml, estimateExportSize } from '../src/core/html-exporter.js';
+import { createSession } from '../packages/core/model.js';
+import { exportGalleryHtml, exportInteractiveHtml, estimateExportSize } from '../packages/core/html-exporter.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 

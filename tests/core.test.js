@@ -1,36 +1,77 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  addAnnotation,
   addRegion,
   addStep,
+  ANNOTATION_TYPES,
+  CAPTURE_MODES,
   clamp,
   createSession,
   createStep,
   denormalizePoint,
+  duplicateStep,
   MAX_STEPS,
   moveStep,
+  moveStepTo,
+  normalizeAnnotation,
+  normalizeDesktopMeta,
+  normalizeKeystroke,
   normalizePoint,
+  normalizeRegion,
+  OCR_STATUSES,
+  reconcileRegionsToFrame,
   reconcileStepToFrame,
   regionToRect,
+  removeAnnotation,
   removeRegion,
   removeStep,
+  SESSION_SCHEMA_VERSION,
+  updateAnnotation,
+  updateRegion,
   updateStep,
-} from '../src/core/model.js';
+} from '../packages/core/model.js';
 import {
   buildTimeline,
   buildTrail,
   computeCamera,
   computeZoomKeyframe,
   cubicBezierEase,
+  cursorGesturesForStep,
+  cursorKindForStep,
   EASINGS,
   lerpCamera,
+  projectPoint,
+  sampleTimelineState,
   sceneAtTime,
   suggestScale,
-} from '../src/core/motion-engine.js';
+  suggestScaleForStep,
+} from '../packages/core/motion-engine.js';
+import { detectLang, MESSAGES, pluralS, t } from '../packages/core/i18n.js';
+import {
+  buildMarkdownBlogPackage,
+  buildRichBlogHtml,
+  drawKeystrokeBadge,
+  drawStepAnnotations,
+  slugifyTitle,
+} from '../packages/core/blog-exporter.js';
+import {
+  applyDirectorPatch,
+  BACKDROP_PRESETS,
+  buildAiDirectorPrompt,
+  CURSOR_PRESETS,
+  extractCompactScript,
+  MOTION_PRESETS,
+  normalizeDirector,
+  resolveCursorStyle,
+  resolveMotionPacing,
+} from '../packages/core/director.js';
 import {
   applyRedactions,
   blurRegion,
@@ -42,30 +83,38 @@ import {
   pixelateRegion,
   redactText,
   redactionCoverage,
-} from '../src/core/pii-redactor.js';
+} from '../packages/core/pii-redactor.js';
 import {
   bytesToBase64,
   createMemoryBackend,
   dataUrlToBytes,
+  deleteFrame,
   getBackend,
+  getCustomBackend,
   loadSessionFrames,
+  parseImportedBundle,
   resetMemoryBackend,
   saveFrame,
   saveSession,
+  setCustomBackend,
   listSessions,
   deleteSession,
   sanitizeImportedSession,
-} from '../src/core/storage.js';
-import { exportGalleryHtml, exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../src/core/html-exporter.js';
-import { GifEncoder, encodeGif } from '../src/core/gif-encoder.js';
-import { chooseAvcLevel, fitFrameSize, muxMp4, drawTimelineFrame } from '../src/core/mp4-muxer.js';
+} from '../packages/core/storage.js';
+import { exportGalleryHtml, exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../packages/core/html-exporter.js';
+import { GifEncoder, GIF_PRESETS, encodeGif } from '../packages/core/gif-encoder.js';
+import { chooseAvcLevel, fitFrameSize, muxMp4, drawTimelineFrame, MP4_PRESETS } from '../packages/core/mp4-muxer.js';
+import { createStandaloneWebAdapter, getPlatformAdapter, setPlatformAdapter } from '../packages/studio/adapter.js';
+import { createTauriAdapter, createTauriStorageBackend } from '../apps/desktop/bridge/tauri-adapter.js';
+import { buildExtension } from '../scripts/build-ext.mjs';
+import { buildDesktopWeb } from '../scripts/build-desktop-web.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /* ------------------------------- manifest -------------------------------- */
 
 test('manifest.json is valid MV3 with minimal permissions', () => {
-  const manifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(resolve(ROOT, 'apps/extension/manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.background.type, 'module');
 
@@ -76,11 +125,12 @@ test('manifest.json is valid MV3 with minimal permissions', () => {
     assert.ok(['activeTab', 'storage', 'scripting', 'unlimitedStorage'].includes(perm), `unexpected permission: ${perm}`);
   }
 
-  assert.ok(existsSync(resolve(ROOT, manifest.action.default_popup)));
-  assert.ok(existsSync(resolve(ROOT, manifest.background.service_worker)));
-  assert.ok(existsSync(resolve(ROOT, 'src/content/recorder.js')));
-  assert.ok(existsSync(resolve(ROOT, 'src/studio/studio.html')));
-  assert.ok(existsSync(resolve(ROOT, 'src/studio/studio.css')));
+  assert.ok(existsSync(resolve(ROOT, 'apps/extension', manifest.action.default_popup)));
+  assert.ok(existsSync(resolve(ROOT, 'apps/extension', manifest.background.service_worker)));
+  assert.ok(existsSync(resolve(ROOT, 'apps/extension/src/content/recorder.js')));
+  assert.ok(existsSync(resolve(ROOT, 'packages/studio/studio.html')));
+  assert.ok(existsSync(resolve(ROOT, 'packages/studio/studio.css')));
+  assert.ok(existsSync(resolve(ROOT, 'packages/studio/adapter.js')));
 
   for (const size of ['16', '32', '48', '128']) {
     assert.ok(existsSync(resolve(ROOT, manifest.icons[size])), `missing icon ${size}`);
@@ -90,7 +140,7 @@ test('manifest.json is valid MV3 with minimal permissions', () => {
 });
 
 test('every HTML entry point references files that exist', () => {
-  for (const page of ['src/popup/popup.html', 'src/studio/studio.html']) {
+  for (const page of ['apps/extension/src/popup/popup.html', 'packages/studio/studio.html']) {
     const html = readFileSync(resolve(ROOT, page), 'utf8');
     const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((p) => !p.startsWith('http'));
     for (const ref of refs) {
@@ -837,7 +887,7 @@ test('README and docs mention the real entry points', () => {
     assert.ok(readme.includes(file), `README does not mention ${file}`);
   }
   assert.ok(/manifest/i.test(readme), 'README must mention the manifest');
-  assert.ok(readme.includes('src/studio/'), 'README must point at the Studio source');
+  assert.ok(readme.includes('packages/studio/'), 'README must point at the Studio source');
 
   // The docs must name a working command, not a specific spelling of it.
   assert.ok(
@@ -875,4 +925,1149 @@ test('html-exporter --sample writes a file that can be opened directly', () => {
   assert.ok(existsSync(path));
   assert.ok(readFileSync(path, 'utf8').includes('clickdemo-data'));
   assert.ok(clamp(1.2, 0, 1) === 1);
+});
+
+/* ------------------------- production regressions ------------------------- */
+
+test('normalizeRegion preserves solid, blur and pixelate modes and updateRegion switches modes', () => {
+  assert.equal(normalizeRegion({ x: 0.1, y: 0.1, w: 0.2, h: 0.2, mode: 'solid' }).mode, 'solid');
+  assert.equal(normalizeRegion({ x: 0.1, y: 0.1, w: 0.2, h: 0.2, mode: 'blur' }).mode, 'blur');
+  assert.equal(normalizeRegion({ x: 0.1, y: 0.1, w: 0.2, h: 0.2, mode: 'pixelate' }).mode, 'pixelate');
+  assert.equal(normalizeRegion({ x: 0.1, y: 0.1, w: 0.2, h: 0.2, mode: 'unknown' }).mode, 'pixelate');
+
+  let session = createSession({ steps: [{ x: 100, y: 100, regions: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.1, mode: 'solid' }] }] });
+  const stepId = session.steps[0].id;
+  assert.equal(session.steps[0].regions[0].mode, 'solid');
+  session = updateRegion(session, stepId, 0, { mode: 'blur' }).session;
+  assert.equal(session.steps[0].regions[0].mode, 'blur');
+});
+
+test('moveStepTo and duplicateStep preserve step order and respect MAX_STEPS', () => {
+  let session = createSession({
+    steps: [
+      { x: 10, y: 10, label: 'A', kind: 'navigate', holdMs: 2500 },
+      { x: 20, y: 20, label: 'B', kind: 'input' },
+      { x: 30, y: 30, label: 'C', kind: 'submit' },
+    ],
+  });
+  assert.equal(session.steps[0].kind, 'navigate');
+  assert.equal(session.steps[0].holdMs, 2500);
+
+  session = moveStepTo(session, 2, 0).session;
+  assert.deepEqual(session.steps.map((s) => s.label), ['C', 'A', 'B']);
+
+  const dup = duplicateStep(session, session.steps[1].id);
+  assert.equal(dup.duplicated, true);
+  assert.equal(dup.session.steps.length, 4);
+  assert.equal(dup.session.steps[2].label, 'A (copy)');
+  assert.notEqual(dup.session.steps[1].id, dup.session.steps[2].id);
+});
+
+test('reconcileRegionsToFrame adjusts vertical coordinates before capture-time redaction', () => {
+  const adjusted = reconcileRegionsToFrame(
+    [{ x: 0.2, y: 0.4, w: 0.3, h: 0.05, mode: 'blur', source: 'auto' }],
+    { width: 1200, height: 800 },
+    { width: 2400, height: 1568 },
+  );
+  assert.equal(adjusted.length, 1);
+  assert.ok(adjusted[0].y > 0.4, 'region y must scale down to captured height');
+  assert.ok(adjusted[0].y + adjusted[0].h <= 1.000001);
+});
+
+test('mergeRegions merges transitive overlaps and clamps boxes inside 0..1', () => {
+  const merged = mergeRegions(
+    [
+      { x: 0.0, y: 0.0, w: 0.2, h: 0.1, mode: 'blur' },
+      { x: 0.3, y: 0.0, w: 0.2, h: 0.1, mode: 'blur' },
+      { x: 0.15, y: 0.02, w: 0.2, h: 0.1, mode: 'blur' }, // bridges box 1 and box 2
+      { x: 0.95, y: 0.95, w: 0.1, h: 0.1, mode: 'solid' }, // near bottom-right corner
+    ],
+    0.01,
+  );
+  assert.equal(merged.length, 2);
+  for (const box of merged) {
+    assert.ok(box.x >= 0 && box.y >= 0);
+    assert.ok(box.x + box.w <= 1.000001, `box x+w exceeded 1: ${box.x + box.w}`);
+    assert.ok(box.y + box.h <= 1.000001, `box y+h exceeded 1: ${box.y + box.h}`);
+  }
+});
+
+test('projectPoint maps image coordinates into zoomed stage coordinates', () => {
+  const cam = computeCamera(0.25, 0.25, 2);
+  const p = projectPoint({ x: 0.25, y: 0.25 }, cam);
+  assert.equal(p.x, 0.5);
+  assert.equal(p.y, 0.5);
+
+  const tl = computeCamera(0.1, 0.1, 2);
+  const pTl = projectPoint({ x: 0.1, y: 0.1 }, tl);
+  assert.equal(pTl.x, 0.2);
+  assert.equal(pTl.y, 0.2);
+
+  // buildTimeline honors per-session motion curve and per-step holdMs.
+  const session = createSession({
+    motion: 'spring',
+    steps: [{ x: 100, y: 100, holdMs: 3100 }],
+  });
+  const tl2 = buildTimeline(session);
+  assert.equal(tl2.easing, 'spring');
+  assert.equal(tl2.scenes[0].holdMs, 3100);
+});
+
+test('deleteFrame removes individual frames and parseImportedBundle restores frames with fresh IDs', async () => {
+  resetMemoryBackend();
+  const session = createSession({
+    title: 'Bundle Test',
+    steps: [
+      { x: 100, y: 100, label: 'One' },
+      { x: 200, y: 200, label: 'Two' },
+    ],
+  });
+  await saveSession(session);
+  const f1 = await saveFrame({ sessionId: session.id, stepId: session.steps[0].id, dataUrl: 'data:image/webp;base64,AAAA', width: 10, height: 10 });
+  await saveFrame({ sessionId: session.id, stepId: session.steps[1].id, dataUrl: 'data:image/webp;base64,BBBB', width: 10, height: 10 });
+
+  await deleteFrame(f1);
+  const remaining = await loadSessionFrames(session.id);
+  assert.equal(remaining.size, 1);
+  assert.ok(remaining.has(session.steps[1].id));
+
+  const bundleText = exportSessionJson(session, { frames: { [session.steps[0].id]: 'data:image/webp;base64,CCCC' } });
+  const parsed = parseImportedBundle(JSON.parse(bundleText));
+  assert.notEqual(parsed.session.id, session.id);
+  assert.equal(parsed.session.steps.length, 2);
+  assert.equal(parsed.frames[parsed.session.steps[0].id], 'data:image/webp;base64,CCCC');
+});
+
+test('html exporter renders interactive hotspot, step notes, camera projection and watermark-free option', () => {
+  const session = createSession({
+    title: 'Hotspot Demo',
+    steps: [
+      { x: 200, y: 150, label: 'Click billing', note: 'Contact owner@acme.dev for access', viewport: { width: 1280, height: 800 }, scale: 1.8 },
+      { x: 900, y: 500, label: 'Save', viewport: { width: 1280, height: 800 }, scale: 1.5 },
+    ],
+  });
+  const html = exportInteractiveHtml(session, { watermark: false });
+  assert.ok(html.includes('data-cd="hotspot"'), 'must render clickable hotspot button');
+  assert.ok(html.includes('data-cd="fullscreen"'), 'must render fullscreen toggle');
+  assert.ok(html.includes('placeProjected'), 'player runtime must project cursor/hotspot through camera');
+  assert.ok(!html.includes('<div class="cd-foot">'), 'watermark: false must omit the footer element');
+  assert.ok(!html.includes('Made with'), 'watermark: false must omit the footer credit');
+  assert.ok(!html.includes('owner@acme.dev'), 'step note PII must be redacted');
+  const payload = JSON.parse(html.split('id="clickdemo-data">')[1].split('</script>')[0]);
+  assert.ok(payload.scenes[0].note.includes('[EMAIL]'));
+});
+
+test('MP4 muxer writes tkhd duration in mvhd millisecond timescale (not microseconds)', () => {
+  const avcC = Uint8Array.from([1, 0x42, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 0x42, 0, 0x1f, 1, 0, 4, 0x68, 0xce, 0x3c, 0x80]);
+  // 30 frames at 33,333 us = ~1,000,000 us = 1,000 ms
+  const samples = Array.from({ length: 30 }, (_, i) => ({
+    data: Uint8Array.from([1, 2, 3, 4]),
+    isKey: i === 0,
+    durationUs: 33333,
+  }));
+  const bytes = muxMp4({ width: 640, height: 360, fps: 30, avcC, samples });
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  // Locate mvhd and tkhd boxes inside bytes and compare their duration fields.
+  const findBox = (fourcc) => {
+    for (let i = 0; i <= bytes.length - 8; i += 1) {
+      if (String.fromCharCode(bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]) === fourcc) return i;
+    }
+    return -1;
+  };
+  const mvhdAt = findBox('mvhd');
+  const tkhdAt = findBox('tkhd');
+  assert.ok(mvhdAt > 0 && tkhdAt > 0);
+  // mvhd v0: header(8) + ver/flags(4) + creation(4) + mod(4) + timescale(4) + duration(4)
+  const mvhdTimescale = view.getUint32(mvhdAt + 20);
+  const mvhdDuration = view.getUint32(mvhdAt + 24);
+  // tkhd v0: header(8) + ver/flags(4) + creation(4) + mod(4) + trackId(4) + reserved(4) + duration(4)
+  const tkhdDuration = view.getUint32(tkhdAt + 28);
+  assert.equal(mvhdTimescale, 1000);
+  assert.equal(tkhdDuration, mvhdDuration, 'tkhd duration must match mvhd millisecond timescale');
+  assert.ok(tkhdDuration >= 990 && tkhdDuration <= 1010, `expected ~1000ms, got ${tkhdDuration}`);
+});
+
+test('GIF/MP4 presets and drawTimelineFrame camera projection & captions work cleanly', () => {
+  for (const key of ['compact', 'balanced', 'high']) {
+    assert.ok(GIF_PRESETS[key].width >= 320 && GIF_PRESETS[key].fps >= 8);
+    assert.ok(MP4_PRESETS[key].maxWidth >= 640 && MP4_PRESETS[key].fps >= 20);
+  }
+
+  const calls = [];
+  const ctx = new Proxy(
+    {},
+    {
+      get(_, prop) {
+        if (prop === 'canvas') return { width: 640, height: 400 };
+        if (prop === 'measureText') return (t) => ({ width: String(t).length * 7 });
+        return (...args) => calls.push([prop, ...args]);
+      },
+      set() {
+        return true;
+      },
+    },
+  );
+  // Step at (0.25, 0.25) zoomed 2x -> camera projects (0.25, 0.25) to exact center (0.5, 0.5) = (320, 200)
+  const session = createSession({
+    stageStyle: 'bleed',
+    steps: [{ x: 320, y: 200, viewport: { width: 1280, height: 800 }, scale: 2, label: 'Click billing' }],
+  });
+  const timeline = buildTimeline(session);
+  drawTimelineFrame(ctx, timeline, {}, timeline.scenes[0].durationMs + 100, 640, 400, { showLabels: true, stageStyle: 'bleed' });
+
+  // Cursor translate should land at projected center (320, 200), NOT raw (160, 100)!
+  const translates = calls.filter(([name]) => name === 'translate');
+  assert.ok(
+    translates.some(([, x, y]) => Math.abs(x - 320) < 1 && Math.abs(y - 200) < 1),
+    `expected cursor translate at projected center (320, 200), got ${JSON.stringify(translates)}`,
+  );
+  // Caption overlay should draw the step label.
+  const texts = calls.filter(([name]) => name === 'fillText').map(([, t]) => t);
+  assert.ok(texts.includes('Click billing'), 'showLabels should render step caption');
+});
+
+test('suggestScaleForStep, 3-phase cursor gestures, and clear zoom-in / pull-out choreography', () => {
+  const vp = { width: 1280, height: 800 };
+  const smallBtn = suggestScaleForStep({ kind: 'submit', rect: { left: 100, top: 100, width: 90, height: 32 } }, vp);
+  const medInput = suggestScaleForStep({ kind: 'input', rect: { left: 200, top: 200, width: 640, height: 44 } }, vp);
+  const bigPanel = suggestScaleForStep({ kind: 'click', rect: { left: 0, top: 0, width: 1100, height: 500 } }, vp);
+  const resultStep = suggestScaleForStep({ kind: 'result', rect: { left: 100, top: 100, width: 80, height: 30 } }, vp);
+
+  assert.ok(smallBtn >= 1.75 && smallBtn <= 2.15, `expected small button 1.75-2.15x, got ${smallBtn}`);
+  assert.ok(medInput >= 1.35 && medInput <= 1.65, `expected wide input 1.35-1.65x, got ${medInput}`);
+  assert.equal(bigPanel, 1, 'giant panel should stay at 1.0x overview');
+  assert.equal(resultStep, 1, 'result step should stay at 1.0x overview');
+
+  assert.deepEqual(cursorGesturesForStep('input'), { move: 'arrow', hover: 'hover-text', click: 'click-text' });
+  assert.deepEqual(cursorGesturesForStep('submit'), { move: 'arrow', hover: 'hover-hand', click: 'click-hand' });
+  assert.deepEqual(cursorGesturesForStep('result'), { move: 'none', hover: 'none', click: 'none' });
+  assert.equal(cursorKindForStep('input'), 'text');
+  assert.equal(cursorKindForStep('submit'), 'pointer');
+  assert.equal(cursorKindForStep('result'), 'none');
+
+  const session = createSession({
+    steps: [
+      { kind: 'input', pageUrl: 'https://a.test/form', x: 300, y: 200, rect: { left: 220, top: 180, width: 320, height: 40 }, viewport: vp, scale: 1.7, durationMs: 1100, holdMs: 1400, label: 'Email' },
+      { kind: 'submit', pageUrl: 'https://a.test/confirm', x: 1050, y: 650, rect: { left: 980, top: 630, width: 140, height: 40 }, viewport: vp, scale: 1.85, durationMs: 1100, holdMs: 1400, label: 'Confirm' },
+      { kind: 'click', pageUrl: 'https://a.test/confirm', x: 640, y: 400, rect: { left: 40, top: 40, width: 1100, height: 500 }, viewport: vp, zoomEnabled: false, scale: 1.0, durationMs: 900, holdMs: 1200, label: 'Overview click' },
+      { kind: 'result', pageUrl: 'https://a.test/done', x: 640, y: 400, viewport: vp, scale: 1.0, durationMs: 600, label: 'Done' },
+    ],
+  });
+  const timeline = buildTimeline(session);
+  assert.equal(timeline.scenes[0].transition, 'focus');
+  assert.equal(timeline.scenes[1].transition, 'focus');
+  assert.equal(timeline.scenes[2].transition, 'overview');
+  assert.equal(timeline.scenes[3].transition, 'result');
+
+  // Phase 1 (move, t = 0.2): 1.0x overview + arrow cursor gliding toward target
+  const s0Move = sampleTimelineState(timeline, 1100 * 0.2);
+  assert.equal(s0Move.camera.scale, 1);
+  assert.equal(s0Move.cursorPhase, 'move');
+  assert.equal(s0Move.cursorGesture, 'arrow');
+
+  // Phase 2 (hover, t = 0.50): switched visibly to hover-text I-beam while still in overview before zoom kicks in
+  const s0Hover = sampleTimelineState(timeline, 1100 * 0.50);
+  assert.equal(s0Hover.camera.scale, 1);
+  assert.equal(s0Hover.cursorPhase, 'hover');
+  assert.equal(s0Hover.cursorGesture, 'hover-text');
+  assert.ok(s0Hover.targetHighlightAlpha > 0.3, 'target box should illuminate during hover beat');
+
+  // Phase 3 (push-in zoom, t = 0.72): camera smoothly zooms in toward 1.7x
+  const s0Zoom = sampleTimelineState(timeline, 1100 * 0.72);
+  assert.ok(s0Zoom.camera.scale > 1.3 && s0Zoom.camera.scale < 1.7, `expected mid-zoom scale, got ${s0Zoom.camera.scale}`);
+
+  // Phase 4 (click press, t = 0.85): zoomed in + click-text gesture + press compression + ripples
+  const s1Start = timeline.scenes[1].startMs;
+  const s1Dur = timeline.scenes[1].durationMs;
+  const s1Press = sampleTimelineState(timeline, s1Start + s1Dur * 0.85);
+  assert.equal(s1Press.camera.scale, 1.85);
+  assert.equal(s1Press.cursorPhase, 'click');
+  assert.equal(s1Press.cursorGesture, 'click-hand');
+  assert.ok(s1Press.cursorScale < 0.88, `expected press compression < 0.88, got ${s1Press.cursorScale}`);
+  const s1Ripple = sampleTimelineState(timeline, s1Start + s1Dur * 0.94);
+  assert.ok(s1Ripple.rippleInner >= 0 && s1Ripple.rippleOuter >= 0, 'both inner and outer ripples should fire');
+
+  // Phase 5 (pull-back at end of hold before next step): smoothly returns to 1.0x overview!
+  const s1PullOut = sampleTimelineState(timeline, s1Start + s1Dur + 1400 * 0.98);
+  assert.ok(s1PullOut.camera.scale <= 1.05, `expected smooth pull-back to ~1.0x before next step, got ${s1PullOut.camera.scale}`);
+
+  // Result scene hides cursor/hotspot and settles at 1.0x overview.
+  const s3End = sampleTimelineState(timeline, timeline.scenes[3].startMs + 600);
+  assert.equal(s3End.showCursor, false);
+  assert.equal(s3End.hotspotVisible, false);
+  assert.equal(s3End.camera.scale, 1);
+
+  // HTML exporter ships 5-pose cursors + unified target hit box (NO circular .cd-hotspot ring!)
+  const htmlEn = exportInteractiveHtml(session, { lang: 'en' });
+  assert.ok(htmlEn.includes('<html lang="en">'));
+  assert.ok(htmlEn.includes('cd-stage-shell is-framed'));
+  assert.ok(htmlEn.includes('cd-target-hit'));
+  assert.ok(!htmlEn.includes('class="cd-hotspot"'), 'circular hotspot ring must be removed');
+  assert.ok(htmlEn.includes('cd-ripple-outer'));
+  assert.ok(htmlEn.includes('cd-cur-arrow'));
+  assert.ok(htmlEn.includes('cd-cur-hover-hand'));
+  assert.ok(htmlEn.includes('cd-cur-click-hand'));
+  assert.ok(htmlEn.includes('cd-cur-hover-text'));
+  assert.ok(htmlEn.includes('cd-cur-click-text'));
+  assert.ok(htmlEn.includes('data-cd="sound"'));
+
+  // Bilingual Chinese export works end-to-end
+  const htmlZh = exportInteractiveHtml(session, { lang: 'zh' });
+  assert.ok(htmlZh.includes('<html lang="zh-CN">'));
+  assert.ok(htmlZh.includes('上一步') && htmlZh.includes('播放') && htmlZh.includes('下一步'));
+});
+
+test('i18n dictionary keeps en and zh keys in sync and interpolates placeholders', () => {
+  const enKeys = Object.keys(MESSAGES.en).sort();
+  const zhKeys = Object.keys(MESSAGES.zh).sort();
+  assert.deepEqual(zhKeys, enKeys, 'zh and en dictionaries must have identical keys');
+  assert.equal(detectLang('zh'), 'zh');
+  assert.equal(detectLang('en'), 'en');
+  assert.equal(t('en', 'stepsCount', { n: 1, s: pluralS(1) }), '1 step');
+  assert.equal(t('en', 'stepsCount', { n: 3, s: pluralS(3) }), '3 steps');
+  assert.equal(t('zh', 'stepsCount', { n: 3, s: pluralS(3) }), '3 步');
+});
+
+test('AI Director protocol extracts compact script, applies fenced JSON patch, and renders visual suite', () => {
+  assert.ok(BACKDROP_PRESETS.aurora && BACKDROP_PRESETS.sunset && BACKDROP_PRESETS.pearl);
+  const session = createSession({
+    title: 'Raw Demo',
+    siteUrl: 'https://app.acme.dev/billing',
+    steps: [
+      { id: 'step_a', kind: 'input', x: 320, y: 240, rect: { left: 200, top: 220, width: 320, height: 42 }, label: 'Click input', regions: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.05, mode: 'blur' }] },
+      { id: 'step_b', kind: 'submit', x: 400, y: 420, rect: { left: 320, top: 400, width: 160, height: 44 }, label: 'Submit' },
+    ],
+  });
+
+  const compact = extractCompactScript(session);
+  assert.equal(compact.steps.length, 2);
+  assert.equal(compact.steps[0].index, 1);
+  assert.equal(compact.steps[0].regions, undefined, 'compact script must strip heavy redaction/frame blobs');
+
+  const promptZh = buildAiDirectorPrompt(session, { lang: 'zh', goal: 'Product Hunt 发布宣传' });
+  assert.ok(promptZh.includes('Product Hunt 发布宣传') && promptZh.includes('step_a'));
+
+  const aiResponse = [
+    'Here is your director script:',
+    '```json',
+    JSON.stringify({
+      title: 'Acme Billing — 30 秒发布演示',
+      motion: 'spring',
+      director: {
+        backdrop: { preset: 'sunset', windowChrome: true, windowTitle: 'app.acme.dev' },
+        spotlight: { enabled: true, dimOpacity: 0.45 },
+        callout: { style: 'floating' },
+        intro: { enabled: true, badge: 'NEW', title: '30 秒搞定团队计费', subtitle: '100% 本地零后端' },
+        outro: { enabled: true, title: '立即试用', subtitle: '完全免费开源', ctaLabel: '访问主页', ctaUrl: 'https://acme.dev' },
+      },
+      steps: [
+        { index: 1, id: 'step_a', label: '自动脱敏输入', calloutTitle: '隐私像素级打码', calloutBody: '邮箱与密钥绝不离开浏览器', scale: 1.75, holdMs: 1800 },
+        { index: 2, label: '一键发出邀请', calloutTitle: '即刻生效', calloutBody: '团队成员立刻获得计费权限', scale: 1.9 },
+      ],
+    }),
+    '```',
+  ].join('\n');
+
+  const applied = applyDirectorPatch(session, aiResponse);
+  assert.equal(applied.ok, true);
+  assert.equal(applied.summary.stepsUpdated, 2);
+  assert.equal(applied.summary.backdrop, 'sunset');
+  assert.equal(applied.session.title, 'Acme Billing — 30 秒发布演示');
+  assert.equal(applied.session.motion, 'spring');
+  assert.equal(applied.session.director.intro.enabled, true);
+  assert.equal(applied.session.director.outro.ctaUrl, 'https://acme.dev');
+  assert.equal(applied.session.steps[0].calloutTitle, '隐私像素级打码');
+  assert.equal(applied.session.steps[0].regions.length, 1, 'patch must preserve existing redaction regions');
+  assert.equal(applied.session.steps[1].calloutTitle, '即刻生效');
+
+  // Unsafe javascript: CTA URL is stripped by normalizeDirector.
+  const unsafeDir = normalizeDirector({ outro: { enabled: true, title: 'Hi', ctaUrl: 'javascript:alert(1)' } });
+  assert.equal(unsafeDir.outro.ctaUrl, '');
+
+  // Invalid JSON returns structured error cleanly.
+  const bad = applyDirectorPatch(session, 'not json at all');
+  assert.equal(bad.ok, false);
+
+  // Exported HTML includes wallpaper, macOS chrome, spotlight, floating callout, and intro/outro cards.
+  const html = exportInteractiveHtml(applied.session, { lang: 'zh' });
+  assert.ok(html.includes('cd-chrome') && html.includes('cd-dots'));
+  assert.ok(html.includes('cd-callout') && html.includes('隐私像素级打码'));
+  assert.ok(html.includes('cd-card-intro') && html.includes('30 秒搞定团队计费'));
+  assert.ok(html.includes('cd-card-outro') && html.includes('https://acme.dev'));
+  assert.ok(html.includes('--cd-spot-dim:0.45'));
+});
+
+test('Agent CLI (scripts/director.mjs) inspects, applies patch, and exports HTML end-to-end', () => {
+  const dir = resolve(tmpdir(), `clickdemo-cli-${Date.now()}`);
+  mkdirSync(dir, { recursive: true });
+  const bundlePath = resolve(dir, 'demo.clickdemo.json');
+  const patchPath = resolve(dir, 'patch.json');
+  const outBundlePath = resolve(dir, 'edited.clickdemo.json');
+  const outHtmlPath = resolve(dir, 'demo.html');
+
+  const session = createSession({
+    title: 'CLI Demo',
+    steps: [{ id: 's1', kind: 'submit', x: 300, y: 200, rect: { left: 240, top: 180, width: 140, height: 40 }, label: 'Click Go' }],
+  });
+  writeFileSync(bundlePath, JSON.stringify({ format: 'clickdemo-bundle', version: 1, session, frames: {} }), 'utf8');
+  writeFileSync(
+    patchPath,
+    JSON.stringify({
+      title: 'CLI Polished Demo',
+      director: { backdrop: { preset: 'ocean', windowChrome: true }, intro: { enabled: true, title: 'Welcome' } },
+      steps: [{ id: 's1', calloutTitle: 'Fast launch', calloutBody: 'One click deploy.' }],
+    }),
+    'utf8',
+  );
+
+  const cliPath = resolve(dirname(fileURLToPath(import.meta.url)), '../scripts/director.mjs');
+  const inspected = JSON.parse(execFileSync(process.execPath, [cliPath, 'inspect', bundlePath], { encoding: 'utf8' }));
+  assert.equal(inspected.steps[0].id, 's1');
+
+  const applied = JSON.parse(
+    execFileSync(process.execPath, [cliPath, 'apply', bundlePath, patchPath, '--out', outBundlePath, '--html', outHtmlPath, '--lang', 'en'], {
+      encoding: 'utf8',
+    }),
+  );
+  assert.equal(applied.ok, true);
+  assert.equal(applied.summary.backdrop, 'ocean');
+  assert.ok(existsSync(outBundlePath) && existsSync(outHtmlPath));
+  const rendered = readFileSync(outHtmlPath, 'utf8');
+  assert.ok(rendered.includes('CLI Polished Demo') && rendered.includes('Fast launch') && rendered.includes('Welcome'));
+});
+
+test('custom cursor styles, motion speed templates, and full caption/callout styling render everywhere', () => {
+  assert.equal(Object.keys(CURSOR_PRESETS).length, 5);
+  assert.equal(Object.keys(MOTION_PRESETS).length, 5);
+
+  const session = createSession({
+    title: 'Styled Demo',
+    director: {
+      cursor: { preset: 'minimal-dot', size: 1.4, clickColor: '#a855f7', ripple: 'pulse' },
+      pacing: { preset: 'punchy-social', speed: 1.5 },
+      caption: { position: 'top-center', fontSize: 22, fontWeight: 700, textColor: '#ffffff', bgColor: '#1e1b4b', bgOpacity: 0.9, radius: 16 },
+      callout: { style: 'both', placement: 'right', theme: 'light-frosted', fontSize: 15, accentColor: '#ec4899' },
+    },
+    steps: [
+      { id: 'st1', kind: 'submit', x: 320, y: 240, rect: { left: 240, top: 220, width: 160, height: 42 }, label: 'Ship faster', calloutTitle: 'Instant deploy', calloutBody: 'Zero config needed.' },
+    ],
+  });
+
+  const cur = resolveCursorStyle(session.director);
+  assert.equal(cur.shape, 'dot');
+  assert.equal(cur.size, 1.4);
+  assert.equal(cur.clickColor, '#a855f7');
+  assert.equal(cur.ripple, 'pulse');
+
+  const pacing = resolveMotionPacing(session.director);
+  assert.equal(pacing.presetId, 'punchy-social');
+  assert.ok(pacing.durationMs <= 420, `expected fast punchy-social @ 1.5x <= 420ms, got ${pacing.durationMs}`);
+
+  const timeline = buildTimeline(session);
+  assert.equal(timeline.scenes[0].durationMs, pacing.durationMs);
+
+  const html = exportInteractiveHtml(session, { lang: 'zh' });
+  assert.ok(html.includes('data-shape="dot"'));
+  assert.ok(html.includes('--cd-cur-size:1.4'));
+  assert.ok(html.includes('--cd-cur-click:#a855f7'));
+  assert.ok(html.includes('data-pos="top-center"'));
+  assert.ok(html.includes('--cd-cap-fs:22px'));
+  assert.ok(html.includes('--cd-callout-accent:#ec4899'));
+});
+
+test('MCP server (mcp/server.mjs) handles stdio JSON-RPC 2.0, multimodal vision, style edits, HTML and Remotion export', async () => {
+  const dir = resolve(tmpdir(), `clickdemo-mcp-${Date.now()}`);
+  mkdirSync(dir, { recursive: true });
+  const bundlePath = resolve(dir, 'sample.clickdemo.json');
+  const outHtmlPath = resolve(dir, 'out.html');
+  const remotionDir = resolve(dir, 'remotion');
+
+  // Minimal valid 1x1 PNG data URL for real multimodal vision & frame unpacking tests.
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const session = createSession({
+    title: 'MCP Test Demo',
+    steps: [
+      { id: 'step_1', kind: 'submit', x: 300, y: 200, rect: { left: 240, top: 180, width: 140, height: 42 }, label: 'Click Launch' },
+      { id: 'step_2', kind: 'result', x: 640, y: 400, label: 'All done' },
+    ],
+  });
+  writeFileSync(bundlePath, JSON.stringify({ format: 'clickdemo-bundle', version: 1, session, frames: { step_1: tinyPng } }), 'utf8');
+
+  const serverPath = resolve(dirname(fileURLToPath(import.meta.url)), '../mcp/server.mjs');
+  const child = spawn(process.execPath, [serverPath, '--dir', dir], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+  let buf = '';
+  const pending = new Map();
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const resolver = pending.get(msg.id);
+      if (resolver) {
+        pending.delete(msg.id);
+        resolver(msg);
+      }
+    }
+  });
+
+  let nextId = 1;
+  const rpc = (method, params = {}) =>
+    new Promise((resolveMsg, rejectMsg) => {
+      const id = nextId++;
+      const timer = setTimeout(() => rejectMsg(new Error(`MCP timeout for ${method}`)), 5000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolveMsg(msg);
+      });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+
+  try {
+    const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } });
+    assert.equal(init.result.serverInfo.name, 'clickdemo-mcp');
+
+    const listed = await rpc('tools/list');
+    assert.equal(listed.result.tools.length, 15);
+
+    const projects = await rpc('tools/call', { name: 'list_projects', arguments: {} });
+    const parsedProjects = JSON.parse(projects.result.content[0].text);
+    assert.equal(parsedProjects.projects.length, 1);
+
+    // Multimodal vision tool returns both text metadata AND image block!
+    const shot = await rpc('tools/call', { name: 'get_step_screenshot', arguments: { projectPath: 'sample.clickdemo.json', stepIndex: 1 } });
+    assert.equal(shot.result.content.length, 2);
+    assert.equal(shot.result.content[1].type, 'image');
+    assert.equal(shot.result.content[1].mimeType, 'image/png');
+
+    await rpc('tools/call', { name: 'set_cursor_style', arguments: { projectPath: 'sample.clickdemo.json', preset: 'neon-cyan', size: 1.35, clickColor: '#f43f5e' } });
+    await rpc('tools/call', { name: 'set_motion_preset', arguments: { projectPath: 'sample.clickdemo.json', preset: 'snappy-saas', speed: 1.3 } });
+    await rpc('tools/call', { name: 'set_caption_style', arguments: { projectPath: 'sample.clickdemo.json', position: 'top-center', fontSize: 20, fontWeight: 700 } });
+    await rpc('tools/call', { name: 'set_callout_style', arguments: { projectPath: 'sample.clickdemo.json', style: 'both', placement: 'top', theme: 'light-frosted' } });
+    await rpc('tools/call', { name: 'update_step', arguments: { projectPath: 'sample.clickdemo.json', stepIndex: 1, calloutTitle: 'AI Styled', calloutBody: 'Edited via MCP.' } });
+
+    const htmlRes = await rpc('tools/call', { name: 'export_html', arguments: { projectPath: 'sample.clickdemo.json', outputPath: outHtmlPath, lang: 'zh' } });
+    assert.equal(JSON.parse(htmlRes.result.content[0].text).ok, true);
+    const html = readFileSync(outHtmlPath, 'utf8');
+    assert.ok(html.includes('--cd-cur-size:1.35') && html.includes('--cd-cur-click:#f43f5e'));
+    assert.ok(html.includes('data-pos="top-center"') && html.includes('--cd-cap-fs:20px'));
+    assert.ok(html.includes('AI Styled'));
+
+    const remotionRes = await rpc('tools/call', { name: 'export_remotion_assets', arguments: { projectPath: 'sample.clickdemo.json', outputDir: remotionDir } });
+    const remotionOut = JSON.parse(remotionRes.result.content[0].text);
+    assert.equal(remotionOut.exportedFrames, 1);
+    assert.ok(existsSync(resolve(remotionDir, 'frames/step-01.png')));
+    assert.ok(existsSync(resolve(remotionDir, 'timeline.json')));
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
+});
+
+/* -------------------------- M1: Monorepo & Schema v3 ---------------------- */
+
+test('schema v3 normalizes desktop metadata, keystroke bubbles, annotations, and preserves v2 compatibility', () => {
+  assert.equal(SESSION_SCHEMA_VERSION, 3);
+  assert.deepEqual(ANNOTATION_TYPES, ['rect', 'arrow', 'badge', 'highlight']);
+  assert.deepEqual(CAPTURE_MODES, ['window', 'region', 'display']);
+  assert.deepEqual(OCR_STATUSES, ['pending', 'done', 'skipped']);
+
+  // v2 session migrates cleanly without losing existing fields.
+  const v2 = sanitizeImportedSession({
+    schema: 2,
+    title: 'Legacy v2 demo',
+    steps: [{ id: 's1', kind: 'click', x: 100, y: 200, viewport: { width: 1000, height: 800 }, label: 'Old step' }],
+  });
+  assert.equal(v2.schema, 3);
+  assert.equal(v2.steps[0].desktop, null);
+  assert.equal(v2.steps[0].keystroke, null);
+  assert.deepEqual(v2.steps[0].annotations, []);
+  assert.equal(v2.steps[0].ocrStatus, 'skipped');
+
+  // Desktop meta + keystroke + annotations normalization & clamping.
+  assert.equal(normalizeDesktopMeta({}), null);
+  assert.equal(normalizeKeystroke({ keys: [] }), null);
+
+  const arrow = normalizeAnnotation({ type: 'arrow', x1: -0.5, y1: 0.2, x2: 1.5, y2: 0.8, color: 'not-hex', strokeWidth: 99 });
+  assert.equal(arrow.type, 'arrow');
+  assert.equal(arrow.x1, 0);
+  assert.equal(arrow.x2, 1);
+  assert.equal(arrow.color, '#ef4444');
+  assert.equal(arrow.strokeWidth, 12);
+
+  const badge = normalizeAnnotation({ type: 'badge', x: 0.4, y: 0.6, number: 150, color: '#38BDF8' });
+  assert.equal(badge.number, 99);
+  assert.equal(badge.color, '#38bdf8');
+
+  let session = createSession({
+    title: 'Desktop Tutorial',
+    steps: [
+      {
+        id: 'step_desk',
+        kind: 'shortcut',
+        x: 640,
+        y: 320,
+        desktop: {
+          appName: 'Code.exe',
+          windowTitle: 'settings.json - alice@acme.dev',
+          controlName: 'Run Task',
+          controlType: 'Button',
+          captureMode: 'window',
+        },
+        keystroke: { keys: ['Ctrl', 'Shift', 'P'] },
+        ocrStatus: 'done',
+      },
+    ],
+  });
+  assert.equal(session.steps[0].desktop.appName, 'Code.exe');
+  assert.equal(session.steps[0].desktop.captureMode, 'window');
+  assert.equal(session.steps[0].keystroke.display, 'Ctrl + Shift + P');
+  assert.equal(session.steps[0].ocrStatus, 'done');
+
+  // Annotation CRUD + duplicateStep deep copy.
+  const added = addAnnotation(session, 'step_desk', { type: 'rect', x: 0.1, y: 0.2, w: 0.3, h: 0.4, color: '#22c55e' });
+  assert.equal(added.added, true);
+  session = added.session;
+  const annId = added.annotation.id;
+  assert.equal(session.steps[0].annotations.length, 1);
+
+  const updated = updateAnnotation(session, 'step_desk', annId, { label: 'Target button', strokeWidth: 5 });
+  assert.equal(updated.updated, true);
+  session = updated.session;
+  assert.equal(session.steps[0].annotations[0].label, 'Target button');
+  assert.equal(session.steps[0].annotations[0].strokeWidth, 5);
+
+  const dup = duplicateStep(session, 'step_desk');
+  assert.equal(dup.duplicated, true);
+  assert.equal(dup.session.steps[1].annotations.length, 1);
+  assert.notEqual(dup.session.steps[1].annotations[0].id, annId);
+  assert.equal(dup.session.steps[1].desktop.appName, 'Code.exe');
+  assert.deepEqual(dup.session.steps[1].keystroke.keys, ['Ctrl', 'Shift', 'P']);
+
+  const removed = removeAnnotation(session, 'step_desk', annId);
+  assert.equal(removed.removed, true);
+  assert.equal(removed.session.steps[0].annotations.length, 0);
+
+  // extractCompactScript includes desktop (with PII scrubbed) and keystroke when present.
+  const compact = extractCompactScript(session);
+  assert.equal(compact.steps[0].desktop.appName, 'Code.exe');
+  assert.ok(!compact.steps[0].desktop.windowTitle.includes('alice@acme.dev'));
+  assert.equal(compact.steps[0].keystroke.display, 'Ctrl + Shift + P');
+});
+
+test('storage.js supports pluggable custom backend and clean reset', async () => {
+  setCustomBackend(null);
+  resetMemoryBackend();
+
+  assert.throws(() => setCustomBackend({}), /missing required method/i);
+
+  const custom = createMemoryBackend();
+  custom.kind = 'custom-test';
+  setCustomBackend(custom);
+  assert.equal(getCustomBackend(), custom);
+  assert.equal(getBackend(), custom);
+
+  const session = await saveSession({ id: 'sess_custom', title: 'Custom FS Session', steps: [{ id: 's1', x: 10, y: 10 }] });
+  assert.equal(session.id, 'sess_custom');
+  const listed = await listSessions();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].title, 'Custom FS Session');
+
+  setCustomBackend(null);
+  assert.equal(getCustomBackend(), null);
+  assert.notEqual(getBackend(), custom);
+});
+
+test('Studio PlatformAdapter standalone web backend handles full Studio message contract', async () => {
+  setCustomBackend(null);
+  setPlatformAdapter(null);
+  resetMemoryBackend();
+
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const adapter = createStandaloneWebAdapter();
+  setPlatformAdapter(adapter);
+  assert.equal(getPlatformAdapter(), adapter);
+  assert.equal(adapter.kind, 'web');
+
+  const ping = await adapter.send('PING');
+  assert.equal(ping.ok, true);
+
+  const settings = await adapter.send('SET_SETTINGS', { patch: { lang: 'zh' } });
+  assert.equal(settings.ok, true);
+  assert.equal(settings.settings.lang, 'zh');
+
+  const imported = await adapter.send('IMPORT_BUNDLE', {
+    bundle: {
+      session: {
+        title: 'Standalone Demo',
+        steps: [{ id: 'orig_1', x: 200, y: 150, label: 'Step 1' }],
+      },
+      frames: { orig_1: tinyPng },
+    },
+  });
+  assert.equal(imported.ok, true);
+  assert.equal(imported.frameCount, 1);
+  const sessionId = imported.session.id;
+
+  const listed = await adapter.send('LIST_SESSIONS');
+  assert.equal(listed.ok, true);
+  assert.equal(listed.sessions.length, 1);
+  assert.equal(listed.sessions[0].stepCount, 1);
+
+  const loaded = await adapter.send('GET_SESSION', { id: sessionId });
+  assert.equal(loaded.ok, true);
+  const framesRes = await adapter.send('GET_SESSION_FRAMES', { id: sessionId });
+  assert.equal(framesRes.ok, true);
+  assert.ok(framesRes.frames[loaded.session.steps[0].id].startsWith('data:image/png;base64,'));
+
+  const savedFrame = await adapter.send('SAVE_FRAME', {
+    sessionId,
+    stepId: loaded.session.steps[0].id,
+    dataUrl: tinyPng,
+    mime: 'image/png',
+    previousFrameId: loaded.session.steps[0].frameId,
+  });
+  assert.equal(savedFrame.ok, true);
+  assert.ok(savedFrame.frameId);
+
+  const rec = await adapter.startNewRecording();
+  assert.equal(rec.ok, false);
+  assert.equal(rec.status, 'unsupported');
+
+  const del = await adapter.send('DELETE_SESSION', { id: sessionId });
+  assert.equal(del.ok, true);
+  const afterList = await adapter.send('LIST_SESSIONS');
+  assert.equal(afterList.sessions.length, 0);
+
+  setPlatformAdapter(null);
+});
+
+test('MCP server reads and writes folder workspace projects (session.json + frames/)', async () => {
+  const workspaceDir = resolve(tmpdir(), `clickdemo-ws-${Date.now()}`);
+  const projectDir = resolve(workspaceDir, 'vs-code-debug-guide');
+  const framesDir = resolve(projectDir, 'frames');
+  mkdirSync(framesDir, { recursive: true });
+
+  const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const session = createSession({
+    title: 'VS Code Debug Guide',
+    steps: [
+      { id: 'step_a', kind: 'click', x: 320, y: 240, label: 'Click Run' },
+      { id: 'step_b', kind: 'result', x: 640, y: 400, label: 'Debugger attached' },
+    ],
+  });
+  writeFileSync(resolve(projectDir, 'session.json'), exportSessionJson(session), 'utf8');
+  writeFileSync(resolve(framesDir, 'step_a.png'), Buffer.from(tinyPngBase64, 'base64'));
+
+  const serverPath = resolve(ROOT, 'mcp/server.mjs');
+  const child = spawn(process.execPath, [serverPath, '--dir', workspaceDir], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+  let buf = '';
+  const pending = new Map();
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const resolver = pending.get(msg.id);
+      if (resolver) {
+        pending.delete(msg.id);
+        resolver(msg);
+      }
+    }
+  });
+
+  let nextId = 1;
+  const rpc = (method, params = {}) =>
+    new Promise((resolveMsg, rejectMsg) => {
+      const id = nextId++;
+      const timer = setTimeout(() => rejectMsg(new Error(`MCP timeout for ${method}`)), 5000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolveMsg(msg);
+      });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+
+  try {
+    await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } });
+
+    const listed = await rpc('tools/call', { name: 'list_projects', arguments: {} });
+    const listData = JSON.parse(listed.result.content[0].text);
+    assert.equal(listData.projects.length, 1);
+    assert.equal(listData.projects[0].format, 'folder');
+    assert.equal(listData.projects[0].hasFrames, true);
+    assert.equal(listData.projects[0].frameCount, 1);
+
+    const shot = await rpc('tools/call', { name: 'get_step_screenshot', arguments: { projectPath: 'vs-code-debug-guide', stepIndex: 1 } });
+    assert.equal(shot.result.content.length, 2);
+    assert.equal(shot.result.content[1].type, 'image');
+    assert.equal(shot.result.content[1].mimeType, 'image/png');
+
+    await rpc('tools/call', {
+      name: 'update_step',
+      arguments: { projectPath: 'vs-code-debug-guide', stepIndex: 1, label: 'Start debugger' },
+    });
+
+    const savedText = readFileSync(resolve(projectDir, 'session.json'), 'utf8');
+    const savedJson = JSON.parse(savedText);
+    assert.equal(savedJson.steps[0].label, 'Start debugger');
+    assert.ok(!savedText.includes('data:image'), 'folder workspace session.json must stay free of base64 frames');
+    assert.ok(existsSync(resolve(framesDir, 'step_a.png')));
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
+});
+
+test('scripts/build-ext.mjs assembles a complete loadable MV3 extension directory', () => {
+  const outDir = resolve(tmpdir(), `clickdemo-ext-build-${Date.now()}`);
+  const built = buildExtension({ outDir });
+  for (const rel of [
+    'manifest.json',
+    'src/core/model.js',
+    'src/studio/studio.html',
+    'src/studio/adapter.js',
+    'src/background/service-worker.js',
+    'src/content/recorder.js',
+    'src/popup/popup.html',
+    'assets/icons/icon-128.png',
+  ]) {
+    assert.ok(existsSync(resolve(built, rel)), `missing built extension file: ${rel}`);
+  }
+});
+
+/* ----------------------- M2: Desktop Tauri Bridge ------------------------- */
+
+test('Tauri adapter and storage backend handle full desktop IPC & workspace round-trip', async () => {
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const calls = [];
+  const sessions = new Map();
+  const frames = new Map();
+  const listeners = new Map();
+  let config = {
+    workspaceDir: 'C:\\Users\\demo\\Documents\\ClickDemo',
+    closeToTray: true,
+    autostart: false,
+    recordShortcut: 'Alt+Shift+R',
+    captureResultShortcut: 'Alt+Shift+S',
+  };
+  let studioSettings = { autoRedact: true, captureFrames: true, lang: 'en' };
+
+  const mockInvoke = async (cmd, args = {}) => {
+    calls.push({ cmd, args });
+    switch (cmd) {
+      case 'desktop_ping':
+        return { ok: true, desktop: true, config };
+      case 'desktop_get_config':
+        return { ok: true, config };
+      case 'desktop_set_config':
+        config = { ...config, ...(args.patch || {}) };
+        return { ok: true, config };
+      case 'workspace_get_settings':
+        return { ok: true, settings: studioSettings };
+      case 'workspace_set_settings':
+        studioSettings = { ...studioSettings, ...(args.patch || {}) };
+        return { ok: true, settings: studioSettings };
+      case 'workspace_save_session':
+        sessions.set(args.session.id, JSON.parse(JSON.stringify(args.session)));
+        return { ok: true, session: sessions.get(args.session.id) };
+      case 'workspace_get_session':
+        return sessions.has(args.id) ? { ok: true, session: sessions.get(args.id) } : { ok: false, reason: 'not_found' };
+      case 'workspace_list_sessions':
+        return {
+          ok: true,
+          sessions: [...sessions.values()].map((s) => ({
+            id: s.id,
+            title: s.title,
+            stepCount: (s.steps || []).length,
+            regionCount: 0,
+          })),
+        };
+      case 'workspace_delete_session':
+        sessions.delete(args.id);
+        frames.delete(args.id);
+        return { ok: true };
+      case 'workspace_save_frame': {
+        if (!frames.has(args.sessionId)) frames.set(args.sessionId, new Map());
+        frames.get(args.sessionId).set(args.stepId, args.dataUrl);
+        return { ok: true, frameId: args.stepId };
+      }
+      case 'workspace_get_session_frames': {
+        const map = frames.get(args.id) || new Map();
+        return { ok: true, frames: Object.fromEntries(map) };
+      }
+      case 'workspace_get_frame': {
+        for (const [sid, map] of frames.entries()) {
+          if (map.has(args.id)) {
+            return { ok: true, frame: { id: args.id, sessionId: sid, stepId: args.id, mime: 'image/png', dataUrl: map.get(args.id) } };
+          }
+        }
+        return { ok: false, reason: 'not_found' };
+      }
+      case 'workspace_delete_frame':
+        if (args.sessionId && frames.has(args.sessionId)) frames.get(args.sessionId).delete(args.stepId || args.id);
+        return { ok: true };
+      case 'workspace_delete_session_frames':
+        frames.delete(args.id);
+        return { ok: true };
+      case 'workspace_storage_usage':
+        return { ok: true, usage: { sessions: sessions.size, frames: frames.size, bytes: 128 } };
+      case 'workspace_clear':
+        sessions.clear();
+        frames.clear();
+        return { ok: true };
+      case 'desktop_save_file':
+        return { ok: true, path: `C:\\Exports\\${args.filename}`, bytesLength: args.base64.length };
+      case 'desktop_open_selector':
+        return { ok: true, status: 'selecting', mode: args.mode };
+      default:
+        return { ok: false, reason: 'unknown_cmd', cmd };
+    }
+  };
+
+  const mockListen = async (eventName, cb) => {
+    listeners.set(eventName, cb);
+    return () => listeners.delete(eventName);
+  };
+
+  const adapter = createTauriAdapter({ invoke: mockInvoke, listen: mockListen });
+  assert.equal(adapter.kind, 'desktop');
+  assert.equal(adapter.capabilities.hasLocalWorkspace, true);
+  assert.equal(adapter.capabilities.hasNativeFileDialog, true);
+
+  assert.equal((await adapter.send('PING')).desktop, true);
+  const imported = await adapter.send('IMPORT_BUNDLE', {
+    bundle: {
+      session: { title: 'Tauri Import', steps: [{ id: 's1', x: 100, y: 120, label: 'Click' }] },
+      frames: { s1: tinyPng },
+    },
+  });
+  assert.equal(imported.ok, true);
+  assert.equal(imported.frameCount, 1);
+
+  const listed = await adapter.send('LIST_SESSIONS');
+  assert.equal(listed.sessions.length, 1);
+
+  const cfgRes = await adapter.send('SET_DESKTOP_CONFIG', { patch: { closeToTray: false, recordShortcut: 'Ctrl+Shift+9' } });
+  assert.equal(cfgRes.ok, true);
+  assert.equal(cfgRes.config.closeToTray, false);
+  assert.equal(cfgRes.config.recordShortcut, 'Ctrl+Shift+9');
+
+  const savedFile = await adapter.saveFile('guide.html', '<h1>Hello</h1>', 'text/html');
+  assert.equal(savedFile.ok, true);
+  assert.ok(savedFile.path.endsWith('guide.html'));
+
+  const recStart = await adapter.startNewRecording({ mode: 'region' });
+  assert.equal(recStart.ok, true);
+  assert.equal(recStart.mode, 'region');
+
+  let hiddenFired = 0;
+  let completedSession = null;
+  let ocrUpdatedPayload = null;
+  const unsubRec = adapter.subscribeRecordingComplete((sid) => {
+    completedSession = sid;
+  });
+  const unsubDesk = adapter.subscribeDesktopEvents({
+    onWindowHidden: () => {
+      hiddenFired += 1;
+    },
+    onStepOcrUpdated: (payload) => {
+      ocrUpdatedPayload = payload;
+    },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  listeners.get('clickdemo://window-hidden')?.({ payload: null });
+  listeners.get('clickdemo://recording-complete')?.({ payload: { sessionId: 'sess_rec_1' } });
+  listeners.get('clickdemo://step-ocr-updated')?.({ payload: { sessionId: 'sess_rec_1', stepId: 's1', regionCount: 2 } });
+  assert.equal(hiddenFired, 1);
+  assert.equal(completedSession, 'sess_rec_1');
+  assert.equal(ocrUpdatedPayload?.regionCount, 2);
+  unsubRec();
+  unsubDesk();
+
+  // Verify TauriStorageBackend integrates with core storage.js setCustomBackend.
+  const backend = createTauriStorageBackend({ invoke: mockInvoke });
+  setCustomBackend(backend);
+  try {
+    const got = await backend.getSession(imported.session.id);
+    assert.equal(got.title, 'Tauri Import');
+    const sessionFrames = await backend.framesForSession(imported.session.id);
+    assert.equal(sessionFrames.length, 1);
+    assert.ok(sessionFrames[0].bytes instanceof Uint8Array);
+    const single = await backend.getFrame(imported.session.steps[0].id);
+    assert.equal(single.mime, 'image/png');
+    await backend.clear();
+    assert.equal((await backend.listSessions()).length, 0);
+  } finally {
+    setCustomBackend(null);
+  }
+});
+
+test('scripts/build-desktop-web.mjs builds self-contained dist-web payload and valid Windows ICO icons', () => {
+  execFileSync(process.execPath, [resolve(ROOT, 'scripts/make-icons.mjs')], { stdio: 'pipe' });
+  const icoBytes = readFileSync(resolve(ROOT, 'assets/icons/icon.ico'));
+  // ICO header: reserved=0 (00 00), type=1 (01 00), count=4 (04 00)
+  assert.equal(icoBytes.readUInt16LE(0), 0);
+  assert.equal(icoBytes.readUInt16LE(2), 1);
+  assert.equal(icoBytes.readUInt16LE(4), 4);
+  assert.ok(existsSync(resolve(ROOT, 'apps/desktop/src-tauri/icons/icon.ico')));
+
+  const outDir = resolve(tmpdir(), `clickdemo-desktop-web-${Date.now()}`);
+  const built = buildDesktopWeb({ outDir });
+  for (const rel of [
+    'index.html',
+    'core/model.js',
+    'core/storage.js',
+    'core/blog-exporter.js',
+    'studio/studio.html',
+    'studio/studio.js',
+    'studio/annotations.js',
+    'studio/blog-view.js',
+    'studio/adapter.js',
+    'bridge/boot.js',
+    'bridge/tauri-adapter.js',
+    'overlay/selector.html',
+    'overlay/selector.js',
+    'overlay/selector.css',
+    'overlay/hud.html',
+    'overlay/hud.js',
+    'overlay/hud.css',
+    'assets/icons/icon.ico',
+  ]) {
+    assert.ok(existsSync(resolve(built, rel)), `missing built desktop-web file: ${rel}`);
+  }
+  const patchedHtml = readFileSync(resolve(built, 'studio/studio.html'), 'utf8');
+  assert.ok(patchedHtml.includes('../bridge/boot.js'));
+  assert.ok(!patchedHtml.includes('src="studio.js"'));
+  const rewrittenBridge = readFileSync(resolve(built, 'bridge/tauri-adapter.js'), 'utf8');
+  assert.ok(rewrittenBridge.includes("'../core/storage.js'"));
+});
+
+/* ----------------------- M5: Blog Trio & Annotations ---------------------- */
+
+test('blog-exporter generates PII-redacted Markdown bundle and rich HTML for blog platforms', () => {
+  const tinyWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  const session = createSession({
+    title: 'VS Code 调试指南 (alice@acme.dev)',
+    description: '使用密钥 sk_live_51H8xQ2eZvKYlo2C 配置本地环境。',
+    steps: [
+      {
+        id: 'step_1',
+        kind: 'click',
+        label: '点击 "Run and Debug" 登录 alice@acme.dev',
+        note: '确认右侧面板已经打开。',
+        frameId: 'step_1',
+        desktop: { appName: 'Code.exe', controlName: 'Run and Debug', captureMode: 'window' },
+      },
+      {
+        id: 'step_2',
+        kind: 'shortcut',
+        label: '按下 Ctrl + Shift + P 打开命令面板',
+        note: '输入 Debug 并回车。',
+        frameId: 'step_2',
+        keystroke: { keys: ['Ctrl', 'Shift', 'P'], display: 'Ctrl + Shift + P' },
+      },
+    ],
+  });
+
+  const frames = { step_1: tinyWebp, step_2: tinyWebp };
+  const pkgZh = buildMarkdownBlogPackage(session, { frames, lang: 'zh', assetPrefix: './img/' });
+  assert.ok(!pkgZh.markdown.includes('alice@acme.dev'));
+  assert.ok(!pkgZh.markdown.includes('sk_live_51H8xQ2eZvKYlo2C'));
+  assert.equal(pkgZh.assets.length, 2);
+  assert.equal(pkgZh.assets[0].filename, 'step-01.webp');
+  assert.equal(pkgZh.assets[1].filename, 'step-02.webp');
+  assert.ok(pkgZh.markdown.includes('<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>'));
+  assert.ok(pkgZh.markdown.includes('](./img/step-01.webp)'));
+  assert.ok(slugifyTitle(session.title).length > 0);
+
+  const richHtml = buildRichBlogHtml(session, frames, { lang: 'zh', hideFooter: true });
+  assert.ok(richHtml.includes('<article'));
+  assert.ok(richHtml.includes(tinyWebp));
+  assert.ok(richHtml.includes('<kbd'));
+  assert.ok(!richHtml.includes('alice@acme.dev'));
+  assert.ok(!richHtml.includes('sk_live_51H8xQ2eZvKYlo2C'));
+  assert.ok(!richHtml.includes('使用 ClickVideo 本地生成'));
+});
+
+test('interactive HTML and Canvas renderers preserve vector annotations and keystroke badges', () => {
+  const session = createSession({
+    title: 'Annotated Desktop Guide',
+    steps: [
+      {
+        id: 's1',
+        kind: 'shortcut',
+        x: 320,
+        y: 220,
+        label: 'Open Command Palette',
+        keystroke: { keys: ['Ctrl', 'Shift', 'P'], display: 'Ctrl + Shift + P' },
+        annotations: [
+          { type: 'rect', x: 0.1, y: 0.2, w: 0.3, h: 0.2, color: '#ef4444' },
+          { type: 'arrow', x1: 0.2, y1: 0.2, x2: 0.5, y2: 0.4, color: '#38bdf8' },
+          { type: 'badge', x: 0.6, y: 0.3, number: 2, color: '#22c55e' },
+          { type: 'highlight', x: 0.1, y: 0.7, w: 0.4, h: 0.08, color: '#facc15' },
+        ],
+      },
+    ],
+  });
+
+  const html = exportInteractiveHtml(session, { lang: 'en' });
+  assert.ok(html.includes('cd-annotations'));
+  assert.ok(html.includes('cd-keystroke'));
+  assert.ok(html.includes('Ctrl + Shift + P'));
+
+  // Exercise 2D canvas drawing helpers in Node with a lightweight recording mock context.
+  const calls = [];
+  const mockCtx = {
+    save: () => calls.push('save'),
+    restore: () => calls.push('restore'),
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: () => {},
+    arc: () => calls.push('arc'),
+    fill: () => calls.push('fill'),
+    stroke: () => calls.push('stroke'),
+    fillText: (txt) => calls.push(`text:${txt}`),
+    measureText: (txt) => ({ width: String(txt).length * 8 }),
+  };
+  drawStepAnnotations(mockCtx, session.steps[0].annotations, 1280, 800);
+  drawKeystrokeBadge(mockCtx, session.steps[0].keystroke, 1280, 800);
+  assert.ok(calls.includes('text:2'));
+  assert.ok(calls.includes('text:Ctrl'));
+  assert.ok(calls.includes('text:Shift'));
+  assert.ok(calls.includes('text:P'));
+});
+
+test('createTauriAdapter routes EXPORT_MARKDOWN_BUNDLE to desktop_export_markdown_bundle', async () => {
+  let received = null;
+  const adapter = createTauriAdapter({
+    invoke: async (cmd, args) => {
+      if (cmd === 'desktop_export_markdown_bundle') {
+        received = args;
+        return { ok: true, dir: 'C:\\Exports\\my-guide', markdownPath: 'C:\\Exports\\my-guide\\my-guide.md', assetCount: args.assets.length };
+      }
+      return { ok: true };
+    },
+  });
+  const res = await adapter.send('EXPORT_MARKDOWN_BUNDLE', {
+    slug: 'my-guide',
+    markdown: '# Guide\n',
+    assets: [{ filename: 'step-01.webp', base64: 'AAAA' }],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.assetCount, 1);
+  assert.equal(received.slug, 'my-guide');
+  assert.equal(received.assets[0].filename, 'step-01.webp');
 });

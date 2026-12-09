@@ -6,15 +6,15 @@
 [Any web app in Chrome]
    │  (activeTab, injected on demand — no <all_urls>)
    ▼
-[Content recorder]  src/content/recorder.js
+[Content recorder]  apps/extension/src/content/recorder.js
    │  click (x, y) + viewport + DPR + stable selector + PII rects
    ▼
-[Service worker]    src/background/service-worker.js
+[Service worker]    apps/extension/src/background/service-worker.js
    │  state machine in chrome.storage.session (survives the 30 s idle kill)
    │  chrome.tabs.captureVisibleTab → OffscreenCanvas → destructive redaction
    │  → WebP 0.82 → IndexedDB (sessions + frames stores)
    ▼
-[Studio]            src/studio/
+[Studio]            packages/studio/ (via adapter.js)
    ├─ timeline edit (add / reorder / delete / caption / zoom / duration)
    ├─ drag-to-redact (pixelate · blur · solid)
    └─ export
@@ -29,17 +29,18 @@
 
 | Module | Responsibility | Pure? |
 | --- | --- | --- |
-| `src/core/model.js` | Session/step/region model, normalization, CRUD, `MAX_STEPS` guard | ✅ |
-| `src/core/motion-engine.js` | Camera math, cubic-bezier easing, cursor spline, playback timeline | ✅ |
-| `src/core/pii-redactor.js` | Regex PII detection + pixel-level redaction on `{data,width,height}` | ✅ |
-| `src/core/storage.js` | IndexedDB access + in-memory backend for tests + base64 helpers | ✅ |
-| `src/core/html-exporter.js` | Self-contained HTML, embed card, gallery, JSON, size report | ✅ |
-| `src/core/gif-encoder.js` | GIF89a: fixed palette, 32³ LUT quantizer, LZW writer | ✅ |
-| `src/core/mp4-muxer.js` | ISO-BMFF muxer + `renderMp4` (WebCodecs) + shared frame painter | mostly ✅ |
-| `src/core/frame-tools.js` | `captureVisibleTab` JPEG → redacted WebP canvas pipeline | browser |
-| `src/background/service-worker.js` | State machine, capture orchestration, message API | browser |
-| `src/content/recorder.js` | Click/Enter capture, selector building, visible-PII scanning | browser |
-| `src/studio/studio.js` | Workbench UI, canvas preview, export orchestration | browser |
+| `packages/core/model.js` | Session/step/region/annotation model (schema v3), normalization, CRUD, `MAX_STEPS` guard | ✅ |
+| `packages/core/motion-engine.js` | Camera math, cubic-bezier easing, cursor spline, playback timeline | ✅ |
+| `packages/core/pii-redactor.js` | Regex PII detection + pixel-level redaction on `{data,width,height}` | ✅ |
+| `packages/core/storage.js` | IndexedDB / pluggable custom backend + in-memory test backend + base64 helpers | ✅ |
+| `packages/core/html-exporter.js` | Self-contained HTML, embed card, gallery, JSON, size report | ✅ |
+| `packages/core/gif-encoder.js` | GIF89a: fixed palette, 32³ LUT quantizer, LZW writer | ✅ |
+| `packages/core/mp4-muxer.js` | ISO-BMFF muxer + `renderMp4` (WebCodecs) + shared frame painter | mostly ✅ |
+| `packages/core/frame-tools.js` | Frame decoding, destructive redaction, WebP canvas pipeline | browser |
+| `packages/studio/adapter.js` | Host abstraction (`chrome-extension`, standalone `web`, desktop bridge) | browser |
+| `packages/studio/studio.js` | Workbench UI, canvas preview, export orchestration | browser |
+| `apps/extension/src/background/service-worker.js` | State machine, capture orchestration, message API | browser |
+| `apps/extension/src/content/recorder.js` | Click/Enter capture, selector building, visible-PII scanning | browser |
 
 "Pure" means it runs unchanged under Node.js, which is why 32 of the tests can run
 with `node scripts/test.mjs` and zero dependencies.

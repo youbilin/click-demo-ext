@@ -22,7 +22,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
  * `fs.globSync` only exists from Node 22, and CI runs this on Node 20 too, so the
  * walk is hand-rolled to keep the script version-independent.
  */
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.e2e', 'coverage']);
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-unpacked', 'dist-web', 'target', '.git', '.e2e', 'coverage']);
 
 function walk(dir, extensions, { skipDirs = SKIP_DIRS } = {}) {
   const out = [];
@@ -64,11 +64,28 @@ if (failures === 0) ok(`${jsFiles.length} JavaScript files parse`);
 
 /* ----------------------------- 2. manifest ------------------------------- */
 
+const EXT_ROOT = resolve(ROOT, 'apps/extension');
+const STUDIO_HTML = 'packages/studio/studio.html';
+const POPUP_HTML = 'apps/extension/src/popup/popup.html';
+
 let manifest;
 try {
-  manifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.json'), 'utf8'));
+  manifest = JSON.parse(readFileSync(resolve(EXT_ROOT, 'manifest.json'), 'utf8'));
 } catch (error) {
-  fail(`manifest.json is not valid JSON: ${error.message}`);
+  fail(`apps/extension/manifest.json is not valid JSON: ${error.message}`);
+}
+
+function resolveExtensionSourceRef(rel) {
+  if (rel.startsWith('src/studio/')) {
+    return resolve(ROOT, 'packages/studio', rel.slice('src/studio/'.length));
+  }
+  if (rel.startsWith('src/core/')) {
+    return resolve(ROOT, 'packages/core', rel.slice('src/core/'.length));
+  }
+  if (rel.startsWith('src/')) {
+    return resolve(EXT_ROOT, rel);
+  }
+  return resolve(ROOT, rel);
 }
 
 if (manifest) {
@@ -89,12 +106,12 @@ if (manifest) {
   ].filter(Boolean);
 
   for (const rel of referenced) {
-    if (!existsSync(resolve(ROOT, rel))) fail(`manifest references missing file: ${rel}`);
+    if (!existsSync(resolveExtensionSourceRef(rel))) fail(`manifest references missing file: ${rel}`);
   }
   if (!failures) ok(`manifest valid — ${referenced.length} referenced files present, ${manifest.permissions.length} permissions`);
 
   // The popup/studio HTML must not reference missing local assets.
-  for (const page of ['src/popup/popup.html', 'src/studio/studio.html']) {
+  for (const page of [POPUP_HTML, STUDIO_HTML]) {
     const html = readFileSync(resolve(ROOT, page), 'utf8');
     for (const match of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
       const ref = match[1];
@@ -104,6 +121,23 @@ if (manifest) {
   }
   ok('HTML entry points resolve every local asset');
 }
+
+/* --------------------- 2b. platform decoupling check --------------------- */
+
+const CHROME_API_RE = /(?<![.-])\bchrome\.[a-zA-Z_]/;
+const coreFiles = walk(resolve(ROOT, 'packages/core'), ['.js', '.mjs']);
+const studioPlatformFree = [
+  resolve(ROOT, 'packages/studio/studio.js'),
+  resolve(ROOT, 'packages/studio/annotations.js'),
+  resolve(ROOT, 'packages/studio/blog-view.js'),
+];
+for (const file of [...coreFiles, ...studioPlatformFree]) {
+  const code = readFileSync(file, 'utf8');
+  if (CHROME_API_RE.test(code)) {
+    fail(`${relative(ROOT, file)} must stay platform-agnostic (found chrome.* API reference)`);
+  }
+}
+ok('packages/core and Studio UI modules contain zero chrome.* calls');
 
 /* --------------------------- 3. no runtime deps -------------------------- */
 

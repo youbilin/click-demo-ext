@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClickVideo Studio</title>
+  <link rel="stylesheet" href="studio.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 2.5 19.5 12l-6.6 1.5L9.7 21z" fill="currentColor"/></svg>
+      </span>
+      <strong data-i18n="studioTitle">ClickVideo Studio</strong>
+      <span class="tag" data-i18n="localTag">100% local</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="desktop-settings-btn" class="btn small" type="button" hidden data-i18n="btnDesktopSettings">Workspace</button>
+      <button id="theme-btn" class="btn small" type="button" data-i18n-title="themeToggleTitle" title="Switch theme">☀/☾ Auto</button>
+      <button id="lang-btn" class="btn small" type="button" data-i18n="langToggle" data-i18n-title="langToggleTitle">中文</button>
+      <button id="new-demo-btn" class="btn" type="button" data-i18n="btnNewRecording">New recording</button>
+      <button id="import-btn" class="btn" type="button" data-i18n="btnImportJson">Import JSON</button>
+      <input id="import-input" type="file" accept="application/json,.json" hidden />
+      <span id="storage-pill" class="pill"></span>
+    </div>
+  </header>
+
+  <div id="welcome" class="welcome" hidden>
+    <div class="welcome-inner">
+      <div id="welcome-extension">
+        <h2 data-i18n="welcomeTitle">Record your first demo</h2>
+        <ol>
+          <li data-i18n="welcomeStep1">Open the site you want to explain in a normal tab.</li>
+          <li data-i18n-html="welcomeStep2">Click the ClickVideo toolbar icon → <em>Start recording</em> (or press <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd>).</li>
+          <li data-i18n-html="welcomeStep3">Click through the flow, then press <em>Stop</em>.</li>
+          <li data-i18n="welcomeStep4">Come back here to blur anything private and export.</li>
+        </ol>
+      </div>
+      <div id="welcome-desktop" class="welcome-desktop" hidden>
+        <h2 data-i18n="welcomeDesktopTitle">Record a desktop tutorial</h2>
+        <p class="welcome-sub" data-i18n="welcomeDesktopSub">Pick any Windows app, screen region, or full display. Clicks, shortcuts, and Enter keys are captured automatically.</p>
+        <div class="welcome-modes">
+          <button class="mode-card" type="button" data-record-mode="window">
+            <span class="mode-icon" aria-hidden="true">🪟</span>
+            <strong data-i18n="modeWindowTitle">Lock App Window</strong>
+            <span data-i18n="modeWindowDesc">Hover any app window and click to lock — follows window moves and captures popups.</span>
+          </button>
+          <button class="mode-card" type="button" data-record-mode="region">
+            <span class="mode-icon" aria-hidden="true">✂️</span>
+            <strong data-i18n="modeRegionTitle">Select Screen Region</strong>
+            <span data-i18n="modeRegionDesc">Drag any rectangle on screen to record focused tutorials or multi-app areas.</span>
+          </button>
+          <button class="mode-card" type="button" data-record-mode="display">
+            <span class="mode-icon" aria-hidden="true">🖥️</span>
+            <strong data-i18n="modeDisplayTitle">Full Display / Multi-App</strong>
+            <span data-i18n="modeDisplayDesc">Record an entire monitor to capture seamless cross-app workflows.</span>
+          </button>
+        </div>
+        <p class="muted welcome-shortcut" data-i18n-html="welcomeDesktopShortcut">Or press <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd> anytime from any app to start or stop.</p>
+      </div>
+      <p class="muted" data-i18n="welcomeNote">Nothing is uploaded. Sessions live in this browser's IndexedDB only.</p>
+      <div class="welcome-actions">
+        <button id="load-sample-btn" class="btn primary" type="button" data-i18n="btnLoadSample">Load interactive sample</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <h2 data-i18n="sidebarDemos">Demos</h2>
+        <button id="refresh-btn" class="icon-btn" type="button" data-i18n-title="refreshList" data-i18n-aria="refreshList" title="Refresh list" aria-label="Refresh list">⟳</button>
+      </div>
+      <ul id="session-list" class="session-list"></ul>
+      <p id="empty-state" class="empty" hidden data-i18n="emptyDemos">No demos yet.</p>
+    </aside>
+
+    <section class="editor" id="editor" hidden>
+      <div class="editor-head">
+        <div class="title-block">
+          <input id="demo-title" class="title-input" type="text" maxlength="120" aria-label="Demo title" />
+          <div class="meta">
+            <span id="demo-meta" class="muted"></span>
+          </div>
+        </div>
+        <div class="editor-actions">
+          <div id="view-switcher" class="view-switcher" role="tablist" aria-label="Editor view">
+            <button type="button" class="view-tab is-active" data-view-mode="demo" role="tab" aria-selected="true" data-i18n="viewDemo">🎬 Demo</button>
+            <button type="button" class="view-tab" data-view-mode="blog" role="tab" aria-selected="false" data-i18n="viewBlog">📝 Blog Article</button>
+          </div>
+          <button id="undo-btn" class="icon-btn" type="button" data-i18n-title="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
+          <button id="redo-btn" class="icon-btn" type="button" data-i18n-title="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>↷</button>
+          <button id="ai-director-btn" class="btn ai-btn" type="button" data-i18n="btnAiDirector">✨ AI Director</button>
+          <button id="delete-btn" class="btn danger-ghost" type="button" data-i18n="btnDelete">Delete</button>
+          <button id="export-html-btn" class="btn primary" type="button" data-i18n="btnExportHtml">Export HTML</button>
+          <div class="menu-wrap">
+            <button id="export-more-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="btnMore">More ▾</button>
+            <div id="export-menu" class="menu" hidden>
+              <button type="button" data-export="blog-md" data-i18n="menuBlogMd">Markdown Blog Bundle (.md + assets)</button>
+              <button type="button" data-export="blog-copy" data-i18n="menuBlogCopy">Copy Rich Blog Article (WeChat / Zhihu / Notion)</button>
+              <button type="button" data-export="blog-png" data-i18n="menuBlogPng">Vertical Long Guide (PNG)</button>
+              <hr />
+              <button type="button" data-export="html-embed" data-i18n="menuEmbedHtml">Embeddable card (HTML)</button>
+              <button type="button" data-export="gif" data-i18n="menuGif">Animated GIF</button>
+              <button type="button" data-export="mp4" data-i18n="menuMp4">MP4 (WebCodecs)</button>
+              <button type="button" data-export="bundle" data-i18n="menuBundle">Project bundle (JSON + frames)</button>
+              <button type="button" data-export="json" data-i18n="menuJson">Session metadata (JSON)</button>
+              <hr />
+              <button type="button" data-export="copy-embed" data-i18n="menuCopyEmbed">Copy &lt;iframe&gt; embed code</button>
+              <button type="button" data-export="copy-md" data-i18n="menuCopyMd">Copy README Markdown</button>
+              <hr />
+              <label class="menu-field">
+                <span data-i18n="labelMotion">Motion</span>
+                <select id="export-motion">
+                  <option value="smooth" data-i18n="motionSmooth">Smooth</option>
+                  <option value="spring" data-i18n="motionSpring">Spring</option>
+                  <option value="glide" data-i18n="motionGlide">Glide</option>
+                  <option value="snap" data-i18n="motionSnap">Snap</option>
+                  <option value="linear" data-i18n="motionLinear">Linear</option>
+                </select>
+              </label>
+              <label class="menu-field">
+                <span data-i18n="labelQuality">Media quality</span>
+                <select id="export-preset">
+                  <option value="compact" data-i18n="presetCompact">Compact</option>
+                  <option value="balanced" selected data-i18n="presetBalanced">Balanced</option>
+                  <option value="high" data-i18n="presetHigh">High</option>
+                </select>
+              </label>
+              <label class="menu-field">
+                <span data-i18n="labelStage">Stage</span>
+                <select id="export-stage-style">
+                  <option value="framed" selected data-i18n="stageFramed">Framed backdrop</option>
+                  <option value="bleed" data-i18n="stageBleed">Full bleed</option>
+                </select>
+              </label>
+              <label class="menu-field">
+                <span data-i18n="labelTheme">Theme</span>
+                <select id="export-theme">
+                  <option value="auto" data-i18n="themeAuto">Auto</option>
+                  <option value="dark" data-i18n="themeDark">Dark</option>
+                  <option value="light" data-i18n="themeLight">Light</option>
+                </select>
+              </label>
+              <label class="menu-check"><input id="export-autoplay" type="checkbox" /> <span data-i18n="checkAutoplay">Autoplay</span></label>
+              <label class="menu-check"><input id="export-labels" type="checkbox" checked /> <span data-i18n="checkLabels">Show captions</span></label>
+              <label class="menu-check"><input id="export-verify" type="checkbox" checked /> <span data-i18n="checkVerify">Verify pixel redaction</span></label>
+              <label class="menu-check"><input id="export-hide-footer" type="checkbox" /> <span data-i18n="checkHideFooter">Hide footer (no watermark)</span></label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-wrap">
+        <div id="stage-shell" class="stage-shell is-framed">
+        <div id="stage-window" class="stage-window">
+        <div id="stage-chrome" class="stage-chrome">
+          <span class="stage-dots"><i></i><i></i><i></i></span>
+          <span id="stage-win-title" class="stage-win-title"></span>
+        </div>
+        <div id="stage" class="stage">
+          <canvas id="stage-canvas" class="stage-frame"></canvas>
+          <div id="stage-empty" class="stage-empty" hidden data-i18n="stageEmpty">No frame for this step.</div>
+          <div id="target-glow" class="target-glow"></div>
+          <div id="stage-ripple" class="stage-ripple"></div>
+          <div id="stage-ripple-outer" class="stage-ripple-outer"></div>
+          <div id="stage-callout" class="stage-callout">
+            <div class="stage-callout-head">
+              <span id="stage-callout-badge" class="stage-callout-badge">1</span>
+              <span id="stage-callout-title" class="stage-callout-title"></span>
+            </div>
+            <div id="stage-callout-body" class="stage-callout-body"></div>
+          </div>
+          <svg id="stage-cursor" class="stage-cursor" data-shape="classic" data-gesture="arrow" viewBox="0 0 30 30" aria-hidden="true">
+            <circle class="cur-shape cur-ring" cx="4" cy="4" r="10" fill="none" stroke="var(--cur-click, #38bdf8)" stroke-width="2" opacity="0.85"/>
+            <g class="cur-shape cur-dot">
+              <circle class="cur-dot-fill" cx="15" cy="15" r="8.5" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.4"/>
+            </g>
+            <path class="cur-shape cur-arrow" d="M2 2 L2 23.5 L7.6 18.6 L11.8 27.2 L15.4 25.5 L11.2 16.9 L18.8 16.2 Z" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
+            <path class="cur-shape cur-hover-hand" d="M9 2 L12.6 3 L13.4 11.4 L17 10.4 L20.6 11.8 L23.6 13.8 L24 21.2 L20.2 27.4 L12 27.4 L7 20.8 L4.4 16 L7 13.8 L9.2 16 L8.8 3.6 Z" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
+            <g class="cur-shape cur-click-hand">
+              <circle cx="9.5" cy="3.5" r="4.5" fill="var(--cur-click, #0284c7)" opacity="0.4"/>
+              <path d="M9 3.5 L12.8 4.2 L13.8 9.8 L17.6 9.2 L21.4 11 L23.2 14 L22.2 21.4 L18.6 25.6 L10.8 25.6 L6.2 19.6 L4.6 14.8 L7.4 12.8 L9 14.4 L8.4 5 Z" fill="var(--cur-click, #0284c7)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+            </g>
+            <g class="cur-shape cur-hover-text" stroke-linecap="round">
+              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-stroke, #ffffff)" stroke-width="4.6"/>
+              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-fill, #0f172a)" stroke-width="2.1"/>
+            </g>
+            <g class="cur-shape cur-click-text" stroke-linecap="round">
+              <circle cx="15" cy="15" r="6" fill="var(--cur-click, #0284c7)" opacity="0.32"/>
+              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-stroke, #ffffff)" stroke-width="4.8"/>
+              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-click, #0284c7)" stroke-width="2.3"/>
+            </g>
+          </svg>
+          <div id="region-layer" class="region-layer"></div>
+          <svg id="ann-preview-svg" class="ann-preview-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" hidden aria-hidden="true"></svg>
+          <div id="draw-preview" class="draw-preview" hidden></div>
+          <div id="draw-hint" class="draw-hint" hidden></div>
+          <div id="caption" class="caption" data-pos="bottom-center"><span class="caption-badge">1</span><span id="caption-text"></span></div>
+        </div>
+        </div>
+        </div>
+
+        <div class="transport">
+          <button id="play-btn" class="btn" type="button" data-i18n="btnPlay">Play</button>
+          <button id="prev-btn" class="icon-btn" type="button" data-i18n-aria="btnPrev" aria-label="Previous step">◀</button>
+          <span id="step-counter" class="counter">0 / 0</span>
+          <button id="next-btn" class="icon-btn" type="button" data-i18n-aria="btnNext" aria-label="Next step">▶</button>
+          <div id="scrub" class="scrub" data-i18n-title="playerScrubTitle" title="Click to jump to a step"><div id="scrub-fill" class="scrub-fill"></div></div>
+          <span id="duration" class="muted"></span>
+          <div class="stage-tools" role="group" aria-label="Stage tool">
+            <button class="btn tiny tool-btn is-active" type="button" data-tool="select" title="Inspect (V)" data-i18n="toolSelect">Select</button>
+            <button class="btn tiny tool-btn" type="button" data-tool="hotspot" title="Click stage to reposition click target (T)" data-i18n="toolHotspot">Target</button>
+            <button class="btn tiny tool-btn" type="button" data-tool="redact" title="Drag to redact private pixels (B)" data-i18n="toolRedact">Redact</button>
+            <span class="tools-sep" aria-hidden="true"></span>
+            <button class="btn tiny tool-btn" type="button" data-tool="ann-rect" title="Draw box (R)" data-i18n="toolAnnRect">Box</button>
+            <button class="btn tiny tool-btn" type="button" data-tool="ann-arrow" title="Draw arrow (A)" data-i18n="toolAnnArrow">Arrow</button>
+            <button class="btn tiny tool-btn" type="button" data-tool="ann-badge" title="Place number badge (N)" data-i18n="toolAnnBadge">Badge</button>
+            <button class="btn tiny tool-btn" type="button" data-tool="ann-highlight" title="Highlight area (H)" data-i18n="toolAnnHighlight">Highlight</button>
+            <div id="ann-colors" class="ann-colors" role="group" aria-label="Annotation color">
+              <button type="button" class="ann-color-btn is-active" data-ann-color="#ef4444" style="background:#ef4444" aria-label="Red"></button>
+              <button type="button" class="ann-color-btn" data-ann-color="#f59e0b" style="background:#f59e0b" aria-label="Amber"></button>
+              <button type="button" class="ann-color-btn" data-ann-color="#22c55e" style="background:#22c55e" aria-label="Green"></button>
+              <button type="button" class="ann-color-btn" data-ann-color="#38bdf8" style="background:#38bdf8" aria-label="Sky"></button>
+              <button type="button" class="ann-color-btn" data-ann-color="#a855f7" style="background:#a855f7" aria-label="Violet"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panels">
+        <div class="panel">
+          <div class="panel-head">
+            <h3 data-i18n="panelSteps">Steps</h3>
+            <div class="panel-tools">
+              <button id="add-blur-btn" class="btn tiny" type="button" data-i18n="btnAddBlur">+ Blur region</button>
+              <button id="zoom-in-btn" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+              <button id="zoom-out-btn" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+            </div>
+          </div>
+          <ol id="timeline" class="timeline"></ol>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3 data-i18n="panelDetails">Step details</h3>
+          </div>
+          <div id="inspector" class="inspector">
+            <label class="field">
+              <span data-i18n="fieldCaption">Caption</span>
+              <input id="step-label" type="text" maxlength="240" />
+            </label>
+            <label class="field">
+              <span data-i18n="fieldNote">Note (optional)</span>
+              <textarea id="step-note" rows="2" maxlength="600"></textarea>
+            </label>
+            <div class="field-row">
+              <div class="field">
+                <span class="zoom-head">
+                  <label class="zoom-toggle"><input id="step-zoom-enabled" type="checkbox" checked /> <span data-i18n="fieldFocusZoom">Focus zoom</span></label>
+                  <strong id="step-scale-val" class="val-pill">1.55×</strong>
+                  <span id="step-transition-pill" class="transition-pill"></span>
+                </span>
+                <div class="range-row">
+                  <input id="step-scale" type="range" min="1" max="2.6" step="0.05" />
+                  <button id="auto-zoom-btn" class="btn tiny" type="button" data-i18n="btnAutoZoom">Auto</button>
+                </div>
+              </div>
+              <label class="field">
+                <span data-i18n="fieldTiming">Action / Hold (ms)</span>
+                <div class="dual-num">
+                  <input id="step-duration" type="number" min="200" max="6000" step="50" />
+                  <input id="step-hold" type="number" min="400" max="12000" step="100" placeholder="1400" />
+                </div>
+              </label>
+            </div>
+            <div class="field-row">
+              <button id="regen-btn" class="btn small" type="button" data-i18n="btnReplaceFrame">Replace frame…</button>
+              <input id="frame-upload-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <button id="duplicate-step-btn" class="btn small" type="button" data-i18n="btnDuplicateStep">Duplicate step</button>
+            </div>
+            <div class="regions">
+              <div class="regions-head">
+                <h4><span data-i18n="headingRegions">Redaction regions</span> <span id="region-count" class="muted"></span></h4>
+                <button id="reset-redaction-btn" class="btn tiny" type="button" data-i18n="btnClearManual">Clear manual</button>
+              </div>
+              <div class="region-actions">
+                <button class="btn tiny" type="button" data-add-region="pixelate" data-i18n="btnPixelate">+ Pixelate</button>
+                <button class="btn tiny" type="button" data-add-region="blur" data-i18n="btnBlur">+ Blur</button>
+                <button class="btn tiny" type="button" data-add-region="solid" data-i18n="btnSolid">+ Solid</button>
+              </div>
+              <ul id="region-list" class="region-list"></ul>
+            </div>
+            <div class="regions">
+              <div class="regions-head">
+                <h4><span data-i18n="headingAnnotations">Annotations</span> <span id="ann-count" class="muted"></span></h4>
+                <button id="clear-ann-btn" class="btn tiny" type="button" data-i18n="btnClearAll" disabled>Clear all</button>
+              </div>
+              <ul id="ann-list" class="region-list"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="blog-view" class="blog-view" hidden></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="progress" class="progress" hidden>
+    <div class="progress-card">
+      <p id="progress-label" data-i18n="toastWorking">Working…</p>
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <button id="progress-cancel" class="btn small" type="button" data-i18n="btnCancel">Cancel</button>
+    </div>
+  </div>
+
+  <div id="ai-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="ai-modal-title" data-i18n="aiModalTitle">✨ AI Director &amp; Visual Stage</h2>
+          <p class="muted" data-i18n="aiModalSub">Style the backdrop, spotlight &amp; callouts — or hand the compact script to any AI.</p>
+        </div>
+        <button id="ai-close-x" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-tabs" role="tablist">
+        <button type="button" class="tab-btn is-active" data-dir-tab="stage" data-i18n="tabStage">Backdrop &amp; Stage</button>
+        <button type="button" class="tab-btn" data-dir-tab="cursor" data-i18n="tabCursorMotion">Cursor &amp; Motion</button>
+        <button type="button" class="tab-btn" data-dir-tab="caption" data-i18n="tabCaptionCallout">Captions &amp; Callouts</button>
+        <button type="button" class="tab-btn" data-dir-tab="ai" data-i18n="tabAiMcp">AI &amp; MCP</button>
+      </div>
+
+      <div class="modal-pane" data-dir-pane="stage">
+        <div class="modal-section">
+          <div class="field">
+            <span data-i18n="aiWallpaper">Wallpaper backdrop</span>
+            <div id="wallpaper-swatches" class="swatches">
+              <button type="button" class="swatch" data-backdrop="aurora" title="Aurora"></button>
+              <button type="button" class="swatch" data-backdrop="midnight" title="Midnight"></button>
+              <button type="button" class="swatch" data-backdrop="sunset" title="Sunset"></button>
+              <button type="button" class="swatch" data-backdrop="ocean" title="Ocean"></button>
+              <button type="button" class="swatch" data-backdrop="emerald" title="Emerald"></button>
+              <button type="button" class="swatch" data-backdrop="pearl" title="Pearl"></button>
+              <button type="button" class="swatch" data-backdrop="none" title="None">∅</button>
+            </div>
+          </div>
+          <div class="modal-checks">
+            <label class="menu-check"><input id="dir-window-chrome" type="checkbox" checked /> <span data-i18n="aiWindowChrome">macOS window frame</span></label>
+            <label class="menu-check"><input id="dir-spotlight" type="checkbox" checked /> <span data-i18n="aiSpotlight">Spotlight dim background</span></label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span data-i18n="aiIntroTitle">Intro title card (optional)</span>
+              <input id="dir-intro-title" type="text" maxlength="120" />
+            </label>
+            <label class="field">
+              <span data-i18n="aiOutroTitle">Outro title card (optional)</span>
+              <input id="dir-outro-title" type="text" maxlength="120" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-pane" data-dir-pane="cursor" hidden>
+        <div class="modal-grid">
+          <div class="modal-section">
+            <div class="field">
+              <span data-i18n="labelCursorPreset">Cursor style</span>
+              <div id="cursor-presets" class="preset-pills">
+                <button type="button" class="btn tiny preset-pill" data-cursor-preset="macos-dark" data-i18n="curMacosDark">macOS Dark</button>
+                <button type="button" class="btn tiny preset-pill" data-cursor-preset="macos-light" data-i18n="curMacosLight">macOS Light</button>
+                <button type="button" class="btn tiny preset-pill" data-cursor-preset="neon-cyan" data-i18n="curNeonCyan">Neon Cyan</button>
+                <button type="button" class="btn tiny preset-pill" data-cursor-preset="minimal-dot" data-i18n="curMinimalDot">Minimal Dot</button>
+                <button type="button" class="btn tiny preset-pill" data-cursor-preset="ring-pointer" data-i18n="curRingPointer">Ring Pointer</button>
+              </div>
+            </div>
+            <label class="field">
+              <span><span data-i18n="labelCursorSize">Cursor size</span> <strong id="dir-cur-size-val" class="val-pill">1.00×</strong></span>
+              <input id="dir-cur-size" type="range" min="0.75" max="1.8" step="0.05" value="1" />
+            </label>
+            <div class="field">
+              <span data-i18n="labelCursorColors">Fill / Stroke / Click color</span>
+              <div class="color-row">
+                <input id="dir-cur-fill" type="color" value="#0f172a" />
+                <input id="dir-cur-stroke" type="color" value="#ffffff" />
+                <input id="dir-cur-click" type="color" value="#0284c7" />
+              </div>
+            </div>
+            <label class="field">
+              <span data-i18n="labelRippleStyle">Click ripple</span>
+              <select id="dir-cur-ripple">
+                <option value="double" data-i18n="rippleDouble">Double ring</option>
+                <option value="pulse" data-i18n="ripplePulse">Single pulse</option>
+                <option value="none" data-i18n="rippleNone">None</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="modal-section">
+            <label class="field">
+              <span data-i18n="labelMotionTemplate">Motion &amp; zoom template</span>
+              <select id="dir-motion-preset">
+                <option value="apple-keynote" data-i18n="motAppleKeynote">Apple Keynote · smooth &amp; refined</option>
+                <option value="snappy-saas" data-i18n="motSnappySaas">Snappy SaaS · crisp &amp; springy</option>
+                <option value="cinematic" data-i18n="motCinematic">Cinematic · slow lush glide</option>
+                <option value="tutorial-calm" data-i18n="motTutorialCalm">Tutorial · calm long holds</option>
+                <option value="punchy-social" data-i18n="motPunchySocial">Punchy Social · fast &amp; dynamic</option>
+              </select>
+            </label>
+            <label class="field">
+              <span><span data-i18n="labelPlaybackSpeed">Global speed</span> <strong id="dir-speed-val" class="val-pill">1.00×</strong></span>
+              <input id="dir-speed" type="range" min="0.5" max="2.0" step="0.1" value="1" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-pane" data-dir-pane="caption" hidden>
+        <div class="modal-grid">
+          <div class="modal-section">
+            <label class="field">
+              <span data-i18n="aiCalloutStyle">Callout style</span>
+              <select id="dir-callout-style">
+                <option value="floating" data-i18n="calloutFloating">Floating card</option>
+                <option value="bar" data-i18n="calloutBar">Bottom bar</option>
+                <option value="both" data-i18n="calloutBoth">Both</option>
+                <option value="none" data-i18n="calloutNone">Hidden</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="labelCalloutPlace">Callout placement</span>
+              <select id="dir-callout-placement">
+                <option value="auto" data-i18n="placeAuto">Auto</option>
+                <option value="top" data-i18n="placeTop">Above target</option>
+                <option value="bottom" data-i18n="placeBottom">Below target</option>
+                <option value="left" data-i18n="placeLeft">Left of target</option>
+                <option value="right" data-i18n="placeRight">Right of target</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="labelCalloutTheme">Callout theme</span>
+              <select id="dir-callout-theme">
+                <option value="dark-glass" data-i18n="themeDarkGlass">Dark glass</option>
+                <option value="light-frosted" data-i18n="themeLightFrosted">Light frosted</option>
+                <option value="accent" data-i18n="themeAccent">Accent highlight</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="modal-section">
+            <label class="field">
+              <span data-i18n="labelCaptionPos">Subtitle position</span>
+              <select id="dir-cap-pos">
+                <option value="bottom-center" data-i18n="posBottomCenter">Bottom center</option>
+                <option value="top-center" data-i18n="posTopCenter">Top center</option>
+                <option value="bottom-left" data-i18n="posBottomLeft">Bottom left</option>
+                <option value="bottom-right" data-i18n="posBottomRight">Bottom right</option>
+                <option value="top-left" data-i18n="posTopLeft">Top left</option>
+                <option value="top-right" data-i18n="posTopRight">Top right</option>
+                <option value="custom" data-i18n="posCustom">Custom (X / Y %)</option>
+              </select>
+            </label>
+            <div id="dir-cap-custom-row" class="field-row" hidden>
+              <label class="field"><span>X %</span><input id="dir-cap-x" type="number" min="5" max="95" value="50" /></label>
+              <label class="field"><span>Y %</span><input id="dir-cap-y" type="number" min="5" max="95" value="88" /></label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span><span data-i18n="labelCaptionFont">Font size</span> <strong id="dir-cap-fs-val" class="val-pill">13px</strong></span>
+                <input id="dir-cap-fs" type="range" min="12" max="28" step="1" value="13" />
+              </label>
+              <label class="field">
+                <span>Weight</span>
+                <select id="dir-cap-fw">
+                  <option value="400">400</option>
+                  <option value="500">500</option>
+                  <option value="600" selected>600</option>
+                  <option value="700">700</option>
+                </select>
+              </label>
+            </div>
+            <div class="field">
+              <span data-i18n="labelCaptionColors">Text / Background / Opacity</span>
+              <div class="color-row">
+                <input id="dir-cap-fg" type="color" value="#f1f5f9" />
+                <input id="dir-cap-bg" type="color" value="#020617" />
+                <input id="dir-cap-opacity" type="range" min="0" max="1" step="0.05" value="0.82" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-pane" data-dir-pane="ai" hidden>
+        <div class="modal-grid">
+          <div class="modal-section">
+            <h3 data-i18n="aiSectionPrompt">AI Post-Production (Zero API Key)</h3>
+            <label class="field">
+              <span data-i18n="aiGoalLabel">Promo goal / tone (optional)</span>
+              <input id="ai-goal" type="text" maxlength="200" data-i18n-placeholder="aiGoalPlaceholder" />
+            </label>
+            <button id="ai-copy-btn" class="btn primary" type="button" data-i18n="aiCopyBtn">1. Copy script &amp; prompt for AI</button>
+            <label class="field">
+              <span data-i18n="aiPasteLabel">2. Paste AI JSON response</span>
+              <textarea id="ai-json-input" rows="5" data-i18n-placeholder="aiPastePlaceholder"></textarea>
+            </label>
+            <button id="ai-apply-btn" class="btn primary" type="button" data-i18n="aiApplyBtn">Apply AI Director Script</button>
+          </div>
+          <div class="modal-section">
+            <h3>MCP Server (Claude / Gemini / Cursor)</h3>
+            <p class="muted" style="margin:0;font-size:12px" data-i18n="mcpHint">Connect Claude / Gemini directly to local .clickdemo.json files via our zero-dependency MCP server:</p>
+            <pre id="mcp-snippet" class="mcp-code">{
+  "mcpServers": {
+    "clickdemo": {
+      "command": "node",
+      "args": ["/path/to/click-demo-ext/mcp/server.mjs"]
+    }
+  }
+}</pre>
+            <button id="mcp-copy-btn" class="btn" type="button" data-i18n="mcpCopyBtn">Copy MCP config JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="ai-close-btn" class="btn" type="button" data-i18n="aiCloseBtn">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="desktop-settings-modal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-card-compact" role="dialog" aria-modal="true" aria-labelledby="desktop-settings-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="desktop-settings-title" data-i18n="desktopSettingsTitle">Desktop Workspace &amp; Tray</h2>
+          <p class="muted" data-i18n="desktopSettingsSub">Demos are stored as plain folders (session.json + frames/) on your local disk — zero cloud, MCP-ready.</p>
+        </div>
+        <button id="ds-x-btn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-section">
+        <div class="field">
+          <span data-i18n="desktopWorkspaceDir">Workspace directory</span>
+          <div class="path-row">
+            <input id="ds-workspace-dir" type="text" readonly />
+            <button id="ds-pick-dir-btn" class="btn small" type="button" data-i18n="btnChangeFolder">Change…</button>
+            <button id="ds-open-dir-btn" class="btn small" type="button" data-i18n="btnOpenFolder">Open folder</button>
+          </div>
+        </div>
+        <label class="menu-check">
+          <input id="ds-close-tray" type="checkbox" checked />
+          <span data-i18n="toggleCloseToTray">Minimize to system tray when closing window</span>
+        </label>
+        <label class="menu-check">
+          <input id="ds-autostart" type="checkbox" />
+          <span data-i18n="toggleAutostart">Launch ClickDemo at Windows startup</span>
+        </label>
+        <label class="field">
+          <span data-i18n="labelRecordShortcut">Global recording shortcut</span>
+          <input id="ds-shortcut" type="text" maxlength="40" placeholder="Alt+Shift+R" />
+        </label>
+      </div>
+
+      <div class="modal-actions modal-actions-split">
+        <button id="ds-quit-btn" class="btn danger-ghost" type="button" data-i18n="btnQuitApp">Quit ClickDemo</button>
+        <div class="modal-actions-right">
+          <button id="ds-close-btn" class="btn" type="button" data-i18n="aiCloseBtn">Done</button>
+          <button id="ds-save-btn" class="btn primary" type="button" data-i18n="btnSaveDesktopConfig">Save preferences</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="studio.js"></script>
+</body>
+</html>

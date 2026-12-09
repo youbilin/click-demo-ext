@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClickVideo Recording HUD</title>
+  <link rel="stylesheet" href="hud.css" />
+</head>
+<body>
+  <div id="capsule" class="capsule">
+    <div id="drag-grip" class="drag-grip" title="按住拖动悬浮条">
+      <span id="status-dot" class="status-dot"></span>
+      <span id="step-badge" class="step-badge">0 步</span>
+    </div>
+
+    <div class="divider"></div>
+
+    <button id="snap-btn" class="hud-btn" type="button" title="手动补拍结果图 (Alt+Shift+S)">📷 补拍</button>
+    <button id="pause-btn" class="hud-btn" type="button" title="暂停 / 继续录制">⏸ 暂停</button>
+    <button id="stop-btn" class="hud-btn stop" type="button" title="停止录制并返回工作台 (Alt+Shift+R)">■ 停止</button>
+  </div>
+
+  <script type="module" src="hud.js"></script>
+</body>
+</html>

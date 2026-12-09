@@ -42,12 +42,15 @@ Open **Open Studio** from the popup (or `chrome-extension://<id>/src/studio/stud
 | What | How |
 | --- | --- |
 | Rename | Click the title, type, click away |
-| Reorder | Hover a step → ↑ / ↓ |
-| Delete a step | Hover a step → ✕ |
-| Rewrite a caption | Select the step → edit **Caption** |
-| Zoom on a step | Drag the **Zoom** slider, or use + / − above the timeline |
-| Change pacing | **Duration (ms)** in the inspector |
-| Preview | **Play**, or <kbd>←</kbd> / <kbd>→</kbd> / <kbd>Space</kbd> |
+| Reorder | Drag a step row, or hover → ↑ / ↓ |
+| Duplicate / Delete | Click **Duplicate step** in the inspector, or hover → ✕ |
+| Undo / Redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> (or toolbar ↶ / ↷) |
+| Rewrite a caption or note | Select the step → edit **Caption** / **Note** |
+| Reposition hotspot | Switch stage tool to **Hotspot** (<kbd>H</kbd>) and click on the preview |
+| Replace screenshot | Click **Replace frame…** or paste an image with <kbd>Ctrl</kbd>+<kbd>V</kbd> |
+| Zoom on a step | Drag the **Zoom** slider, click **Auto**, or use + / − above the timeline |
+| Change pacing & curve | **Transition / Hold (ms)** in the inspector, and **Motion** in the **More** menu |
+| Preview | **Play**, click the progress bar, or <kbd>←</kbd> / <kbd>→</kbd> / <kbd>Space</kbd> |
 
 ### Redacting something
 

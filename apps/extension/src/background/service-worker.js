@@ -1,0 +1,700 @@
+/**
+ * MV3 service worker — the coordinator.
+ *
+ * Responsibilities
+ *  1. Own the recording state machine. Every mutation goes to
+ *     `chrome.storage.session` because the worker is killed after ~30 s idle
+ *     (ROADMAP §4.1) — no module-level state is trusted.
+ *  2. Inject `src/content/recorder.js` into the active tab on demand (activeTab,
+ *     no broad host permissions).
+ *  3. Capture a frame with `chrome.tabs.captureVisibleTab` for each step, redact
+ *     it destructively, compress to WebP and persist it in IndexedDB.
+ *  4. Expose small message handlers for the popup and the Studio.
+ *
+ * The service worker cannot touch DOM APIs, so all image work goes through
+ * OffscreenCanvas (see core/frame-tools.js). If OffscreenCanvas is missing the
+ * worker degrades gracefully: steps are still recorded, frames are skipped and
+ * the Studio reports "no frame captured".
+ */
+
+import { addStep, createSession, guessTitle, MAX_STEPS, reconcileStepToFrame } from '../core/model.js';
+import {
+  saveSession,
+  loadSession,
+  listSessions,
+  deleteSession,
+  saveFrame,
+  loadFrame,
+  deleteFrame,
+  loadSessionFrames,
+  storageUsage,
+  parseImportedBundle,
+} from '../core/storage.js';
+import { processCapturedFrame } from '../core/frame-tools.js';
+import { redactText, detectPiiTypes } from '../core/pii-redactor.js';
+import { suggestScaleForStep } from '../core/motion-engine.js';
+
+const STATE_KEY = 'clickdemo_recording_state';
+const SETTINGS_KEY = 'clickdemo_settings';
+const ACTIVE_SESSION_KEY = 'clickdemo_active_session_id';
+
+// Serialize concurrent RECORD_STEP messages so rapid clicks never overwrite each other.
+let recordQueue = Promise.resolve();
+
+// Short-lived in-memory frame cache for pre-click & standby screenshots so a
+// click on an SPA button, dropdown, modal, or link captures the *pre-click* screen
+// (where the clicked button actually sits under the cursor), while staying safely
+// under Chrome's 2 calls/sec captureVisibleTab quota.
+const MIN_CAPTURE_GAP_MS = 510;
+let lastCaptureAt = 0;
+const standbyByTab = new Map();
+const tabGenByTab = new Map();
+const preCaptureById = new Map();
+
+function bumpTabGen(tabId) {
+  if (!tabId) return 0;
+  const next = (tabGenByTab.get(tabId) || 0) + 1;
+  tabGenByTab.set(tabId, next);
+  return next;
+}
+
+async function safeCaptureRaw(windowId, { respectQuota = true, waitForQuota = false } = {}) {
+  const now = Date.now();
+  const elapsed = now - lastCaptureAt;
+  if (elapsed < MIN_CAPTURE_GAP_MS) {
+    if (waitForQuota) {
+      await new Promise((resolve) => setTimeout(resolve, MIN_CAPTURE_GAP_MS - elapsed + 16));
+    } else if (respectQuota) {
+      return null;
+    }
+  }
+  lastCaptureAt = Date.now();
+  try {
+    return await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 92 });
+  } catch (error) {
+    const msg = String(error?.message || error);
+    // Chrome caps captureVisibleTab at 2 calls/sec. On critical captures, wait once
+    // and retry so we never silently leave a step with a blank frame.
+    if (waitForQuota && /MAX_CAPTURE_VISIBLE_TAB/i.test(msg)) {
+      await new Promise((resolve) => setTimeout(resolve, 540));
+      lastCaptureAt = Date.now();
+      try {
+        return await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 92 });
+      } catch (retryErr) {
+        console.warn('[ClickDemo] captureVisibleTab retry failed:', retryErr?.message || retryErr);
+        return null;
+      }
+    }
+    console.warn('[ClickDemo] captureVisibleTab failed:', msg);
+    return null;
+  }
+}
+
+function standbyMatchesPayload(standby, payload) {
+  if (!standby?.dataUrl || standby.stale) return false;
+  if (payload?.pageUrl && standby.url && standby.url !== payload.pageUrl) return false;
+  const sx = Number(payload?.scroll?.x) || 0;
+  const sy = Number(payload?.scroll?.y) || 0;
+  return Math.abs((standby.scrollX || 0) - sx) <= 6 && Math.abs((standby.scrollY || 0) - sy) <= 6;
+}
+
+function prunePreCaptures() {
+  if (preCaptureById.size <= 4) return;
+  const keys = [...preCaptureById.keys()];
+  for (const key of keys.slice(0, keys.length - 4)) preCaptureById.delete(key);
+}
+
+const DEFAULT_SETTINGS = {
+  autoRedact: true,
+  captureFrames: true,
+  webpQuality: 0.82,
+  defaultScale: 1.55,
+  motion: 'smooth',
+  embedAutoplay: false,
+};
+
+/* --------------------------------- state --------------------------------- */
+
+async function getState() {
+  const stored = await chrome.storage.session.get(STATE_KEY);
+  return stored[STATE_KEY] ?? { recording: false, sessionId: null, stepCount: 0, tabId: null, startedAt: 0 };
+}
+
+async function setState(patch) {
+  const next = { ...(await getState()), ...patch };
+  await chrome.storage.session.set({ [STATE_KEY]: next });
+  await updateBadge(next);
+  return next;
+}
+
+async function getSettings() {
+  const stored = await chrome.storage.local.get(SETTINGS_KEY);
+  return { ...DEFAULT_SETTINGS, ...(stored[SETTINGS_KEY] || {}) };
+}
+
+async function setSettings(patch) {
+  const next = { ...(await getSettings()), ...patch };
+  await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+  return next;
+}
+
+async function updateBadge(state) {
+  try {
+    if (state.recording) {
+      await chrome.action.setBadgeText({ text: String(Math.min(99, state.stepCount || 0)) });
+      await chrome.action.setBadgeBackgroundColor({ color: '#f43f5e' });
+      await chrome.action.setTitle({ title: `ClickDemo — recording (${state.stepCount || 0} steps)` });
+    } else {
+      await chrome.action.setBadgeText({ text: '' });
+      await chrome.action.setTitle({ title: 'ClickDemo Studio' });
+    }
+  } catch {
+    /* badge is cosmetic; never let it break the state machine */
+  }
+}
+
+/* ------------------------------- recording ------------------------------- */
+
+async function startRecording(tabId) {
+  const settings = await getSettings();
+  const tab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : null;
+
+  const session = createSession({
+    title: guessTitle({ pageTitle: tab?.title, siteUrl: tab?.url }),
+    siteUrl: tab?.url || '',
+    motion: settings.motion || 'smooth',
+    viewport: { width: tab?.width || 1280, height: tab?.height || 800 },
+  });
+  await saveSession(session);
+  await setState({ recording: true, sessionId: session.id, stepCount: 0, tabId: tabId ?? null, startedAt: Date.now(), settings });
+  await chrome.storage.session.set({ [ACTIVE_SESSION_KEY]: session.id });
+
+  if (tabId) {
+    // Capture the clean starting screen *before* injecting the overlay pill so
+    // even an instant 1ms SPA click immediately after Start has the exact Page 1 frame.
+    if (settings.captureFrames && tab?.windowId != null) {
+      const gen = bumpTabGen(tabId);
+      const initialUrl = await safeCaptureRaw(tab.windowId, { respectQuota: false });
+      if (initialUrl && tabGenByTab.get(tabId) === gen) {
+        standbyByTab.set(tabId, {
+          dataUrl: initialUrl,
+          url: tab.url || '',
+          scrollX: 0,
+          scrollY: 0,
+          capturedAt: Date.now(),
+          stale: false,
+        });
+      }
+    }
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/recorder.js'] });
+    } catch (error) {
+      // Roll back cleanly so a failed injection never leaves a stuck recording state
+      // or an orphan empty session in IndexedDB.
+      standbyByTab.delete(tabId);
+      await setState({ recording: false, sessionId: null, stepCount: 0, tabId: null, startedAt: 0 });
+      await deleteSession(session.id).catch(() => {});
+      return { ok: false, reason: 'inject_failed', message: String(error?.message || error) };
+    }
+  }
+  return { ok: true, sessionId: session.id };
+}
+
+async function stopRecording({ reason = 'user' } = {}) {
+  // Wait for any in-flight step capture to finish before closing the session.
+  await recordQueue.catch(() => {});
+  const state = await getState();
+  const settings = await getSettings();
+
+  let session = state.sessionId ? await loadSession(state.sessionId) : null;
+
+  // Capture the final result screen if the page visually changed after the last click
+  // (e.g. confirmation toast, opened settings view, navigated result page), just like
+  // Arcade / Supademo / Tango so the demo shows the outcome of the final click.
+  if (state.tabId && session && session.steps.length > 0 && session.steps.length < MAX_STEPS && settings.captureFrames) {
+    try {
+      const [evalRes] = await chrome.scripting.executeScript({
+        target: { tabId: state.tabId },
+        func: () => window.__clickDemoRecorder?.prepareFinalCapture?.() || null,
+      });
+      const finalInfo = evalRes?.result;
+      if (finalInfo?.changed) {
+        // Give the compositor two frames to paint without the pill before capture.
+        await new Promise((r) => setTimeout(r, 90));
+        const tab = await chrome.tabs.get(state.tabId).catch(() => null);
+        if (tab?.windowId != null) {
+          const rawUrl = await safeCaptureRaw(tab.windowId, { respectQuota: false, waitForQuota: true });
+          if (rawUrl) {
+            const regions = settings.autoRedact ? finalInfo.regions || [] : [];
+            const processed = await processCapturedFrame(rawUrl, regions, {
+              quality: settings.webpQuality,
+              reconcileViewport: finalInfo.viewport || null,
+              redaction: { blockSize: 9 },
+            });
+            const { session: next, added } = addStep(session, {
+              kind: 'result',
+              label: 'Final result',
+              note: '',
+              nx: 0.5,
+              ny: 0.5,
+              x: (finalInfo.viewport?.width || 1280) / 2,
+              y: (finalInfo.viewport?.height || 800) / 2,
+              viewport: finalInfo.viewport || session.viewport,
+              devicePixelRatio: finalInfo.devicePixelRatio || 1,
+              scale: 1,
+              durationMs: 700,
+              regions: settings.autoRedact ? processed.regions || [] : [],
+              piiTypes: finalInfo.piiTypes || [],
+              pageUrl: finalInfo.pageUrl || session.siteUrl,
+            });
+            if (added) {
+              const step = next.steps[next.steps.length - 1];
+              step.frameId = await saveFrame({
+                sessionId: next.id,
+                stepId: step.id,
+                dataUrl: processed.dataUrl,
+                width: processed.width,
+                height: processed.height,
+              });
+              session = next;
+            }
+          }
+        }
+      }
+    } catch {
+      /* tab may have navigated cross-origin or closed */
+    }
+  }
+
+  await setState({ recording: false, tabId: null });
+
+  if (state.tabId) {
+    standbyByTab.delete(state.tabId);
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: state.tabId },
+        func: () => window.__clickDemoRecorder?.stop?.(),
+      });
+    } catch {
+      /* tab may already be gone */
+    }
+  }
+  preCaptureById.clear();
+
+  if (session) {
+    if (!session.steps.length) {
+      await deleteSession(session.id).catch(() => {});
+      await setState({ sessionId: null, stepCount: 0 });
+      return { ok: true, sessionId: null, stepCount: 0, discarded: true, settings };
+    }
+    session.updatedAt = Date.now();
+    await saveSession(session);
+  }
+  if (reason === 'cross_origin') {
+    try {
+      await chrome.action.setBadgeText({ text: '!' });
+      await chrome.action.setBadgeBackgroundColor({ color: '#f59e0b' });
+      await chrome.action.setTitle({ title: 'ClickDemo — recording stopped after cross-origin navigation (saved locally)' });
+      setTimeout(() => {
+        chrome.action.setBadgeText({ text: '' }).catch(() => {});
+      }, 6000);
+    } catch {
+      /* ignore */
+    }
+  }
+  return { ok: true, sessionId: state.sessionId, stepCount: session?.steps?.length || 0, settings };
+}
+
+/**
+ * Captures (or selects the pre-click / standby capture of) the visible tab and
+ * returns a redacted, WebP-compressed frame. Reconciles auto-detected PII regions
+ * against the actual captured bitmap size *before* pixel redaction so vertical
+ * viewport/chrome mismatches never shift the blur box.
+ */
+async function captureFrameFor(tabId, windowId, stepInput, settings) {
+  if (!settings.captureFrames) return null;
+  try {
+    const preEntry = stepInput?.preCaptureId ? preCaptureById.get(stepInput.preCaptureId) : null;
+    if (preEntry?.promise) {
+      await preEntry.promise.catch(() => {});
+    }
+    if (stepInput?.preCaptureId) preCaptureById.delete(stepInput.preCaptureId);
+
+    // Bump generation so any in-flight standby capture started *before* this click
+    // can never overwrite the post-click standby slot.
+    bumpTabGen(tabId);
+
+    const standby = tabId ? standbyByTab.get(tabId) : null;
+    const standbyOk = standbyMatchesPayload(standby, stepInput);
+
+    let dataUrl = null;
+    // If the click's own SPA handler mutated the DOM *before* PRE_CAPTURE finished
+    // (common on instant clicks / fast taps), prefer the pre-click standby snapshot
+    // so the screenshot still shows the button right under the cursor!
+    if ((stepInput?.domMutatedBeforePreCapture || stepInput?.useStandby) && standbyOk && !stepInput?.domDirtyBeforeClick) {
+      dataUrl = standby.dataUrl;
+    } else if (preEntry?.dataUrl) {
+      dataUrl = preEntry.dataUrl;
+    } else if (standbyOk && (stepInput?.domMutatedBeforePreCapture || stepInput?.useStandby)) {
+      dataUrl = standby.dataUrl;
+    } else {
+      dataUrl = await safeCaptureRaw(windowId, { respectQuota: false, waitForQuota: true });
+      if (!dataUrl && standbyOk) dataUrl = standby.dataUrl;
+    }
+
+    if (standby && stepInput?.domMutatedDuringClick) {
+      standby.stale = true;
+    }
+    if (!dataUrl) return null;
+
+    const regions = settings.autoRedact ? stepInput.regions || [] : [];
+    const processed = await processCapturedFrame(dataUrl, regions, {
+      quality: settings.webpQuality,
+      reconcileViewport: stepInput?.viewport || null,
+      redaction: { blockSize: 9 },
+    });
+    return {
+      dataUrl: processed.dataUrl,
+      width: processed.width,
+      height: processed.height,
+      rawWidth: processed.rawWidth,
+      rawHeight: processed.rawHeight,
+      regions: processed.regions,
+      report: processed.report,
+    };
+  } catch (error) {
+    console.warn('[ClickDemo] frame capture failed:', error?.message || error);
+    return null;
+  }
+}
+
+async function recordStepInternal(payload, sender) {
+  const state = await getState();
+  if (!state.recording || !state.sessionId) return { ok: false, reason: 'not_recording' };
+
+  const session = await loadSession(state.sessionId);
+  if (!session) return { ok: false, reason: 'session_missing' };
+
+  if (session.steps.length >= MAX_STEPS) {
+    return { ok: false, reason: 'step_limit_reached', stepCount: session.steps.length };
+  }
+
+  const settings = await getSettings();
+  const tabId = sender?.tab?.id ?? state.tabId;
+  const windowId = sender?.tab?.windowId;
+
+  // The page may have navigated right before the click: keep the session title
+  // and URL fresh so the export header is not stale.
+  if (payload?.pageTitle && !session.steps.length) {
+    session.title = redactText(String(payload.pageTitle).slice(0, 100)) || session.title;
+  }
+  if (payload?.pageUrl) session.siteUrl = String(payload.pageUrl).slice(0, 500);
+
+  const frame = await captureFrameFor(tabId, windowId, payload, settings);
+
+  const label = redactText(payload?.label || '');
+  const note = redactText(payload?.note || '');
+  const piiTypes = detectPiiTypes(`${payload?.label || ''} ${payload?.textSnippet || ''}`);
+
+  const stepViewport = payload?.viewport || { width: session.viewport?.width || 1280, height: session.viewport?.height || 800 };
+  const autoScale = suggestScaleForStep(payload, stepViewport);
+  const zoomEnabled = payload?.kind === 'result' ? false : autoScale > 1.04;
+
+  const { session: next, added } = addStep(session, {
+    ...payload,
+    label,
+    note,
+    viewport: stepViewport,
+    zoomEnabled,
+    scale: payload?.scale ?? autoScale,
+    regions: settings.autoRedact ? payload?.regions || [] : [],
+  });
+  if (!added) return { ok: false, reason: 'step_limit_reached' };
+
+  const step = next.steps[next.steps.length - 1];
+  if (frame) {
+    const frameId = await saveFrame({
+      sessionId: next.id,
+      stepId: step.id,
+      dataUrl: frame.dataUrl,
+      width: frame.width,
+      height: frame.height,
+    });
+    step.frameId = frameId;
+    if (frame.width && frame.height) {
+      // `window.innerHeight` and the captured frame can disagree by a scrollbar
+      // or browser-chrome rounding. The frame is ground truth, so re-derive the
+      // normalized click point from it; regions were already reconciled & merged
+      // inside `processCapturedFrame` before destructive baking.
+      const reconciled = reconcileStepToFrame(step, {
+        width: frame.rawWidth || frame.width,
+        height: frame.rawHeight || frame.height,
+      });
+      Object.assign(step, reconciled);
+      if (settings.autoRedact && Array.isArray(frame.regions)) {
+        step.regions = frame.regions;
+      }
+      next.viewport = { width: step.viewport.width, height: step.viewport.height };
+    }
+  }
+  step.piiTypes = [...new Set([...(step.piiTypes || []), ...piiTypes])];
+
+  await saveSession(next);
+  await setState({ stepCount: next.steps.length });
+  return { ok: true, stepCount: next.steps.length, frameId: step.frameId || null, piiTypes: step.piiTypes };
+}
+
+function recordStep(payload, sender) {
+  const run = recordQueue.then(() => recordStepInternal(payload, sender));
+  recordQueue = run.catch(() => {});
+  return run;
+}
+
+/* -------------------------------- messages -------------------------------- */
+
+const HANDLERS = {
+  async PING() {
+    return { ok: true, pong: true };
+  },
+
+  async GET_STATUS() {
+    const state = await getState();
+    const settings = await getSettings();
+    return { ok: true, ...state, settings };
+  },
+
+  async START_RECORDING(message) {
+    const state = await getState();
+    if (state.recording) return { ok: true, alreadyRecording: true, sessionId: state.sessionId };
+    return await startRecording(message.tabId);
+  },
+
+  async STOP_RECORDING() {
+    return await stopRecording();
+  },
+
+  async TOGGLE_RECORDING(message) {
+    const state = await getState();
+    if (state.recording) return await stopRecording();
+    return await startRecording(message.tabId);
+  },
+
+  async REFRESH_STANDBY(message, sender) {
+    const state = await getState();
+    if (!state.recording) return { ok: false, reason: 'not_recording' };
+    const settings = await getSettings();
+    if (!settings.captureFrames) return { ok: true, skipped: true };
+    const tabId = sender?.tab?.id ?? state.tabId;
+    const windowId = sender?.tab?.windowId;
+    const gen = tabId ? (tabGenByTab.get(tabId) || 0) : 0;
+    const dataUrl = await safeCaptureRaw(windowId, { respectQuota: true });
+    if (!dataUrl) return { ok: true, skipped: true };
+    // Drop the capture if a click happened while it was in flight.
+    if (tabId && (tabGenByTab.get(tabId) || 0) === gen) {
+      standbyByTab.set(tabId, {
+        dataUrl,
+        url: message.payload?.pageUrl || '',
+        scrollX: Number(message.payload?.scroll?.x) || 0,
+        scrollY: Number(message.payload?.scroll?.y) || 0,
+        capturedAt: Date.now(),
+        stale: false,
+      });
+    }
+    return { ok: true };
+  },
+
+  async PRE_CAPTURE(message, sender) {
+    const state = await getState();
+    if (!state.recording) return { ok: false, reason: 'not_recording' };
+    const settings = await getSettings();
+    if (!settings.captureFrames) return { ok: true, skipped: true };
+    const preCaptureId = message.payload?.preCaptureId;
+    if (!preCaptureId) return { ok: false, reason: 'missing_id' };
+    const windowId = sender?.tab?.windowId;
+    const entry = {
+      dataUrl: null,
+      url: message.payload?.pageUrl || '',
+      scrollX: Number(message.payload?.scroll?.x) || 0,
+      scrollY: Number(message.payload?.scroll?.y) || 0,
+      promise: null,
+    };
+    entry.promise = safeCaptureRaw(windowId, { respectQuota: true }).then((url) => {
+      entry.dataUrl = url;
+      return url;
+    });
+    preCaptureById.set(preCaptureId, entry);
+    prunePreCaptures();
+    await entry.promise;
+    return { ok: true, captured: Boolean(entry.dataUrl) };
+  },
+
+  async RECORD_STEP(message, sender) {
+    return await recordStep(message.payload, sender);
+  },
+
+  async GET_SETTINGS() {
+    return { ok: true, settings: await getSettings() };
+  },
+
+  async SET_SETTINGS(message) {
+    return { ok: true, settings: await setSettings(message.patch || {}) };
+  },
+
+  async LIST_SESSIONS() {
+    const sessions = await listSessions();
+    return {
+      ok: true,
+      sessions: sessions.map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        createdAt: s.createdAt,
+        stepCount: s.steps.length,
+        viewport: s.viewport,
+        siteUrl: s.siteUrl,
+        regionCount: s.steps.reduce((sum, step) => sum + (step.regions?.length || 0), 0),
+      })),
+    };
+  },
+
+  async GET_SESSION(message) {
+    const session = await loadSession(message.id);
+    if (!session) return { ok: false, reason: 'not_found' };
+    return { ok: true, session };
+  },
+
+  async GET_SESSION_FRAMES(message) {
+    const frames = await loadSessionFrames(message.id);
+    return { ok: true, frames: Object.fromEntries([...frames].map(([stepId, frame]) => [stepId, frame.dataUrl])) };
+  },
+
+  async GET_FRAME(message) {
+    const frame = await loadFrame(message.id);
+    return frame ? { ok: true, frame } : { ok: false, reason: 'not_found' };
+  },
+
+  async SAVE_FRAME(message) {
+    const { sessionId, stepId, dataUrl, width, height, mime, previousFrameId } = message;
+    if (!sessionId || !stepId || !dataUrl) return { ok: false, reason: 'invalid_frame' };
+    if (previousFrameId) await deleteFrame(previousFrameId).catch(() => {});
+    const frameId = await saveFrame({ sessionId, stepId, dataUrl, width, height, mime: mime || 'image/webp' });
+    return { ok: true, frameId };
+  },
+
+  async DELETE_FRAME(message) {
+    if (!message.id) return { ok: false, reason: 'missing_id' };
+    await deleteFrame(message.id);
+    return { ok: true };
+  },
+
+  async IMPORT_BUNDLE(message) {
+    const { session, frames } = parseImportedBundle(message.bundle || {});
+    for (const step of session.steps) {
+      const dataUrl = frames[step.id];
+      if (!dataUrl) continue;
+      const mimeMatch = /^data:(image\/[a-z+]+);/i.exec(dataUrl);
+      const frameId = await saveFrame({
+        sessionId: session.id,
+        stepId: step.id,
+        dataUrl,
+        width: step.viewport?.width || session.viewport?.width || 1280,
+        height: step.viewport?.height || session.viewport?.height || 800,
+        mime: mimeMatch ? mimeMatch[1] : 'image/webp',
+      });
+      step.frameId = frameId;
+    }
+    const saved = await saveSession(session);
+    return { ok: true, session: saved, frameCount: Object.keys(frames).length };
+  },
+
+  async DELETE_SESSION(message) {
+    await deleteSession(message.id);
+    const state = await getState();
+    if (state.sessionId === message.id) {
+      await setState({ sessionId: null, stepCount: 0, recording: false });
+    }
+    return { ok: true };
+  },
+
+  async SAVE_SESSION(message) {
+    const saved = await saveSession(message.session);
+    return { ok: true, session: saved };
+  },
+
+  async STORAGE_USAGE() {
+    return { ok: true, usage: await storageUsage() };
+  },
+};
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const handler = HANDLERS[message?.type];
+  if (!handler) {
+    sendResponse({ ok: false, reason: 'unknown_message', type: message?.type });
+    return false;
+  }
+  handler(message, sender)
+    .then((result) => sendResponse(result))
+    .catch((error) => sendResponse({ ok: false, reason: 'handler_error', message: String(error?.message || error) }));
+  return true; // keep the channel open for the async response
+});
+
+/* ------------------------------- lifecycle ------------------------------- */
+
+chrome.runtime.onInstalled.addListener(async (details) => {
+  await chrome.storage.session.set({ [STATE_KEY]: { recording: false, sessionId: null, stepCount: 0, tabId: null, startedAt: 0 } });
+  const settings = await getSettings();
+  await setSettings(settings);
+  if (details.reason === 'install') {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('src/studio/studio.html?welcome=1') }).catch(() => {});
+  }
+});
+
+chrome.runtime.onStartup.addListener(async () => {
+  await setState({ recording: false, tabId: null });
+});
+
+// A tab that closes mid-recording must not leave a stale tabId.
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const state = await getState();
+  if (state.recording && state.tabId === tabId) await stopRecording();
+});
+
+// Re-inject the recorder after same-origin navigations during an active recording.
+// If Chrome revoked activeTab (cross-origin navigation), stop cleanly rather than
+// leaving the badge stuck on REC with no live recorder.
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete') return;
+  const state = await getState();
+  if (!state.recording || state.tabId !== tabId) return;
+  try {
+    const settings = await getSettings();
+    if (settings.captureFrames && tab?.windowId != null) {
+      const gen = bumpTabGen(tabId);
+      const navUrl = await safeCaptureRaw(tab.windowId, { respectQuota: false });
+      if (navUrl && tabGenByTab.get(tabId) === gen) {
+        standbyByTab.set(tabId, {
+          dataUrl: navUrl,
+          url: tab.url || '',
+          scrollX: 0,
+          scrollY: 0,
+          capturedAt: Date.now(),
+          stale: false,
+        });
+      }
+    }
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/recorder.js'] });
+  } catch {
+    await stopRecording({ reason: 'cross_origin' });
+  }
+});
+
+chrome.commands?.onCommand.addListener(async (command) => {
+  if (command !== 'toggle-recording') return;
+  const state = await getState();
+  if (state.recording) {
+    await stopRecording();
+    return;
+  }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  await startRecording(tab?.id);
+});

@@ -32,6 +32,12 @@
     "sample": "node scripts/export-sample.mjs",
     "icons": "node scripts/make-icons.mjs",
     "check": "node scripts/check.mjs",
+    "build:ext": "node scripts/build-ext.mjs",
+    "build:desktop-web": "node scripts/build-desktop-web.mjs",
+    "desktop:check": "node scripts/desktop.mjs check",
+    "desktop:test": "node scripts/desktop.mjs test",
+    "desktop:dev": "node scripts/desktop.mjs dev",
+    "desktop:build": "node scripts/desktop.mjs build",
     "package": "node scripts/package.mjs"
   },
   "dependencies": {},

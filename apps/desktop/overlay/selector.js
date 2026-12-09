@@ -1,0 +1,324 @@
+const invoke = window.__TAURI__?.core?.invoke;
+
+const el = {
+  backdrop: document.getElementById('backdrop'),
+  highlight: document.getElementById('highlight'),
+  highlightBadge: document.getElementById('highlight-badge'),
+  regionActions: document.getElementById('region-actions'),
+  regionSize: document.getElementById('region-size'),
+  regionConfirm: document.getElementById('region-confirm'),
+  regionReset: document.getElementById('region-reset'),
+  displayLayer: document.getElementById('display-layer'),
+  toolbar: document.getElementById('toolbar'),
+  toolbarHint: document.getElementById('toolbar-hint'),
+  cancelBtn: document.getElementById('cancel-btn'),
+};
+
+const params = new URLSearchParams(location.search);
+const initialMode = window.__CLICKVIDEO_INITIAL_MODE__ || params.get('mode');
+let mode = ['window', 'region', 'display'].includes(initialMode) ? initialMode : 'window';
+let targets = {
+  virtualScreen: { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
+  monitors: [],
+  windows: [],
+};
+let hoveredWindow = null;
+let dragState = null;
+let selectedRegion = null;
+let submitting = false;
+
+function scaleMetrics() {
+  const vs = targets.virtualScreen;
+  const cssW = Math.max(1, window.innerWidth);
+  const cssH = Math.max(1, window.innerHeight);
+  return {
+    originX: vs.x,
+    originY: vs.y,
+    scaleX: vs.width / cssW,
+    scaleY: vs.height / cssH,
+  };
+}
+
+function cssToPhys(cx, cy) {
+  const m = scaleMetrics();
+  return {
+    x: Math.round(m.originX + cx * m.scaleX),
+    y: Math.round(m.originY + cy * m.scaleY),
+  };
+}
+
+function physRectToCss(rect) {
+  const m = scaleMetrics();
+  return {
+    left: (rect.x - m.originX) / m.scaleX,
+    top: (rect.y - m.originY) / m.scaleY,
+    width: rect.width / m.scaleX,
+    height: rect.height / m.scaleY,
+  };
+}
+
+function positionToolbarOnPrimaryMonitor() {
+  const primary = targets.monitors.find((m) => m.isPrimary) || targets.monitors[0];
+  if (!primary) return;
+  const css = physRectToCss(primary);
+  el.toolbar.style.left = `${Math.round(css.left + css.width / 2)}px`;
+  el.toolbar.style.top = `${Math.round(css.top + 22)}px`;
+}
+
+function setHighlight(physRect, badgeHtml = '') {
+  if (!physRect || physRect.width <= 0 || physRect.height <= 0) {
+    el.highlight.hidden = true;
+    el.backdrop.classList.remove('has-cutout');
+    return;
+  }
+  const css = physRectToCss(physRect);
+  el.highlight.style.left = `${Math.round(css.left)}px`;
+  el.highlight.style.top = `${Math.round(css.top)}px`;
+  el.highlight.style.width = `${Math.max(4, Math.round(css.width))}px`;
+  el.highlight.style.height = `${Math.max(4, Math.round(css.height))}px`;
+  el.highlight.hidden = false;
+  el.backdrop.classList.add('has-cutout');
+  el.highlightBadge.innerHTML = badgeHtml;
+  el.highlightBadge.hidden = !badgeHtml;
+  el.highlightBadge.classList.toggle('is-inside', css.top < 46);
+}
+
+function renderDisplayCards() {
+  el.displayLayer.innerHTML = '';
+  for (const mon of targets.monitors) {
+    const css = physRectToCss(mon);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'display-card';
+    btn.style.left = `${Math.round(css.left + css.width / 2)}px`;
+    btn.style.top = `${Math.round(css.top + css.height / 2)}px`;
+    btn.innerHTML = `<strong>${escapeHtml(mon.name)}</strong><span>点击开始全屏 / 跨应用录制</span>`;
+    btn.addEventListener('mouseenter', () => {
+      setHighlight({ x: mon.x, y: mon.y, width: mon.width, height: mon.height }, escapeHtml(mon.name));
+    });
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      confirmTarget({
+        mode: 'display',
+        id: mon.id,
+        name: mon.name,
+        rect: { x: mon.x, y: mon.y, width: mon.width, height: mon.height },
+      });
+    });
+    el.displayLayer.appendChild(btn);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function setMode(nextMode) {
+  mode = nextMode;
+  selectedRegion = null;
+  dragState = null;
+  hoveredWindow = null;
+  el.regionActions.hidden = true;
+  document.body.className = `mode-${mode}`;
+
+  for (const btn of el.toolbar.querySelectorAll('.mode-btn')) {
+    btn.classList.toggle('is-active', btn.dataset.mode === mode);
+  }
+
+  if (mode === 'window') {
+    el.toolbarHint.textContent = '悬停选择窗口 · 单击锁定 · 拖拽可框选区域';
+    el.displayLayer.hidden = true;
+    setHighlight(null);
+  } else if (mode === 'region') {
+    el.toolbarHint.textContent = '按住鼠标左键拖拽框选录制区域';
+    el.displayLayer.hidden = true;
+    setHighlight(null);
+  } else {
+    el.toolbarHint.textContent = '点击任意显示器卡片立即开始全屏录制';
+    el.displayLayer.hidden = false;
+    renderDisplayCards();
+    const primary = targets.monitors[0];
+    if (primary) {
+      setHighlight({ x: primary.x, y: primary.y, width: primary.width, height: primary.height }, escapeHtml(primary.name));
+    }
+  }
+}
+
+function hitTestWindow(physX, physY) {
+  for (const win of targets.windows) {
+    if (physX >= win.x && physY >= win.y && physX < win.x + win.width && physY < win.y + win.height) {
+      return win;
+    }
+  }
+  return null;
+}
+
+function isUiElement(target) {
+  return Boolean(target?.closest?.('#toolbar, #region-actions, .display-card'));
+}
+
+function showRegionActions(physRect) {
+  const css = physRectToCss(physRect);
+  el.regionSize.textContent = `${physRect.width} × ${physRect.height}`;
+  el.regionActions.hidden = false;
+  const barW = 240;
+  const left = Math.min(Math.max(12, css.left + css.width - barW), window.innerWidth - barW - 12);
+  const below = css.top + css.height + 10;
+  const top = below + 46 < window.innerHeight ? below : Math.max(76, css.top - 48);
+  el.regionActions.style.left = `${Math.round(left)}px`;
+  el.regionActions.style.top = `${Math.round(top)}px`;
+}
+
+async function cancelSelector() {
+  if (submitting) return;
+  submitting = true;
+  try {
+    await invoke?.('desktop_cancel_selector');
+  } catch {
+    /* window may already be closing */
+  }
+}
+
+async function confirmTarget(target) {
+  if (submitting) return;
+  submitting = true;
+  try {
+    await invoke?.('desktop_confirm_capture_target', { target });
+  } catch {
+    submitting = false;
+  }
+}
+
+el.toolbar.addEventListener('click', (event) => {
+  const btn = event.target.closest('.mode-btn');
+  if (btn?.dataset.mode) setMode(btn.dataset.mode);
+});
+el.cancelBtn.addEventListener('click', () => cancelSelector());
+el.regionReset.addEventListener('click', () => {
+  selectedRegion = null;
+  el.regionActions.hidden = true;
+  setHighlight(null);
+});
+el.regionConfirm.addEventListener('click', () => {
+  if (!selectedRegion) return;
+  confirmTarget({ mode: 'region', rect: selectedRegion });
+});
+
+window.addEventListener('mousemove', (event) => {
+  if (isUiElement(event.target) && !dragState) return;
+  const pt = cssToPhys(event.clientX, event.clientY);
+
+  if (dragState) {
+    const dx = Math.abs(event.clientX - dragState.startCssX);
+    const dy = Math.abs(event.clientY - dragState.startCssY);
+    if (dx >= 8 || dy >= 8) {
+      dragState.dragging = true;
+      if (mode === 'window') {
+        mode = 'region';
+        document.body.className = 'mode-region';
+        for (const btn of el.toolbar.querySelectorAll('.mode-btn')) {
+          btn.classList.toggle('is-active', btn.dataset.mode === 'region');
+        }
+      }
+    }
+    if (dragState.dragging) {
+      const left = Math.min(dragState.startPhysX, pt.x);
+      const top = Math.min(dragState.startPhysY, pt.y);
+      const width = Math.abs(pt.x - dragState.startPhysX);
+      const height = Math.abs(pt.y - dragState.startPhysY);
+      const rect = { x: left, y: top, width, height };
+      dragState.currentRect = rect;
+      setHighlight(rect, `${width} × ${height}`);
+    }
+    return;
+  }
+
+  if (mode === 'window') {
+    const win = hitTestWindow(pt.x, pt.y);
+    hoveredWindow = win;
+    if (!win) {
+      setHighlight(null);
+      return;
+    }
+    const app = win.appName ? `${escapeHtml(win.appName)} · ` : '';
+    const warn = win.elevated ? '<span class="warn">⚠ 管理员窗口</span>' : '';
+    setHighlight(
+      { x: win.x, y: win.y, width: win.width, height: win.height },
+      `${app}${escapeHtml(win.title)} (${win.width}×${win.height})${warn}`,
+    );
+  }
+});
+
+window.addEventListener('mousedown', (event) => {
+  if (event.button !== 0 || isUiElement(event.target) || mode === 'display') return;
+  const pt = cssToPhys(event.clientX, event.clientY);
+  selectedRegion = null;
+  el.regionActions.hidden = true;
+  dragState = {
+    startCssX: event.clientX,
+    startCssY: event.clientY,
+    startPhysX: pt.x,
+    startPhysY: pt.y,
+    dragging: false,
+    currentRect: null,
+  };
+});
+
+window.addEventListener('mouseup', (event) => {
+  if (event.button !== 0 || !dragState) return;
+  const finished = dragState;
+  dragState = null;
+
+  if (finished.dragging && finished.currentRect) {
+    if (finished.currentRect.width >= 40 && finished.currentRect.height >= 40) {
+      selectedRegion = finished.currentRect;
+      showRegionActions(selectedRegion);
+    } else {
+      setHighlight(null);
+    }
+    return;
+  }
+
+  if (mode === 'window') {
+    const pt = cssToPhys(event.clientX, event.clientY);
+    const win = hitTestWindow(pt.x, pt.y) || hoveredWindow;
+    if (win) {
+      confirmTarget({
+        mode: 'window',
+        hwnd: win.hwnd,
+        pid: win.pid,
+        title: win.title,
+        appName: win.appName,
+        rect: { x: win.x, y: win.y, width: win.width, height: win.height },
+      });
+    }
+  }
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    cancelSelector();
+  } else if (event.key === 'Enter' && selectedRegion) {
+    event.preventDefault();
+    confirmTarget({ mode: 'region', rect: selectedRegion });
+  }
+});
+
+async function boot() {
+  try {
+    const res = await invoke?.('desktop_list_capture_targets');
+    if (res?.ok && res.targets) {
+      targets = res.targets;
+    }
+  } catch {
+    /* fallback to default viewport */
+  }
+  positionToolbarOnPrimaryMonitor();
+  setMode(mode);
+}
+
+boot();

@@ -1,0 +1,991 @@
+/**
+ * ClickDemo content recorder.
+ *
+ * Injected on demand through `chrome.scripting.executeScript` (activeTab only —
+ * no `<all_urls>` host permission). It observes real user interaction and posts
+ * compact, already-normalized step payloads to the MV3 service worker.
+ *
+ * This file is a classic script on purpose: `executeScript` cannot inject ES
+ * modules, so it stays self-contained and dependency-free.
+ */
+(() => {
+  if (window.__clickDemoRecorder) {
+    window.__clickDemoRecorder.ping();
+    return;
+  }
+
+  const MAX_SNIPPET = 180;
+  const HOVER_SAMPLES = 14;
+  const MASKED_INPUT_TYPES = new Set(['password', 'email', 'tel', 'number', 'credit-card']);
+
+  let active = true;
+  let lastEventAt = 0;
+  let hoverTrail = [];
+  let lastPoint = null;
+  let overlay = null;
+
+  /* ---------------------------- selector builder ---------------------------- */
+
+  function isStableToken(value) {
+    if (!value) return false;
+    if (value.length > 48) return false;
+    // Reject CSS-in-JS / hashed class names that change on every build.
+    if (/^(css|sc|jsx|emotion|styled)-?[a-z0-9]{4,}$/i.test(value)) return false;
+    if (/\d{4,}/.test(value)) return false;
+    if (/[A-Za-z0-9+/=]{16,}/.test(value) && !/-/.test(value)) return false;
+    return /^[A-Za-z][\w-]*$/.test(value);
+  }
+
+  function buildSelector(el) {
+    if (!el || el.nodeType !== 1) return 'body';
+    const parts = [];
+    let node = el;
+    let depth = 0;
+
+    while (node && node.nodeType === 1 && depth < 5) {
+      let part = node.tagName.toLowerCase();
+
+      if (node.id && isStableToken(node.id)) {
+        parts.unshift(`#${CSS.escape(node.id)}`);
+        break;
+      }
+
+      const testId =
+        node.getAttribute('data-testid') ||
+        node.getAttribute('data-test-id') ||
+        node.getAttribute('data-qa') ||
+        node.getAttribute('data-cy');
+      if (testId) {
+        parts.unshift(`[data-testid="${testId.replace(/"/g, '\\"')}"]`);
+        break;
+      }
+
+      const aria = node.getAttribute('aria-label');
+      if (aria && aria.length < 40) {
+        parts.unshift(`${part}[aria-label="${aria.replace(/"/g, '\\"')}"]`);
+        break;
+      }
+
+      const role = node.getAttribute('role');
+      const name = node.getAttribute('name');
+      if (name && isStableToken(name)) {
+        parts.unshift(`${part}[name="${name}"]`);
+        break;
+      }
+      if (role) part += `[role="${role}"]`;
+
+      const parent = node.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter((child) => child.tagName === node.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(node) + 1})`;
+      }
+
+      parts.unshift(part);
+      node = parent;
+      depth += 1;
+    }
+
+    return parts.join(' > ') || 'body';
+  }
+
+  /* ------------------------------- text helpers ------------------------------ */
+
+  function visibleText(el) {
+    if (!el) return '';
+    const raw = (el.getAttribute('aria-label') || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    return raw.slice(0, MAX_SNIPPET);
+  }
+
+  function describeTarget(el) {
+    if (!el) return 'Click target';
+
+    // Form controls: the visible text lives in an associated <label>, not in the
+    // element itself, so "input" is never a useful caption.
+    const control = el.closest('input, textarea, select');
+    if (control) {
+      const name = fieldName(control);
+      const kind = (control.getAttribute('type') || control.tagName).toLowerCase();
+      const verb = kind === 'select' ? 'Choose' : 'Fill in';
+      return name ? `${verb} ${name}`.slice(0, 80) : `${verb} a field`.slice(0, 80);
+    }
+
+    const text = visibleText(el);
+    if (text) return text.slice(0, 80);
+    const placeholder = el.getAttribute?.('placeholder');
+    if (placeholder) return `Fill in ${placeholder}`.slice(0, 80);
+    const href = el.getAttribute?.('href');
+    if (href) return `${el.tagName.toLowerCase()} → ${href}`.slice(0, 80);
+    const aria = el.getAttribute?.('aria-label');
+    if (aria) return aria.slice(0, 80);
+    return el.tagName?.toLowerCase() || 'Click target';
+  }
+
+  /** Best-effort human name for a form control. */
+  function fieldName(control) {
+    if (!control) return '';
+    const clean = (value) => String(value || '').replace(/\s+/g, ' ').replace(/\*$/, '').trim();
+
+    const aria = clean(control.getAttribute('aria-label'));
+    if (aria) return aria;
+
+    // <label for="id">
+    if (control.id) {
+      const explicit = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+      const text = clean(explicit?.textContent);
+      if (text) return text;
+    }
+
+    // Wrapping <label>
+    const wrapping = control.closest('label');
+    if (wrapping) {
+      const text = clean(wrapping.textContent);
+      if (text && text.length < 60) return text;
+    }
+
+    // A sibling/parent <label> without `for` (very common in React apps)
+    const sibling = control.previousElementSibling;
+    if (sibling && sibling.tagName === 'LABEL') {
+      const text = clean(sibling.textContent);
+      if (text) return text;
+    }
+    const parentLabel = control.parentElement?.querySelector?.('label');
+    if (parentLabel) {
+      const text = clean(parentLabel.textContent);
+      if (text && text.length < 60) return text;
+    }
+
+    const placeholder = clean(control.getAttribute('placeholder'));
+    if (placeholder) return placeholder;
+    const name = clean(control.getAttribute('name'));
+    if (name) return name.replace(/[_-]+/g, ' ');
+    return '';
+  }
+
+  /** Confidence that we can turn the click into a readable narration line. */
+  function inferIntent(el) {
+    if (!el) return 'click';
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    if (tag === 'a') return 'navigate';
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return 'input';
+    if (type === 'submit' || role === 'button' || tag === 'button') return 'submit';
+    if (role === 'tab' || role === 'menuitem' || role === 'option') return 'select';
+    if (role === 'checkbox' || role === 'switch') return 'toggle';
+    return 'click';
+  }
+
+  function isSensitiveInput(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'input' && tag !== 'textarea') return false;
+    const type = (el.getAttribute('type') || 'text').toLowerCase();
+    const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (type === 'password') return true;
+    if (MASKED_INPUT_TYPES.has(type)) return true;
+    if (/cc-|current-password|new-password|one-time-code/.test(autocomplete)) return true;
+    const name = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('placeholder') || ''}`;
+    return /(password|passwd|secret|token|api[_-]?key|card|cvv|cvc|ssn|otp)/i.test(name);
+  }
+
+  /* ------------------------------- geometry -------------------------------- */
+
+  function rectOf(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return null;
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  }
+
+  function viewport() {
+    const vv = window.visualViewport;
+    if (vv && vv.scale > 1.01) {
+      return {
+        width: vv.width,
+        height: vv.height,
+        offsetLeft: vv.offsetLeft || 0,
+        offsetTop: vv.offsetTop || 0,
+        pinchScale: vv.scale,
+      };
+    }
+    return {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      offsetLeft: 0,
+      offsetTop: 0,
+      pinchScale: 1,
+    };
+  }
+
+  function toViewportPoint(clientX, clientY, vp) {
+    const x = clientX - (vp.offsetLeft || 0);
+    const y = clientY - (vp.offsetTop || 0);
+    return {
+      x,
+      y,
+      nx: vp.width ? Math.min(1, Math.max(0, x / vp.width)) : 0.5,
+      ny: vp.height ? Math.min(1, Math.max(0, y / vp.height)) : 0.5,
+    };
+  }
+
+  /* ------------------------------ PII scanning ------------------------------ */
+
+  // Keep in sync with src/core/pii-redactor.js — the recorder runs as a classic
+  // script (no ESM imports) so it carries a compact copy of the patterns. It only
+  // needs to locate *where* on screen the text lives; masking happens in core.
+  const SCAN_RULES = [
+    { type: 'api_key', regex: /\b(?:(?:sk|rk)_(?:live|test|proj)_[A-Za-z0-9]{10,}|sk-(?:proj-|live_|test_)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16})\b/g },
+    { type: 'jwt', regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
+    { type: 'bearer', regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/g },
+    { type: 'card', regex: /\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2}|6(?:011|5\d{2}))[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,4}\b/g },
+    { type: 'ssn', regex: /\b\d{3}-\d{2}-\d{4}\b/g },
+    { type: 'email', regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g },
+    { type: 'phone', regex: /\b(?:\+?86[-\s]?)?1[3-9]\d{9}\b/g },
+    { type: 'phone', regex: /\+\d{1,3}[ -]?(?:\(\d{1,4}\)[ -]?)?\d{3,4}[ -]?\d{3,4}(?:[ -]?\d{1,4})?/g },
+    { type: 'private_ip', regex: /\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/g },
+    { type: 'ip', regex: /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g },
+  ];
+
+  const SCAN_NODE_LIMIT = 900;
+  const SCAN_RECT_LIMIT = 24;
+  const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email']);
+
+  function findRuleMatches(text) {
+    const hits = [];
+    for (const rule of SCAN_RULES) {
+      const re = new RegExp(rule.regex.source, rule.regex.flags);
+      let m = re.exec(text);
+      let guard = 0;
+      while (m !== null && guard < 12) {
+        hits.push({ type: rule.type, index: m.index, end: m.index + m[0].length });
+        if (m[0].length === 0) re.lastIndex += 1;
+        m = re.exec(text);
+        guard += 1;
+      }
+    }
+    return hits;
+  }
+
+  /**
+   * Form values live in the `value` property, not in a text node, so a TreeWalker
+   * over text nodes cannot see `sk_live_…` sitting in an input. These are walked
+   * separately.
+   */
+  function scanInputValues(scope) {
+    const vp = viewport();
+    const regions = [];
+    const types = new Set();
+    let inputs;
+    try {
+      inputs = scope.querySelectorAll('input, textarea');
+    } catch {
+      return { regions, types };
+    }
+
+    for (const input of Array.from(inputs).slice(0, 60)) {
+      if (regions.length >= SCAN_RECT_LIMIT) break;
+      if (input.closest('[data-clickdemo-overlay]')) continue;
+      const type = (input.getAttribute('type') || 'text').toLowerCase();
+      const value = String(input.value ?? '');
+      const sensitive = isSensitiveInput(input);
+      const matches = value.trim() ? findRuleMatches(value) : [];
+      const looksSensitive = matches.length > 0;
+      if (!value.trim() || (!sensitive && !TEXT_INPUT_TYPES.has(type) && !looksSensitive)) continue;
+      if (!sensitive && !looksSensitive) continue;
+
+      const rect = rectOf(input);
+      if (!rect || rect.width < 2 || rect.height < 2) continue;
+      if (rect.top + rect.height < 0 || rect.top > vp.height) continue;
+
+      const x = Math.max(0, rect.left) / vp.width;
+      const y = Math.max(0, rect.top) / vp.height;
+      const w = Math.min(vp.width, rect.left + rect.width) / vp.width - x;
+      const h = Math.min(vp.height, rect.top + rect.height) / vp.height - y;
+      if (w <= 0 || h <= 0) continue;
+
+      const hitTypes = matches.length ? [...new Set(matches.map((m) => m.type))] : ['sensitive_input'];
+      for (const t of hitTypes) types.add(t);
+      regions.push({ x, y, w, h, mode: 'blur', source: 'auto', piiTypes: hitTypes });
+    }
+    return { regions, types };
+  }
+
+  /**
+   * Walks the visible text nodes and returns normalized rects for exact matched
+   * PII spans, plus the rects of password/secret/PII inputs. This is what makes
+   * "auto-blur PII" a real pixel operation instead of a text-only redaction.
+   */
+  function scanPiiRegions(root) {
+    const vp = viewport();
+    if (!vp.width || !vp.height) return { regions: [], types: [] };
+    const scope = root && root.isConnected ? root : document.body;
+    if (!scope) return { regions: [], types: [] };
+
+    const regions = [];
+    const types = new Set();
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        const parent = node.parentElement;
+        if (!parent) return NodeFilter.FILTER_REJECT;
+        if (parent.closest('[data-clickdemo-overlay]')) return NodeFilter.FILTER_REJECT;
+        const tag = parent.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') return NodeFilter.FILTER_REJECT;
+        const style = window.getComputedStyle(parent);
+        if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+
+    let visited = 0;
+    let node = walker.nextNode();
+    while (node && visited < SCAN_NODE_LIMIT && regions.length < SCAN_RECT_LIMIT) {
+      visited += 1;
+      const text = node.nodeValue;
+      const matches = findRuleMatches(text);
+      if (matches.length) {
+        for (const match of matches) {
+          if (regions.length >= SCAN_RECT_LIMIT) break;
+          const range = document.createRange();
+          try {
+            range.setStart(node, Math.max(0, Math.min(text.length, match.index)));
+            range.setEnd(node, Math.max(0, Math.min(text.length, match.end)));
+          } catch {
+            range.selectNodeContents(node);
+          }
+          const rects = Array.from(range.getClientRects()).slice(0, 3);
+          for (const rect of rects) {
+            if (rect.width < 2 || rect.height < 2) continue;
+            if (rect.bottom < 0 || rect.top > vp.height) continue;
+            const left = Math.max(0, rect.left);
+            const top = Math.max(0, rect.top);
+            const w = Math.min(vp.width, rect.right) - left;
+            const h = Math.min(vp.height, rect.bottom) - top;
+            if (w <= 0 || h <= 0) continue;
+            regions.push({
+              x: left / vp.width,
+              y: top / vp.height,
+              w: w / vp.width,
+              h: h / vp.height,
+              mode: 'blur',
+              source: 'auto',
+              piiTypes: [match.type],
+            });
+            types.add(match.type);
+            if (regions.length >= SCAN_RECT_LIMIT) break;
+          }
+        }
+      }
+      node = walker.nextNode();
+    }
+
+    // Sensitive / secret-bearing inputs: blur the whole control including its
+    // padding, so the value cannot peek out at the left or right edge.
+    const inputScan = scanInputValues(scope);
+    regions.push(...inputScan.regions);
+    for (const t of inputScan.types) types.add(t);
+
+    return { regions, types: [...types] };
+  }
+
+  function pushHoverSample(x, y) {
+    hoverTrail.push({ x, y });
+    if (hoverTrail.length > HOVER_SAMPLES) hoverTrail.shift();
+  }
+
+  /* -------------------------------- overlay -------------------------------- */
+
+  function ensureOverlay() {
+    if (overlay && document.documentElement.contains(overlay)) return overlay;
+    overlay = document.createElement('div');
+    overlay.setAttribute('data-clickdemo-overlay', '');
+    Object.assign(overlay.style, {
+      position: 'fixed',
+      right: '16px',
+      bottom: '16px',
+      zIndex: '2147483647',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      padding: '6px 8px 6px 12px',
+      borderRadius: '999px',
+      font: '600 12px/1 ui-sans-serif, system-ui, sans-serif',
+      color: '#e0f2fe',
+      background: 'rgba(8,15,30,0.9)',
+      boxShadow: '0 8px 28px -12px rgba(2,6,23,0.9)',
+      border: '1px solid rgba(56,189,248,0.45)',
+      pointerEvents: 'auto',
+      userSelect: 'none',
+    });
+
+    const dot = document.createElement('span');
+    Object.assign(dot.style, {
+      width: '8px',
+      height: '8px',
+      borderRadius: '50%',
+      background: '#f43f5e',
+      boxShadow: '0 0 0 3px rgba(244,63,94,0.25)',
+      flex: 'none',
+    });
+    const label = document.createElement('span');
+    label.textContent = 'ClickDemo · 0 steps';
+    label.setAttribute('data-clickdemo-overlay-label', '');
+
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.textContent = 'Stop';
+    Object.assign(stopBtn.style, {
+      border: '0',
+      borderRadius: '999px',
+      padding: '4px 9px',
+      marginLeft: '2px',
+      font: '700 11px/1 ui-sans-serif, system-ui, sans-serif',
+      color: '#fff',
+      background: '#f43f5e',
+      cursor: 'pointer',
+    });
+    stopBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        chrome.runtime.sendMessage({ type: 'STOP_RECORDING' });
+      } catch {
+        teardown();
+      }
+    });
+
+    overlay.appendChild(dot);
+    overlay.appendChild(label);
+    overlay.appendChild(stopBtn);
+    document.documentElement.appendChild(overlay);
+    return overlay;
+  }
+
+  function setOverlayCount(count) {
+    const el = ensureOverlay();
+    const label = el.querySelector('[data-clickdemo-overlay-label]');
+    if (label) label.textContent = `ClickDemo · ${count} step${count === 1 ? '' : 's'}`;
+  }
+
+  function removeOverlay() {
+    if (overlay && overlay.parentElement) overlay.remove();
+    overlay = null;
+  }
+
+  function hideOverlayForCapture() {
+    if (overlay) overlay.style.visibility = 'hidden';
+  }
+
+  function showOverlayAfterCapture() {
+    if (overlay && active) overlay.style.visibility = 'visible';
+  }
+
+  /* ------------------------------- messaging ------------------------------- */
+
+  let standbyTimer = 0;
+  let pendingPointer = null;
+  let standbyInFlight = false;
+  let domDirtySinceStandby = false;
+  let changedSinceLastStep = false;
+  let lastStepUrl = '';
+  let pageChangeObserver = null;
+
+  function startPageChangeWatch() {
+    if (pageChangeObserver || typeof MutationObserver !== 'function' || !document.body) return;
+    pageChangeObserver = new MutationObserver((records) => {
+      const meaningful = records.some((r) => {
+        const t = r.target instanceof Element ? r.target : r.target?.parentElement;
+        return !t || !t.closest('[data-clickdemo-overlay]');
+      });
+      if (!meaningful) return;
+      changedSinceLastStep = true;
+    });
+    pageChangeObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class', 'hidden', 'open', 'aria-hidden'],
+    });
+  }
+
+  function isNavigationLink(el) {
+    const link = el?.closest?.('a[href]');
+    if (!link) return false;
+    const href = (link.getAttribute('href') || '').trim();
+    if (!href || href === '#' || href.startsWith('javascript:')) return false;
+    return true;
+  }
+
+  function isInteractiveControl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    return Boolean(
+      el.closest('button, a, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [role="checkbox"], [role="switch"], input, select, textarea, label'),
+    );
+  }
+
+  function scheduleStandbyRefresh(delayMs = 560) {
+    clearTimeout(standbyTimer);
+    standbyTimer = window.setTimeout(() => {
+      if (!active || pendingPointer) return;
+      refreshStandby();
+    }, delayMs);
+  }
+
+  function refreshStandby() {
+    if (!active || standbyInFlight) return;
+    standbyInFlight = true;
+    hideOverlayForCapture();
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      standbyInFlight = false;
+      showOverlayAfterCapture();
+    };
+    const safety = window.setTimeout(restore, 900);
+    const dispatch = () => {
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: 'REFRESH_STANDBY',
+            payload: {
+              pageUrl: location.href,
+              scroll: { x: window.scrollX || 0, y: window.scrollY || 0 },
+              viewport: viewport(),
+            },
+          },
+          (res) => {
+            clearTimeout(safety);
+            restore();
+            if (chrome.runtime.lastError) return;
+            if (res?.ok && !res.skipped) {
+              domDirtySinceStandby = false;
+            } else if (res?.ok && res.skipped && active) {
+              // Quota wasn't ready yet — retry shortly so standby never stays stale.
+              scheduleStandbyRefresh(280);
+            }
+            if (res && res.ok === false && res.reason === 'not_recording') teardown();
+          },
+        );
+      } catch {
+        clearTimeout(safety);
+        teardown();
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(dispatch);
+    else dispatch();
+  }
+
+  function sendStepWithCleanFrame(payload) {
+    hideOverlayForCapture();
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      showOverlayAfterCapture();
+    };
+    // Safety fallback in case the worker takes unusually long or the tab navigates.
+    const safety = window.setTimeout(restore, 1200);
+
+    const dispatch = () => {
+      try {
+        chrome.runtime.sendMessage({ type: 'RECORD_STEP', payload }, (response) => {
+          clearTimeout(safety);
+          restore();
+          if (chrome.runtime.lastError) return;
+          if (response && typeof response.stepCount === 'number') setOverlayCount(response.stepCount);
+          if (response && response.ok === false && response.reason === 'not_recording') {
+            teardown();
+            return;
+          }
+          scheduleStandbyRefresh(280);
+        });
+      } catch {
+        clearTimeout(safety);
+        teardown();
+      }
+    };
+
+    lastStepUrl = location.href;
+    // If DOM already mutated during the click (e.g. SPA switched view), keep
+    // changedSinceLastStep = true so Stop captures the final post-click result screen!
+    changedSinceLastStep = Boolean(payload.domMutatedDuringClick);
+
+    if (payload.preCaptureId || payload.useStandby) {
+      dispatch();
+    } else if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => dispatch());
+    } else {
+      dispatch();
+    }
+  }
+
+  /* -------------------------------- capture -------------------------------- */
+
+  function buildClickPayload(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && target.closest('[data-clickdemo-overlay]')) return null;
+    // Clicking the extension's own UI must never be recorded.
+    if (target && target.closest('[data-clickdemo-owned]')) return null;
+
+    const now = Date.now();
+    const vp = viewport();
+    const rect = rectOf(target);
+    const snippet = visibleText(target);
+    const input = target && target.closest('input, textarea, select');
+    const sensitive = isSensitiveInput(input);
+    const scan = scanPiiRegions(document.body);
+    let pt = toViewportPoint(event.clientX, event.clientY, vp);
+
+    // Prefer a click point inside the element box (e.g. keyboard-activated buttons
+    // where clientX/clientY are 0, or clicks on outer padding).
+    if (rect) {
+      const insideX = event.clientX >= rect.left && event.clientX <= rect.left + rect.width;
+      const insideY = event.clientY >= rect.top && event.clientY <= rect.top + rect.height;
+      if (!insideX || !insideY) {
+        pt = toViewportPoint(rect.left + rect.width / 2, rect.top + rect.height / 2, vp);
+      }
+    }
+
+    return {
+      kind: inferIntent(target),
+      x: pt.x,
+      y: pt.y,
+      nx: pt.nx,
+      ny: pt.ny,
+      viewport: { width: vp.width, height: vp.height },
+      devicePixelRatio: window.devicePixelRatio || 1,
+      selector: buildSelector(target),
+      label: sensitive ? 'Fill in a protected field' : describeTarget(target),
+      textSnippet: sensitive ? '' : snippet,
+      inputType: input ? (input.getAttribute('type') || 'text') : null,
+      sensitive,
+      rect,
+      scroll: { x: window.scrollX || 0, y: window.scrollY || 0 },
+      hoverTrail: hoverTrail.slice(),
+      regions: scan.regions,
+      piiTypes: scan.types,
+      pageUrl: location.href,
+      pageTitle: document.title,
+      timestamp: now,
+    };
+  }
+
+  function cleanupPendingPointer(entry) {
+    if (!entry) return;
+    clearTimeout(entry.timeout);
+    try {
+      entry.observer?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    if (pendingPointer === entry) pendingPointer = null;
+  }
+
+  function flushPendingClick(entry, forceStandby = false) {
+    if (!entry || entry.flushed) return;
+    entry.flushed = true;
+    cleanupPendingPointer(entry);
+
+    const now = Date.now();
+    if (now - lastEventAt < 120) {
+      showOverlayAfterCapture();
+      return;
+    }
+    lastEventAt = now;
+
+    const payload = {
+      ...entry.payload,
+      preCaptureId: entry.preCaptureId,
+      domMutatedBeforePreCapture: Boolean(forceStandby || entry.domMutatedBeforePre),
+      domMutatedDuringClick: Boolean(entry.domMutatedBeforePre || entry.domMutatedAfterPre),
+      domDirtyBeforeClick: Boolean(entry.domDirtyBeforeClick),
+      useStandby: Boolean(forceStandby),
+    };
+    sendStepWithCleanFrame(payload);
+  }
+
+  function onPointerDown(event) {
+    if (!active) return;
+    if (event.button !== 0) return;
+    const payload = buildClickPayload(event);
+    if (!payload) return;
+
+    // Cancel any stale unfinished pointerdown (e.g. user dragged away without clicking).
+    if (pendingPointer) cleanupPendingPointer(pendingPointer);
+
+    const preCaptureId = `pc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const entry = {
+      preCaptureId,
+      payload,
+      targetEl,
+      isInteractive: isInteractiveControl(targetEl),
+      isLink: isNavigationLink(targetEl),
+      downAt: Date.now(),
+      clicked: false,
+      flushed: false,
+      preDone: false,
+      domMutatedBeforePre: false,
+      domMutatedAfterPre: false,
+      domDirtyBeforeClick: domDirtySinceStandby,
+      observer: null,
+      timeout: 0,
+    };
+
+    // Detect if the click handler mutates the page (SPA route switch, modal open/close)
+    // BEFORE PRE_CAPTURE finishes — in that case the service worker uses the pre-click
+    // standby frame so the screenshot still shows the button the user clicked.
+    if (typeof MutationObserver === 'function' && document.body) {
+      entry.observer = new MutationObserver((records) => {
+        const meaningful = records.some((r) => {
+          const t = r.target instanceof Element ? r.target : r.target?.parentElement;
+          return !t || !t.closest('[data-clickdemo-overlay]');
+        });
+        if (!meaningful) return;
+        if (!entry.preDone) entry.domMutatedBeforePre = true;
+        else entry.domMutatedAfterPre = true;
+      });
+      entry.observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'hidden', 'open', 'aria-hidden'],
+      });
+    }
+
+    pendingPointer = entry;
+    hideOverlayForCapture();
+
+    // Expire if the user pressed down and never completed a click (e.g. drag-select).
+    entry.timeout = window.setTimeout(() => {
+      if (pendingPointer === entry && !entry.clicked) {
+        cleanupPendingPointer(entry);
+        showOverlayAfterCapture();
+      }
+    }, 1800);
+
+    try {
+      chrome.runtime.sendMessage(
+        {
+          type: 'PRE_CAPTURE',
+          payload: {
+            preCaptureId,
+            pageUrl: payload.pageUrl,
+            scroll: payload.scroll,
+          },
+        },
+        () => {
+          void chrome.runtime.lastError;
+          entry.preDone = true;
+          if (entry.clicked && !entry.flushed) {
+            flushPendingClick(entry, false);
+          } else if (!entry.clicked && pendingPointer === entry) {
+            // Keep overlay hidden briefly while pointer is still down.
+          }
+        },
+      );
+    } catch {
+      entry.preDone = true;
+    }
+  }
+
+  function onPointerUp() {
+    if (!active || !pendingPointer || pendingPointer.flushed || pendingPointer.clicked) return;
+    const entry = pendingPointer;
+    // Some modern UI libraries (Radix, Shadcn, MUI, AntD) execute menu/dropdown
+    // actions on `pointerdown` and unmount the item before `click` can fire.
+    // If an interactive target detached right after pointerdown, still capture it!
+    if (entry.isInteractive && entry.targetEl && !entry.targetEl.isConnected) {
+      entry.domMutatedBeforePre = true;
+      window.setTimeout(() => {
+        if (!entry.flushed && !entry.clicked) {
+          flushPendingClick(entry, false);
+        }
+      }, 24);
+    }
+  }
+
+  function onClick(event) {
+    if (!active) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && (target.closest('[data-clickdemo-overlay]') || target.closest('[data-clickdemo-owned]'))) return;
+
+    if (pendingPointer && Date.now() - pendingPointer.downAt < 1800) {
+      const entry = pendingPointer;
+      entry.clicked = true;
+      // Flush immediately for <a href> navigation links so page unload cannot drop the step.
+      if (entry.preDone || entry.isLink) {
+        flushPendingClick(entry, entry.isLink && !entry.preDone);
+      } else {
+        // Wait briefly for PRE_CAPTURE to return so we know whether the click's
+        // own SPA handler mutated the DOM before PRE_CAPTURE finished.
+        clearTimeout(entry.timeout);
+        entry.timeout = window.setTimeout(() => flushPendingClick(entry, false), 140);
+      }
+      return;
+    }
+
+    // Fallback for keyboard-triggered clicks (Space/Enter on a button) with no pointerdown.
+    const now = Date.now();
+    if (now - lastEventAt < 120) return;
+    lastEventAt = now;
+    const payload = buildClickPayload(event);
+    if (!payload) return;
+    sendStepWithCleanFrame(payload);
+  }
+
+  function onPointerMove(event) {
+    if (!active) return;
+    const now = performance.now();
+    if (now - (onPointerMove.last || 0) < 90) return;
+    onPointerMove.last = now;
+    pushHoverSample(event.clientX, event.clientY);
+  }
+
+  function onScrollOrInput() {
+    if (!active) return;
+    domDirtySinceStandby = true;
+    scheduleStandbyRefresh(580);
+  }
+
+  function onKeyDown(event) {
+    if (!active) return;
+    if (event.key === 'Enter' && !event.shiftKey) {
+      const el = document.activeElement;
+      if (el && /^(input|textarea|select)$/i.test(el.tagName)) {
+        const now = Date.now();
+        if (now - lastEventAt < 120) return;
+        lastEventAt = now;
+        const rect = rectOf(el);
+        const vp = viewport();
+        const sensitive = isSensitiveInput(el);
+        const scan = scanPiiRegions(document.body);
+        const name = fieldName(el);
+        const pt = toViewportPoint(
+          rect ? rect.left + rect.width / 2 : vp.width / 2,
+          rect ? rect.top + rect.height / 2 : vp.height / 2,
+          vp,
+        );
+        sendStepWithCleanFrame({
+          kind: 'submit',
+          x: pt.x,
+          y: pt.y,
+          nx: pt.nx,
+          ny: pt.ny,
+          viewport: { width: vp.width, height: vp.height },
+          devicePixelRatio: window.devicePixelRatio || 1,
+          selector: buildSelector(el),
+          label: sensitive ? 'Submit protected form' : `Press Enter in ${name || el.tagName.toLowerCase()}`,
+          textSnippet: sensitive ? '' : visibleText(el),
+          sensitive,
+          rect,
+          scroll: { x: window.scrollX || 0, y: window.scrollY || 0 },
+          hoverTrail: [],
+          regions: scan.regions,
+          piiTypes: scan.types,
+          pageUrl: location.href,
+          pageTitle: document.title,
+          timestamp: now,
+        });
+      }
+    }
+  }
+
+  function onPageHide() {
+    // If a link click triggered an immediate navigation before PRE_CAPTURE returned,
+    // flush the step right now using the standby frame so the click is never lost.
+    if (pendingPointer && pendingPointer.clicked && !pendingPointer.flushed) {
+      flushPendingClick(pendingPointer, true);
+    }
+    teardown();
+  }
+
+  function teardown() {
+    if (!active) return;
+    active = false;
+    clearTimeout(standbyTimer);
+    if (pendingPointer) cleanupPendingPointer(pendingPointer);
+    try {
+      pageChangeObserver?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    pageChangeObserver = null;
+    window.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('pointerup', onPointerUp, true);
+    window.removeEventListener('click', onClick, true);
+    window.removeEventListener('pointermove', onPointerMove, true);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('scroll', onScrollOrInput, true);
+    window.removeEventListener('input', onScrollOrInput, true);
+    window.removeEventListener('pagehide', onPageHide, true);
+    removeOverlay();
+    try {
+      delete window.__clickDemoRecorder;
+    } catch {
+      window.__clickDemoRecorder = null;
+    }
+  }
+
+  window.__clickDemoRecorder = {
+    ping(count) {
+      ensureOverlay();
+      if (typeof count === 'number') setOverlayCount(count);
+    },
+    prepareFinalCapture() {
+      const changed = Boolean(changedSinceLastStep || (lastStepUrl && location.href !== lastStepUrl));
+      if (overlay) {
+        overlay.style.display = 'none';
+        overlay.style.visibility = 'hidden';
+      }
+      const vp = viewport();
+      const scan = changed ? scanPiiRegions(document.body) : { regions: [], types: [] };
+      return {
+        changed,
+        viewport: { width: vp.width, height: vp.height },
+        devicePixelRatio: window.devicePixelRatio || 1,
+        regions: scan.regions,
+        piiTypes: scan.types,
+        pageUrl: location.href,
+        pageTitle: document.title,
+      };
+    },
+    stop: teardown,
+    get active() {
+      return active;
+    },
+    version: '1.0.0',
+  };
+
+  window.addEventListener('pointerdown', onPointerDown, true);
+  window.addEventListener('pointerup', onPointerUp, true);
+  window.addEventListener('click', onClick, true);
+  window.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('scroll', onScrollOrInput, { capture: true, passive: true });
+  window.addEventListener('input', onScrollOrInput, { capture: true, passive: true });
+  window.addEventListener('pagehide', onPageHide, true);
+
+  ensureOverlay();
+  startPageChangeWatch();
+  // Sync initial step count (the service worker already captured the clean starting
+  // standby frame before injecting this script; only refresh if re-injected on navigation).
+  try {
+    chrome.runtime.sendMessage({ type: 'GET_STATUS' }, (res) => {
+      if (chrome.runtime.lastError) return;
+      if (res?.ok && res.recording && typeof res.stepCount === 'number') {
+        setOverlayCount(res.stepCount);
+        if (res.stepCount > 0) {
+          // Arriving on a new page mid-recording means the last click navigated here!
+          changedSinceLastStep = true;
+          refreshStandby();
+        }
+      } else if (res?.ok && !res.recording) {
+        teardown();
+      }
+    });
+  } catch {
+    /* ignore */
+  }
+})();

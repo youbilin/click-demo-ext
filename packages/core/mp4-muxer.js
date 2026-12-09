@@ -1,0 +1,980 @@
+/**
+ * Minimal ISO-BMFF (MP4) muxer for WebCodecs H.264 output.
+ *
+ * Scope: exactly what ClickDemo needs — a single video track, non-fragmented,
+ * `ftyp` + `mdat` + `moov` in that order so no size prediction is required.
+ * The `avcC` box is taken verbatim from WebCodecs' decoder configuration
+ * description, which is already an AVCDecoderConfigurationRecord.
+ *
+ * Everything here is pure array manipulation: it runs in the page, in a worker,
+ * and in Node.js (which is how the test-suite verifies the box layout).
+ */
+
+import { sampleTimelineState } from './motion-engine.js';
+import { hexToRgba, normalizeDirector, resolveBackdrop, resolveCursorStyle } from './director.js';
+import { drawStepAnnotations, drawKeystrokeBadge } from './blog-exporter.js';
+
+const TIMESCALE = 1_000_000; // microseconds, matches WebCodecs timestamps
+
+export const MP4_PRESETS = {
+  compact: { label: 'Compact (720p · 24fps)', maxWidth: 1280, fps: 24, bpp: 0.08 },
+  balanced: { label: 'Balanced (1080p · 30fps)', maxWidth: 1600, fps: 30, bpp: 0.12 },
+  high: { label: 'High (1080p · 60fps)', maxWidth: 1920, fps: 60, bpp: 0.16 },
+};
+
+function box(type, payload) {
+  const size = 8 + payload.length;
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, size);
+  for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
+  out.set(payload, 8);
+  return out;
+}
+
+function fullBox(type, version, flags, payload) {
+  const head = new Uint8Array(4);
+  head[0] = version;
+  head[1] = (flags >> 16) & 0xff;
+  head[2] = (flags >> 8) & 0xff;
+  head[3] = flags & 0xff;
+  return box(type, concat([head, payload]));
+}
+
+function concat(chunks) {
+  const total = chunks.reduce((sum, c) => sum + c.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+function u8(...values) {
+  return Uint8Array.from(values);
+}
+
+function u16(...values) {
+  const out = new Uint8Array(values.length * 2);
+  const view = new DataView(out.buffer);
+  values.forEach((v, i) => view.setUint16(i * 2, v));
+  return out;
+}
+
+function u32(...values) {
+  const out = new Uint8Array(values.length * 4);
+  const view = new DataView(out.buffer);
+  values.forEach((v, i) => view.setUint32(i * 4, v >>> 0));
+  return out;
+}
+
+function matrix() {
+  // Unity transformation matrix, 9.16 fixed-point for 1.0 / 0.0.
+  return u32(0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000);
+}
+
+/**
+ * Picks the lowest H.264 profile/level that can actually carry this frame size.
+ *
+ * WebCodecs rejects a configuration whose coded area exceeds the level's MACROBLOCK
+ * budget — AVC level 3.1 caps out at 921,600 pixels (1280x720), which a 1280x800
+ * capture already exceeds. Levels are cumulative, so we walk up until the budget
+ * and the macroblock-per-frame count both fit.
+ *
+ * @returns {{ codec: string, maxMacroblocksPerFrame: number, maxCodedArea: number }}
+ */
+export function chooseAvcLevel(width, height) {
+  const MB = 16;
+  const mbW = Math.ceil(width / MB);
+  const mbH = Math.ceil(height / MB);
+  const mbPerFrame = mbW * mbH;
+  const codedArea = width * height;
+
+  // [level, maxMacroblocksPerFrame, maxCodedArea] from the H.264 spec (Table A-1).
+  const LEVELS = [
+    [0x1f, 3600, 921_600], // 3.1
+    [0x20, 8192, 2_097_152], // 3.2
+    [0x28, 8192, 2_097_152], // 4.0
+    [0x2a, 8704, 2_228_224], // 4.1
+    [0x32, 22080, 5_652_480], // 4.2
+    [0x33, 36864, 9_437_184], // 5.0
+    [0x34, 36864, 9_437_184], // 5.1
+  ];
+
+  const fit = LEVELS.find(([, maxMb, maxArea]) => mbPerFrame <= maxMb && codedArea <= maxArea);
+  const level = fit ? fit[0] : 0x1f;
+  // Codec strings are `avc1.PPCCLL`: profile idc, constraint flags, level idc, each
+  // as two hex digits. Baseline profile (0x42) with no constraint flags, so the
+  // sequence is always `avc1.4200` + the level byte.
+  return {
+    codec: `avc1.4200${level.toString(16).padStart(2, '0')}`,
+    maxMacroblocksPerFrame: fit ? fit[1] : 3600,
+    maxCodedArea: fit ? fit[2] : 921_600,
+  };
+}
+
+/**
+ * Shrinks a requested size until it fits the encoder's hard limits and is even in
+ * both dimensions (4:2:0 chroma requires it).
+ */
+export function fitFrameSize(width, height, limit = 1920) {
+  let w = Math.max(2, Math.round(width));
+  let h = Math.max(2, Math.round(height));
+  const scale = Math.min(1, limit / Math.max(w, h));
+  w = Math.max(2, Math.round(w * scale));
+  h = Math.max(2, Math.round(h * scale));
+
+  // Stay under 1920x1080-equivalent coded area even after rounding.
+  const AREA_CAP = 1920 * 1080;
+  if (w * h > AREA_CAP) {
+    const shrink = Math.sqrt(AREA_CAP / (w * h));
+    w = Math.round(w * shrink);
+    h = Math.round(h * shrink);
+  }
+  return { width: w - (w % 2), height: h - (h % 2) };
+}
+
+/**
+ * @param {object} options
+ * @param {number} options.width
+ * @param {number} options.height
+ * @param {number} options.fps
+ * @param {Uint8Array} options.avcC           AVCDecoderConfigurationRecord
+ * @param {Array<{data: Uint8Array, durationUs: number, isKey: boolean}>} options.samples
+ * @returns {Uint8Array}
+ */
+export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIMESCALE }) {
+  if (!samples?.length) throw new Error('muxMp4: no samples');
+
+  const ftyp = box('ftyp', concat([ascii('isom'), u32(0x200), ascii('isomiso2avc1mp41')]));
+
+  // --- mdat: 8-byte header + concatenated sample payloads -------------------
+  const dataLength = samples.reduce((sum, s) => sum + s.data.length, 0);
+  const mdatHeader = new Uint8Array(8);
+  new DataView(mdatHeader.buffer).setUint32(0, dataLength + 8);
+  mdatHeader.set(ascii('mdat'), 4);
+
+  const mdatStart = ftyp.length;
+  const firstSampleOffset = mdatStart + 8;
+
+  let running = firstSampleOffset;
+  const offsets = samples.map((sample) => {
+    const offset = running;
+    running += sample.data.length;
+    return offset;
+  });
+
+  // --- stbl -----------------------------------------------------------------
+  const sampleDurations = samples.map((s) => Math.max(1, Math.round(s.durationUs || Math.round(timescale / fps))));
+  const sttsEntries = [];
+  for (const duration of sampleDurations) {
+    const last = sttsEntries[sttsEntries.length - 1];
+    if (last && last.delta === duration) last.count += 1;
+    else sttsEntries.push({ count: 1, delta: duration });
+  }
+
+  const stts = fullBox('stts', 0, 0, concat([
+    u32(sttsEntries.length),
+    ...sttsEntries.map((e) => concat([u32(e.count), u32(e.delta)])),
+  ]));
+
+  const keyframes = samples.map((s, i) => ({ i, key: s.isKey })).filter((s) => s.key);
+  const stss = keyframes.length === samples.length
+    ? new Uint8Array(0)
+    : fullBox('stss', 0, 0, concat([u32(keyframes.length), ...keyframes.map((k) => u32(k.i + 1))]));
+
+  // One sample per chunk keeps stsc trivial and stco exact.
+  const stsc = fullBox('stsc', 0, 0, concat([u32(1), u32(1), u32(1), u32(1)]));
+  const stsz = fullBox('stsz', 0, 0, concat([u32(0), u32(samples.length), ...samples.map((s) => u32(s.data.length))]));
+  const stco = fullBox('stco', 0, 0, concat([u32(offsets.length), ...offsets.map((o) => u32(o))]));
+
+  const avc1Header = concat([
+    new Uint8Array(6), // reserved
+    u16(1), // data_reference_index
+    new Uint8Array(16), // pre_defined + reserved
+    u16(width, height),
+    u32(0x00480000, 0x00480000), // 72 dpi
+    u32(0),
+    u16(1), // frame_count
+    new Uint8Array(32), // compressorname
+    u16(0x0018), // depth
+    u16(0xffff), // pre_defined = -1
+  ]);
+
+  // avc1 is a plain (non-full) box: fixed 78-byte header followed by avcC.
+  const avc1Box = box('avc1', concat([avc1Header, box('avcC', avcC)]));
+
+  const stsd = fullBox('stsd', 0, 0, concat([u32(1), avc1Box]));
+
+  const stbl = box('stbl', concat([stsd, stts, ...(stss.length ? [stss] : []), stsc, stsz, stco]));
+
+  const vmhd = fullBox('vmhd', 0, 1, concat([u16(0), u16(0, 0, 0)]));
+  const dref = fullBox('dref', 0, 0, concat([u32(1), fullBox('url ', 0, 1, new Uint8Array(0))]));
+  const dinf = box('dinf', dref);
+  const minf = box('minf', concat([vmhd, dinf, stbl]));
+
+  const duration = sampleDurations.reduce((sum, d) => sum + d, 0);
+  const movieTimescale = 1000;
+  // ISO 14496-12 §8.3.2.2: tkhd.duration MUST be expressed in mvhd's timescale (ms),
+  // whereas mdhd.duration is in the media timescale (microseconds).
+  const movieDuration = Math.max(1, Math.round((duration / timescale) * movieTimescale));
+  const mdhd = fullBox('mdhd', 0, 0, concat([u32(0, 0, timescale, duration), u16(0x55c4, 0)]));
+  const hdlr = fullBox('hdlr', 0, 0, concat([
+    u32(0),
+    ascii('vide'),
+    new Uint8Array(12),
+    ascii('ClickDemo Video'),
+    u8(0),
+  ]));
+  const mdia = box('mdia', concat([mdhd, hdlr, minf]));
+
+  const tkhd = fullBox('tkhd', 0, 3, concat([
+    u32(0, 0, 1, 0, movieDuration),
+    new Uint8Array(8),
+    u16(0, 0, 0, 0), // layer, alternate_group, volume, reserved
+    matrix(),
+    u32(width * 65536, height * 65536),
+  ]));
+  const trak = box('trak', concat([tkhd, mdia]));
+
+  const mvhd = fullBox('mvhd', 0, 0, concat([
+    u32(0, 0, movieTimescale, movieDuration),
+    u32(0x00010000),
+    u16(0x0100, 0),
+    new Uint8Array(8),
+    matrix(),
+    new Uint8Array(24),
+    u32(2), // next_track_ID
+  ]));
+
+  const moov = box('moov', concat([mvhd, trak]));
+
+  return concat([ftyp, mdatHeader, ...samples.map((s) => s.data), moov]);
+}
+
+function ascii(text) {
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) out[i] = text.charCodeAt(i) & 0xff;
+  return out;
+}
+
+/**
+ * Renders the timeline in a page context and encodes it with WebCodecs into an
+ * MP4. Requires `VideoEncoder` + a canvas; both exist in Chrome 94+.
+ *
+ * @param {object} timeline   output of buildTimeline()
+ * @param {object} options
+ * @param {Record<string, HTMLImageElement>} options.frames  scene index -> image
+ * @param {number} options.width
+ * @param {number} options.height
+ * @param {number} options.fps
+ * @param {(progress: number) => void} [options.onProgress]
+ * @returns {Promise<Uint8Array>} MP4 bytes
+ */
+export async function renderMp4(timeline, options = {}) {
+  if (typeof VideoEncoder === 'undefined') throw new Error('WebCodecs VideoEncoder is unavailable');
+
+  const requested = fitFrameSize(options.width || 1280, options.height || 800);
+  const { codec } = chooseAvcLevel(requested.width, requested.height);
+  const width = requested.width;
+  const height = requested.height;
+  const fps = options.fps || 30;
+  const frames = options.frames || {};
+  const canvas = options.canvas || (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : document.createElement('canvas'));
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  const samples = [];
+  let avcC = null;
+  let encoderError = null;
+
+  const encoder = new VideoEncoder({
+    output(chunk, meta) {
+      if (meta?.decoderConfig?.description && !avcC) {
+        avcC = new Uint8Array(meta.decoderConfig.description);
+      }
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      samples.push({
+        data,
+        durationUs: chunk.duration || Math.round(1_000_000 / fps),
+        isKey: chunk.type === 'key',
+      });
+    },
+    error(error) {
+      encoderError = error;
+    },
+  });
+
+  // Ask the platform what it actually supports before committing to a config.
+  const config = {
+    codec,
+    width,
+    height,
+    bitrate: options.bitrate || Math.min(12_000_000, Math.round(width * height * fps * 0.12)),
+    framerate: fps,
+    latencyMode: 'quality',
+    avc: { format: 'avc' },
+  };
+
+  if (typeof VideoEncoder.isConfigSupported === 'function') {
+    const support = await VideoEncoder.isConfigSupported(config);
+    if (!support.supported) {
+      // Fall back to a smaller, universally supported canvas rather than failing.
+      const fallbackW = Math.min(960, width);
+      const smaller = fitFrameSize(fallbackW, Math.round((height * fallbackW) / width), fallbackW);
+      config.width = smaller.width;
+      config.height = smaller.height;
+      config.codec = chooseAvcLevel(smaller.width, smaller.height).codec;
+      config.bitrate = Math.min(config.bitrate, Math.round(smaller.width * smaller.height * fps * 0.1));
+      canvas.width = smaller.width;
+      canvas.height = smaller.height;
+    }
+  }
+
+  encoder.configure(config);
+  const outW = config.width;
+  const outH = config.height;
+
+  const totalFrames = Math.max(1, Math.round((timeline.totalMs / 1000) * fps));
+  const frameMicros = Math.round(1_000_000 / fps);
+  const drawOpts = { showLabels: options.showLabels !== false, stageStyle: options.stageStyle || timeline.stageStyle || 'framed' };
+
+  for (let f = 0; f < totalFrames; f += 1) {
+    if (encoderError) throw encoderError;
+    if (options.shouldCancel?.()) throw new Error('cancelled');
+    const tMs = (f * 1000) / fps;
+    drawTimelineFrame(ctx, timeline, frames, tMs, outW, outH, drawOpts);
+
+    const frame = new VideoFrame(canvas, { timestamp: f * frameMicros, duration: frameMicros });
+    encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+    frame.close();
+
+    if (encoder.encodeQueueSize > 6) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (options.onProgress) options.onProgress((f + 1) / totalFrames * 0.9);
+
+    // Yield so the UI stays responsive during long renders.
+    if (f % 8 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  await encoder.flush();
+  encoder.close();
+  if (encoderError) throw encoderError;
+  if (!samples.length) throw new Error('No encoded samples');
+
+  if (options.onProgress) options.onProgress(0.96);
+  const mp4 = muxMp4({ width: outW, height: outH, fps, avcC: avcC || defaultAvcC(), samples });
+  if (options.onProgress) options.onProgress(1);
+  return mp4;
+}
+
+/**
+ * AVC configuration record from the encoder. The hard-coded fallback below is only
+ * used by Node-side tests where no encoder exists; a real export always supplies
+ * the `avcC` that WebCodecs reported.
+ */
+function defaultAvcC() {
+  return Uint8Array.from([
+    0x01, 0x42, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x0c, 0x67, 0x42, 0x00, 0x28, 0xd9, 0x00, 0x50, 0x1e,
+    0xd0, 0x40, 0x01, 0x00, 0x04, 0x68, 0xce, 0x3c, 0x80,
+  ]);
+}
+
+/**
+ * Draws one playback frame onto a 2D context:
+ *  - Optional Screen-Studio framed gradient backdrop + rounded card with shadow
+ *  - Context-driven zoom/pan/reframe + smoothstep cross-fade
+ *  - Projected DOM target highlight glow box
+ *  - Double concentric tactile click ripples
+ *  - Crafted macOS dark+white-outline cursor (arrow / pointer / text) with tilt & bounce
+ *  - Optional sleek step caption pill
+ */
+export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, options = {}) {
+  const st = sampleTimelineState(timeline, timeMs);
+  if (!st) return;
+
+  const { scene, sceneIndex, prevIndex, camera: cam, fadeAlpha } = st;
+  const stageStyle = options.stageStyle ?? timeline.stageStyle ?? 'framed';
+  const director = normalizeDirector(options.director || timeline.director, { stageStyle });
+  const bd = resolveBackdrop(director, stageStyle);
+  const framed = bd.framed;
+  const hasChrome = framed && bd.windowChrome;
+
+  // Compute the inner window & viewport boxes (framed adds wallpaper + optional macOS titlebar).
+  const padRatio = framed ? Math.max(0.02, Math.min(0.08, (bd.padding || 24) / 560)) : 0;
+  const padX = framed ? Math.round(width * padRatio) : 0;
+  const padY = framed ? Math.round(height * (padRatio * 1.08)) : 0;
+  const winX = padX;
+  const winY = padY;
+  const winW = Math.max(2, width - padX * 2);
+  const winH = Math.max(2, height - padY * 2);
+  const chromeH = hasChrome ? Math.max(20, Math.round(Math.min(34, winH * 0.048))) : 0;
+  const vpX = winX;
+  const vpY = winY + chromeH;
+  const vpW = winW;
+  const vpH = Math.max(2, winH - chromeH);
+  const radius = framed ? Math.max(8, Math.round(width * ((bd.radius || 14) / 1100))) : 0;
+
+  ctx.save();
+  if (framed) {
+    // Curated wallpaper gradient backdrop (aurora / midnight / sunset / ocean / emerald / pearl).
+    const stops = bd.preset.stops || ['#0f172a', '#131d35', '#091529'];
+    let bg = stops[0];
+    if (typeof ctx.createLinearGradient === 'function') {
+      const grad = ctx.createLinearGradient(0, 0, width, height);
+      if (grad && typeof grad.addColorStop === 'function') {
+        stops.forEach((color, idx) => {
+          grad.addColorStop(stops.length > 1 ? idx / (stops.length - 1) : 0, color);
+        });
+        bg = grad;
+      }
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle elevation shadow beneath the framed window card.
+    if (bd.shadow !== false) {
+      ctx.save();
+      ctx.shadowColor = bd.preset.light ? 'rgba(15,23,42,0.28)' : 'rgba(2,6,23,0.72)';
+      ctx.shadowBlur = Math.max(18, Math.round(width * 0.036));
+      ctx.shadowOffsetY = Math.max(7, Math.round(height * 0.016));
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRect(ctx, winX, winY, winW, winH, radius);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Clip to rounded window card.
+    drawRoundedRect(ctx, winX, winY, winW, winH, radius);
+    ctx.clip();
+
+    // Optional macOS window chrome titlebar.
+    if (hasChrome) {
+      ctx.fillStyle = bd.preset.light ? '#f1f5f9' : '#0f172a';
+      ctx.fillRect(winX, winY, winW, chromeH);
+      const dotR = Math.max(3, Math.round(chromeH * 0.19));
+      const dotY = winY + chromeH / 2;
+      const dotStart = winX + Math.round(chromeH * 0.55);
+      const dotGap = Math.round(dotR * 3.1);
+      ['#ff5f57', '#febc2e', '#28c840'].forEach((col, idx) => {
+        ctx.beginPath();
+        ctx.arc(dotStart + idx * dotGap, dotY, dotR, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+      });
+      const winTitle = bd.windowTitle || hostnameOf(timeline.siteUrl);
+      if (winTitle) {
+        ctx.fillStyle = bd.preset.light ? 'rgba(15,23,42,0.55)' : 'rgba(226,232,240,0.55)';
+        ctx.font = `500 ${Math.max(9, Math.round(chromeH * 0.4))}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(winTitle, winX + winW / 2, dotY);
+      }
+      ctx.fillStyle = bd.preset.light ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.16)';
+      ctx.fillRect(winX, winY + chromeH - 1, winW, 1);
+    }
+
+    // Clip screen contents to viewport below titlebar.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vpX, vpY, vpW, vpH);
+    ctx.clip();
+  } else {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  const curImage = frames[sceneIndex] || frames[String(sceneIndex)];
+  const prevImage = prevIndex >= 0 ? (frames[prevIndex] || frames[String(prevIndex)]) : null;
+
+  ctx.save();
+  if (curImage || prevImage) {
+    ctx.translate(vpX + cam.tx * vpW, vpY + cam.ty * vpH);
+    ctx.scale(cam.scale, cam.scale);
+    if (prevImage && fadeAlpha < 1) {
+      ctx.globalAlpha = 1;
+      ctx.drawImage(prevImage, 0, 0, vpW, vpH);
+    }
+    if (curImage) {
+      ctx.globalAlpha = prevImage ? fadeAlpha : 1;
+      ctx.drawImage(curImage, 0, 0, vpW, vpH);
+    }
+    if (Array.isArray(scene.annotations) && scene.annotations.length) {
+      ctx.globalAlpha = prevImage ? fadeAlpha : 1;
+      drawStepAnnotations(ctx, scene.annotations, vpW, vpH);
+    }
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.fillStyle = 'rgba(148,163,184,0.28)';
+    ctx.font = `600 ${Math.round(vpW / 42)}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`Step ${sceneIndex + 1}`, vpX + vpW / 2, vpY + vpH / 2);
+  }
+  ctx.restore();
+
+  // Target DOM element spotlight dimming + glowing highlight box.
+  if (st.showCursor && st.targetRectStage && st.targetHighlightAlpha > 0.01) {
+    const tr = st.targetRectStage;
+    const rx = vpX + tr.x * vpW - 3;
+    const ry = vpY + tr.y * vpH - 3;
+    const rw = tr.w * vpW + 6;
+    const rh = tr.h * vpH + 6;
+    const a = st.targetHighlightAlpha;
+    const boxR = Math.min(10, Math.max(4, Math.min(rw, rh) * 0.25));
+
+    if (director.spotlight.enabled && scene.spotlight !== false && director.spotlight.dimOpacity > 0.01) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vpX, vpY, vpW, vpH);
+      traceRoundedRectSubpath(ctx, rx, ry, rw, rh, boxR);
+      ctx.fillStyle = `rgba(2,6,23,${(a * director.spotlight.dimOpacity).toFixed(3)})`;
+      ctx.fill('evenodd');
+      ctx.restore();
+    }
+
+    ctx.save();
+    drawRoundedRect(ctx, rx, ry, rw, rh, boxR);
+    ctx.fillStyle = `rgba(56,189,248,${(a * 0.12).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(56,189,248,${(a * 0.85).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.5, width / 560);
+    ctx.shadowColor = `rgba(56,189,248,${(a * 0.5).toFixed(3)})`;
+    ctx.shadowBlur = Math.max(6, width * 0.01);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Double concentric click ripples + crafted Screen-Studio cursor.
+  if (st.showCursor) {
+    const curStyle = resolveCursorStyle(director);
+    const rScale = Math.max(0.6, vpW / 1280);
+    const tx = vpX + st.targetStage.x * vpW;
+    const ty = vpY + st.targetStage.y * vpH;
+
+    if (curStyle.ripple !== 'none' && st.rippleInner >= 0) {
+      const p = st.rippleInner;
+      const easeOut = 1 - (1 - p) ** 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(tx, ty, (6 + easeOut * 26) * rScale, 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(curStyle.clickColor, (1 - p) * 0.24);
+      ctx.strokeStyle = hexToRgba(curStyle.clickColor, (1 - p) * 0.95);
+      ctx.lineWidth = Math.max(2, 2.8 * rScale);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (curStyle.ripple === 'double' && st.rippleOuter >= 0) {
+      const p = st.rippleOuter;
+      const easeOut = 1 - (1 - p) ** 3;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(tx, ty, (12 + easeOut * 48) * rScale, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(curStyle.clickColor, (1 - p) * 0.62);
+      ctx.lineWidth = Math.max(1.4, 2.0 * rScale);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const px = vpX + st.cursorStage.x * vpW;
+    const py = vpY + st.cursorStage.y * vpH;
+    drawCraftedCursor(ctx, px, py, {
+      size: Math.max(18, Math.round(vpW * 0.025 * curStyle.size)),
+      gesture: st.cursorGesture || 'arrow',
+      scale: st.cursorScale || 1,
+      tiltDeg: st.cursorTiltDeg || 0,
+      style: curStyle,
+    });
+  }
+
+  // Anchored floating callout card (Arcade style) inside viewport when configured.
+  const calloutStyle = director.callout.style || 'floating';
+  const showFloating =
+    options.showLabels &&
+    (calloutStyle === 'floating' || calloutStyle === 'both') &&
+    st.showCursor &&
+    st.targetRectStage &&
+    st.targetHighlightAlpha > 0.15 &&
+    (scene.calloutTitle || scene.calloutBody || scene.label);
+  if (showFloating) {
+    drawFloatingCallout(ctx, scene, st.targetRectStage, vpX, vpY, vpW, vpH, st.targetHighlightAlpha, director.callout);
+  }
+
+  if (scene.keystroke) {
+    ctx.save();
+    ctx.translate(vpX, vpY);
+    drawKeystrokeBadge(ctx, scene.keystroke, vpW, vpH, { corner: 'bottom-right' });
+    ctx.restore();
+  }
+
+  // Close viewport clip & draw hairline glass border around framed window.
+  if (framed) {
+    ctx.restore(); // pop viewport clip
+    ctx.save();
+    drawRoundedRect(ctx, winX + 0.5, winY + 0.5, winW - 1, winH - 1, radius);
+    ctx.strokeStyle = bd.preset.light ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  const showBar =
+    options.showLabels &&
+    scene.label &&
+    (calloutStyle === 'bar' || calloutStyle === 'both' || (!showFloating && calloutStyle !== 'none'));
+  if (showBar) {
+    drawCaptionOverlay(ctx, scene, width, height, framed ? padY : 0, director.caption);
+  }
+}
+
+function hostnameOf(url) {
+  if (!url) return '';
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+function traceRoundedRectSubpath(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+function drawFloatingCallout(ctx, scene, tr, vpX, vpY, vpW, vpH, alpha, cfg = {}) {
+  const titleText = String(scene.calloutTitle || scene.label || '').slice(0, 64);
+  const bodyText = String(scene.calloutBody || scene.note || '').slice(0, 120);
+  const scale = Math.max(0.62, vpW / 1280);
+  const baseFont = Number(cfg.fontSize) || 13;
+  const titleSize = Math.round((baseFont + 1) * scale);
+  const bodySize = Math.round(Math.max(10, baseFont - 1) * scale);
+  const padX = Math.round(14 * scale);
+  const padY = Math.round(10 * scale);
+  const maxCardW = Math.min(Math.round((Number(cfg.maxWidth) || 320) * scale), vpW - 24);
+  const accent = cfg.accentColor || '#38bdf8';
+  const isLight = cfg.theme === 'light-frosted';
+  const isAccent = cfg.theme === 'accent';
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, alpha * 1.15);
+  ctx.font = `650 ${titleSize}px ui-sans-serif, system-ui, sans-serif`;
+  const titleW = typeof ctx.measureText === 'function' ? ctx.measureText(titleText).width : titleText.length * titleSize * 0.56;
+  ctx.font = `400 ${bodySize}px ui-sans-serif, system-ui, sans-serif`;
+  const bodyW = bodyText && typeof ctx.measureText === 'function' ? ctx.measureText(bodyText).width : bodyText.length * bodySize * 0.54;
+
+  const badgeW = Math.round(24 * scale);
+  const cardW = Math.min(maxCardW, Math.max(Math.round(140 * scale), Math.ceil(Math.max(titleW + badgeW + 10, bodyW)) + padX * 2));
+  const cardH = Math.round(padY * 2 + titleSize * 1.35 + (bodyText ? bodySize * 1.45 + 4 : 0));
+
+  const targetCx = vpX + (tr.x + tr.w / 2) * vpW;
+  const targetCy = vpY + (tr.y + tr.h / 2) * vpH;
+  const targetLeft = vpX + tr.x * vpW;
+  const targetRight = vpX + (tr.x + tr.w) * vpW;
+  const targetTop = vpY + tr.y * vpH;
+  const targetBot = vpY + (tr.y + tr.h) * vpH;
+  const gap = Math.round(14 * scale);
+
+  const placement = cfg.placement || 'auto';
+  let cardX;
+  let cardY;
+  if (placement === 'left') {
+    cardX = targetLeft - gap - cardW;
+    cardY = targetCy - cardH / 2;
+  } else if (placement === 'right') {
+    cardX = targetRight + gap;
+    cardY = targetCy - cardH / 2;
+  } else if (placement === 'top') {
+    cardX = targetCx - cardW / 2;
+    cardY = targetTop - gap - cardH;
+  } else if (placement === 'bottom') {
+    cardX = targetCx - cardW / 2;
+    cardY = targetBot + gap;
+  } else {
+    const placeBelow = targetBot + gap + cardH <= vpY + vpH - 12 || targetTop - gap - cardH < vpY + 12;
+    cardX = targetCx - cardW / 2;
+    cardY = placeBelow ? targetBot + gap : targetTop - gap - cardH;
+  }
+  cardX = Math.max(vpX + 12, Math.min(vpX + vpW - cardW - 12, cardX));
+  cardY = Math.max(vpY + 10, Math.min(vpY + vpH - cardH - 10, cardY));
+
+  ctx.shadowColor = isLight ? 'rgba(15,23,42,0.22)' : 'rgba(2,6,23,0.55)';
+  ctx.shadowBlur = Math.round(20 * scale);
+  ctx.shadowOffsetY = Math.round(6 * scale);
+  ctx.fillStyle = isLight ? 'rgba(255,255,255,0.95)' : isAccent ? hexToRgba(accent, 0.94) : 'rgba(11,17,32,0.92)';
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, Math.round(11 * scale));
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.14)' : hexToRgba(accent, 0.55);
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Step badge
+  const bx = cardX + padX;
+  const by = cardY + padY + Math.round(titleSize * 0.12);
+  ctx.fillStyle = isAccent ? '#06202f' : accent;
+  drawRoundedRect(ctx, bx, by, Math.round(20 * scale), Math.round(18 * scale), Math.round(9 * scale));
+  ctx.fill();
+  ctx.fillStyle = isAccent ? '#ffffff' : '#06202f';
+  ctx.font = `700 ${Math.max(9, Math.round(10.5 * scale))}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(scene.index + 1), bx + Math.round(10 * scale), by + Math.round(9 * scale));
+
+  // Title
+  ctx.fillStyle = isLight || isAccent ? '#0f172a' : '#f8fafc';
+  ctx.font = `650 ${titleSize}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(titleText, bx + badgeW + 4, by + Math.round(9 * scale));
+
+  // Body
+  if (bodyText) {
+    ctx.fillStyle = isLight ? 'rgba(51,65,85,0.9)' : isAccent ? 'rgba(6,32,47,0.88)' : 'rgba(203,213,225,0.88)';
+    ctx.font = `400 ${bodySize}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.fillText(bodyText.slice(0, 48), cardX + padX, cardY + padY + titleSize * 1.45 + bodySize * 0.55);
+  }
+  ctx.restore();
+}
+
+function drawCraftedCursor(ctx, x, y, { size = 24, gesture = 'arrow', scale = 1, tiltDeg = 0, style = null }) {
+  const fill = style?.fillColor || '#0f172a';
+  const stroke = style?.strokeColor || '#ffffff';
+  const clickCol = style?.clickColor || '#0284c7';
+  const shape = style?.shape || 'classic';
+
+  ctx.save();
+  ctx.translate(x, y);
+  if (tiltDeg && shape !== 'dot') ctx.rotate((tiltDeg * Math.PI) / 180);
+  if (scale !== 1) ctx.scale(scale, scale);
+
+  const isHover = gesture === 'hover-hand' || gesture === 'hover-text';
+  const isClick = gesture === 'click-hand' || gesture === 'click-text';
+  ctx.shadowColor = style?.glow ? hexToRgba(clickCol, 0.52) : isClick ? 'rgba(2,6,23,0.34)' : 'rgba(2,6,23,0.48)';
+  ctx.shadowBlur = style?.glow ? Math.max(10, size * 0.55) : isHover ? Math.max(8, size * 0.42) : Math.max(4, size * 0.24);
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = isHover ? Math.max(3, size * 0.18) : Math.max(1, size * 0.08);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  const s = size;
+  if (shape === 'dot') {
+    const r = isClick ? s * 0.34 : isHover ? s * 0.44 : s * 0.36;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = isClick ? clickCol : hexToRgba(fill, 0.85);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(2, s * 0.1);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (shape === 'ring') {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, isClick ? s * 0.36 : s * 0.46, 0, Math.PI * 2);
+    ctx.strokeStyle = hexToRgba(clickCol, isClick ? 0.95 : 0.72);
+    ctx.lineWidth = Math.max(1.8, s * 0.085);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (gesture === 'hover-text' || gesture === 'click-text') {
+    const h = s * 0.92;
+    const cap = s * 0.24;
+    if (gesture === 'click-text') {
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.24, 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(clickCol, 0.3);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.moveTo(-cap, -h / 2);
+    ctx.lineTo(cap, -h / 2);
+    ctx.moveTo(0, -h / 2);
+    ctx.lineTo(0, h / 2);
+    ctx.moveTo(-cap, h / 2);
+    ctx.lineTo(cap, h / 2);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(4.2, s * 0.19);
+    ctx.stroke();
+    ctx.strokeStyle = gesture === 'click-text' ? clickCol : fill;
+    ctx.lineWidth = Math.max(2, s * 0.09);
+    ctx.stroke();
+  } else if (gesture === 'click-hand') {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.18, 0, Math.PI * 2);
+    ctx.fillStyle = hexToRgba(clickCol, 0.45);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.04);
+    ctx.lineTo(s * 0.16, s * 0.06);
+    ctx.lineTo(s * 0.2, s * 0.28);
+    ctx.lineTo(s * 0.35, s * 0.25);
+    ctx.lineTo(s * 0.5, s * 0.32);
+    ctx.lineTo(s * 0.58, s * 0.44);
+    ctx.lineTo(s * 0.54, s * 0.72);
+    ctx.lineTo(s * 0.4, s * 0.86);
+    ctx.lineTo(s * 0.1, s * 0.86);
+    ctx.lineTo(-s * 0.1, s * 0.64);
+    ctx.lineTo(-s * 0.16, s * 0.46);
+    ctx.lineTo(-s * 0.04, s * 0.38);
+    ctx.lineTo(s * 0.02, s * 0.44);
+    ctx.lineTo(-s * 0.03, s * 0.1);
+    ctx.closePath();
+    ctx.fillStyle = clickCol;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(2.2, s * 0.105);
+    ctx.stroke();
+    ctx.fill();
+  } else if (gesture === 'hover-hand') {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(s * 0.15, s * 0.04);
+    ctx.lineTo(s * 0.19, s * 0.38);
+    ctx.lineTo(s * 0.34, s * 0.34);
+    ctx.lineTo(s * 0.49, s * 0.39);
+    ctx.lineTo(s * 0.62, s * 0.46);
+    ctx.lineTo(s * 0.64, s * 0.74);
+    ctx.lineTo(s * 0.48, s * 0.96);
+    ctx.lineTo(s * 0.16, s * 0.96);
+    ctx.lineTo(-s * 0.05, s * 0.72);
+    ctx.lineTo(-s * 0.16, s * 0.52);
+    ctx.lineTo(-s * 0.05, s * 0.43);
+    ctx.lineTo(s * 0.04, s * 0.52);
+    ctx.lineTo(0, s * 0.08);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(2.1, s * 0.1);
+    ctx.stroke();
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, s * 0.82);
+    ctx.lineTo(s * 0.21, s * 0.64);
+    ctx.lineTo(s * 0.36, s * 0.96);
+    ctx.lineTo(s * 0.5, s * 0.9);
+    ctx.lineTo(s * 0.36, s * 0.58);
+    ctx.lineTo(s * 0.62, s * 0.56);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(2, s * 0.095);
+    ctx.stroke();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCaptionOverlay(ctx, scene, width, height, bottomPad = 0, cap = {}) {
+  const scale = Math.max(0.65, width / 1280);
+  const padX = Math.max(10, Math.round(14 * scale));
+  const fontSize = Math.max(11, Math.round((Number(cap.fontSize) || 13) * scale * 1.15));
+  const barH = Math.max(28, Math.round(fontSize * 2.25));
+  const margin = Math.max(12, Math.round(20 * scale));
+  const badgeR = Math.round(barH * 0.32);
+  const maxBarW = Math.min(width - margin * 2, Math.round((Number(cap.maxWidth) || 680) * scale));
+
+  ctx.save();
+  ctx.font = `${cap.fontWeight || 600} ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+  const rawText = String(scene.label || '');
+  const measured = typeof ctx.measureText === 'function' ? ctx.measureText(rawText).width : rawText.length * fontSize * 0.6;
+  const w = Math.min(maxBarW, Math.max(Math.round(140 * scale), Math.ceil(measured + badgeR * 2 + padX * 3)));
+
+  const pos = cap.position || 'bottom-center';
+  let x = (width - w) / 2;
+  let y = height - margin - Math.round(bottomPad * 0.45) - barH;
+  if (pos === 'top-center') {
+    x = (width - w) / 2;
+    y = margin + Math.round(bottomPad * 0.45);
+  } else if (pos === 'top-left') {
+    x = margin + Math.round(bottomPad * 0.4);
+    y = margin + Math.round(bottomPad * 0.45);
+  } else if (pos === 'top-right') {
+    x = width - w - margin - Math.round(bottomPad * 0.4);
+    y = margin + Math.round(bottomPad * 0.45);
+  } else if (pos === 'bottom-left') {
+    x = margin + Math.round(bottomPad * 0.4);
+  } else if (pos === 'bottom-right') {
+    x = width - w - margin - Math.round(bottomPad * 0.4);
+  } else if (pos === 'custom') {
+    x = Math.max(margin, Math.min(width - w - margin, ((Number(cap.customX) || 50) / 100) * width - w / 2));
+    y = Math.max(margin, Math.min(height - barH - margin, ((Number(cap.customY) || 88) / 100) * height - barH / 2));
+  }
+
+  ctx.fillStyle = hexToRgba(cap.bgColor || '#020617', cap.bgOpacity ?? 0.82);
+  ctx.strokeStyle = 'rgba(148,163,184,0.28)';
+  ctx.lineWidth = 1;
+  drawRoundedRect(ctx, x, y, w, barH, Math.min(Number(cap.radius ?? 11) * scale, barH / 2));
+  ctx.fill();
+  ctx.stroke();
+
+  const bx = x + padX + badgeR;
+  const by = y + barH / 2;
+  ctx.beginPath();
+  ctx.arc(bx, by, badgeR, 0, Math.PI * 2);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fill();
+
+  ctx.fillStyle = '#08111f';
+  ctx.font = `700 ${Math.max(10, Math.round(fontSize * 0.82))}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String((scene.index ?? 0) + 1), bx, by + 0.5);
+
+  const textX = bx + badgeR + Math.max(8, Math.round(padX * 0.7));
+  const maxTextW = Math.max(40, x + w - padX - textX);
+  ctx.fillStyle = cap.textColor || '#f1f5f9';
+  ctx.font = `${cap.fontWeight || 600} ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  let text = rawText;
+  if (typeof ctx.measureText === 'function') {
+    while (text.length > 4 && ctx.measureText(text).width > maxTextW) {
+      text = `${text.slice(0, -2)}…`;
+    }
+  }
+  ctx.fillText(text, textX, by + 0.5);
+  ctx.restore();
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+/** Convenience: MP4 bytes -> Blob for download. */
+export function mp4Blob(bytes) {
+  return new Blob([bytes], { type: 'video/mp4' });
+}

@@ -59,14 +59,15 @@ ClickDemo 采用 **「Chrome MV3 本地采集 + IndexedDB 零后端持久化 + �
 ### P2：完善与发布 🚧
 
 - **已完成**：
-  1. 无水印 GIF（自研 GIF89a：固定调色板 + 32³ 最近色 LUT + LZW）与无水印 MP4（WebCodecs + 自研 ISO-BMFF，按分辨率自动选 AVC level）。
-  2. 图标集（零依赖 PNG 生成器）、`Alt+Shift+R` 快捷键、完整使用文档。
-  3. GitHub Actions CI（Node 20/22/24 单测 + xvfb 下的真实浏览器 E2E + 商店 zip 校验）与 GitHub Pages 示例站。
+  1. 无水印 GIF（自研 GIF89a：固定调色板 + 32³ 最近色 LUT + 4×4 Bayer 抖动 + LZW）与无水印 MP4（WebCodecs + 自研 ISO-BMFF，按分辨率自动选 AVC level，修正 `tkhd` 时长刻度）。
+  2. GIF / MP4 质量预设（`Compact` / `Balanced` / `High`）、5 种动效曲线选择、Studio 撤销/重做、拖拽排序、热区重定位、替换/粘贴帧、可便携导入导出的项目包（`.clickdemo.json`）以及一键复制 `<iframe>` / README Markdown 代码。
+  3. 导出单文件 HTML 内置真正与相机缩放同步的**可点击热点（`.cd-hotspot`）**、步骤备注展示、进度条拖拽跳转、全屏播放与彻底去页脚无水印开关。
+  4. 图标集（零依赖 PNG 生成器）、`Alt+Shift+R` 快捷键、完整使用文档。
+  5. GitHub Actions CI（Node 20/22/24 单测 + xvfb 下的真实浏览器 E2E + 商店 zip 校验）与 GitHub Pages 示例站。
 - **⏳ 待办**：
-  1. GIF/MP4 质量预设（当前固定 640px / 12fps 与 1280px / 30fps）。
-  2. 上架 Chrome Web Store（zip 已可用：`node scripts/package.mjs`）。
-  3. Firefox / Edge 构建（需替换 `chrome.*` 命名空间并调整 MV3 后台模型）。
-  4. i18n（当前 UI 文案为英文，文档中英混排）。
+  1. 上架 Chrome Web Store（zip 已可用：`node scripts/package.mjs`）。
+  2. Firefox / Edge 构建（需替换 `chrome.*` 命名空间并调整 MV3 后台模型）。
+  3. i18n（当前 UI 文案为英文，文档中英混排）。
 - **验收**：导出的 GIF 可直接贴入 GitHub README 流畅播放；商店审核通过且权限说明清晰透明。**前者已验证（120 帧、10.0s、830KB，Pillow 解码确认 78 帧互不相同）。**
 
 ---
