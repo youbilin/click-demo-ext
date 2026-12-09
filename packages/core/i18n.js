@@ -212,6 +212,13 @@ export const MESSAGES = {
     badgeAutoBaked: 'auto · baked',
     badgeAuto: 'auto',
     badgeManual: 'manual',
+    btnSyncRegions: 'Sync to steps',
+    btnSyncSingleRegion: 'Sync this mask to other steps',
+    syncScopeAll: 'All steps',
+    syncScopeSamePage: 'Same site / app',
+    cmdSyncRegions: 'Sync redaction masks across steps',
+    toastRegionsSynced: 'Synced {added} redaction mask(s) across {steps} step(s).',
+    toastRegionsSyncNone: 'All matching steps already have this area covered.',
     btnCancel: 'Cancel',
 
     // Transition labels
@@ -707,6 +714,13 @@ export const MESSAGES = {
     badgeAutoBaked: '自动 · 已写入像素',
     badgeAuto: '自动',
     badgeManual: '手动',
+    btnSyncRegions: '同步到其他步骤',
+    btnSyncSingleRegion: '同步此遮罩到其他步骤',
+    syncScopeAll: '全部步骤',
+    syncScopeSamePage: '同站点 / 应用',
+    cmdSyncRegions: '同步隐私遮罩到其他步骤',
+    toastRegionsSynced: '已同步 {added} 个隐私遮罩到 {steps} 个步骤。',
+    toastRegionsSyncNone: '所有匹配步骤的该区域均已遮罩，无需重复添加。',
     btnCancel: '取消',
 
     // Transition labels

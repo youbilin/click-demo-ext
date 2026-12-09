@@ -19,6 +19,7 @@ import {
   moveStepTo,
   removeRegion,
   removeStep,
+  syncRegionsAcrossSteps,
   updateRegion,
   updateStep,
 } from '../core/model.js';
@@ -176,6 +177,8 @@ const el = {
   frameUploadInput: $('frame-upload-input'),
   duplicateStep: $('duplicate-step-btn'),
   resetRedaction: $('reset-redaction-btn'),
+  syncRegionsBtn: $('sync-regions-btn'),
+  syncRegionsScope: $('sync-regions-scope'),
   regionCount: $('region-count'),
   regionList: $('region-list'),
   toast: $('toast'),
@@ -433,6 +436,7 @@ function buildStudioCommands() {
       { group: tr('cmdGroupTools'), title: tr('toolSelect'), shortcut: 'V', keywords: 'select view inspect 查看 选择', run: () => setTool('select') },
       { group: tr('cmdGroupTools'), title: tr('toolHotspot'), shortcut: 'T', keywords: 'target hotspot pin 改落点 目标框', run: () => setTool('hotspot') },
       { group: tr('cmdGroupTools'), title: tr('toolRedact'), shortcut: 'B', keywords: 'redact blur pixelate mask 打码 脱敏', run: () => beginDraw(state.drawMode) },
+      { group: tr('cmdGroupTools'), title: tr('cmdSyncRegions'), keywords: 'sync pii redaction mask all steps 同步 打码 脱敏', run: () => syncRegionsToSteps() },
       { group: tr('cmdGroupTools'), title: tr('toolAnnRect'), shortcut: 'R', keywords: 'rect box annotation 方框 标注', run: () => setTool('ann-rect') },
       { group: tr('cmdGroupTools'), title: tr('toolAnnArrow'), shortcut: 'A', keywords: 'arrow pointer annotation 箭头', run: () => setTool('ann-arrow') },
       { group: tr('cmdGroupTools'), title: tr('toolAnnBadge'), shortcut: 'N', keywords: 'badge number step 序号', run: () => setTool('ann-badge') },
@@ -1468,6 +1472,28 @@ async function addRegionToCurrent(region) {
   renderTimeline();
 }
 
+async function syncRegionsToSteps({ regionIndex = null, scope = null } = {}) {
+  const step = currentStep();
+  if (!state.session || !step) return;
+  const { session, stepsUpdated, regionsAdded, updatedStepIds } = syncRegionsAcrossSteps(state.session, step.id, {
+    regionIndex,
+    scope: scope || el.syncRegionsScope?.value || 'all',
+  });
+  if (!regionsAdded) {
+    toast(tr('toastRegionsSyncNone'));
+    return;
+  }
+  pushUndo();
+  state.session = session;
+  for (const id of updatedStepIds) state.redactedCache.delete(id);
+  markDirty();
+  await persistSession();
+  await renderStage();
+  renderInspector();
+  renderTimeline();
+  toast(tr('toastRegionsSynced', { added: regionsAdded, steps: stepsUpdated }), 'ok');
+}
+
 function setTool(tool, mode = null) {
   state.tool = tool;
   if (mode) state.drawMode = mode;
@@ -2162,6 +2188,10 @@ function renderInspector() {
   if (el.stepAudioPlayBtn) el.stepAudioPlayBtn.disabled = !hasAudio;
   if (el.stepAudioClearBtn) el.stepAudioClearBtn.disabled = !hasAudio;
 
+  const canSyncRegions = Boolean(step.regions?.length) && (state.session?.steps?.length || 0) >= 2;
+  if (el.syncRegionsBtn) el.syncRegionsBtn.disabled = !canSyncRegions;
+  if (el.syncRegionsScope) el.syncRegionsScope.disabled = !canSyncRegions;
+
   el.regionCount.textContent = step.regions?.length ? `(${step.regions.length})` : '';
   el.regionList.innerHTML = '';
   (step.regions || []).forEach((region, index) => {
@@ -2192,6 +2222,9 @@ function renderInspector() {
     const spacer = document.createElement('span');
     spacer.className = 'spacer';
 
+    const syncOne = miniButton('⇄', tr('btnSyncSingleRegion'), () => syncRegionsToSteps({ regionIndex: index }));
+    if ((state.session?.steps?.length || 0) < 2) syncOne.disabled = true;
+
     const del = miniButton('✕', region.baked ? 'Auto-redacted at capture time' : 'Remove region', () => dropRegion(index));
     if (region.baked) del.disabled = true;
 
@@ -2204,7 +2237,7 @@ function renderInspector() {
       if (box) box.classList.remove('is-highlighted');
     });
 
-    li.append(select, coords, src, spacer, del);
+    li.append(select, coords, src, spacer, syncOne, del);
     el.regionList.appendChild(li);
   });
   annotationsCtrl.renderInspectorList();
@@ -2466,6 +2499,8 @@ el.resetRedaction?.addEventListener('click', async () => {
   renderTimeline();
   toast(`Cleared ${manualCount} manual redaction region${manualCount === 1 ? '' : 's'}.`);
 });
+
+el.syncRegionsBtn?.addEventListener('click', () => syncRegionsToSteps());
 
 el.regen?.addEventListener('click', () => el.frameUploadInput?.click());
 el.frameUploadInput?.addEventListener('change', async (event) => {

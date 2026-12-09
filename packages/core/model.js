@@ -485,6 +485,103 @@ export function removeRegion(session, stepId, regionIndex) {
   return { session: next, removed: true };
 }
 
+function regionIoU(a, b) {
+  const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const inter = ix * iy;
+  const areaA = Math.max(1e-9, a.w * a.h);
+  const areaB = Math.max(1e-9, b.w * b.h);
+  return {
+    iou: inter / Math.max(1e-9, areaA + areaB - inter),
+    coverageOfA: inter / areaA,
+  };
+}
+
+function urlOriginKey(rawUrl) {
+  const text = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!text) return '';
+  try {
+    return new URL(text).origin;
+  } catch {
+    return text.split(/[?#]/)[0];
+  }
+}
+
+function stepsSharePageContext(a, b) {
+  const aw = Number(a?.viewport?.width);
+  const ah = Number(a?.viewport?.height);
+  const bw = Number(b?.viewport?.width);
+  const bh = Number(b?.viewport?.height);
+  if (aw > 0 && ah > 0 && bw > 0 && bh > 0) {
+    if (Math.abs((aw / ah) - (bw / bh)) > 0.12) return false;
+  }
+  const origA = urlOriginKey(a?.pageUrl);
+  const origB = urlOriginKey(b?.pageUrl);
+  if (origA || origB) return Boolean(origA && origB && origA === origB);
+
+  const appA = typeof a?.desktop?.appName === 'string' ? a.desktop.appName.trim().toLowerCase() : '';
+  const appB = typeof b?.desktop?.appName === 'string' ? b.desktop.appName.trim().toLowerCase() : '';
+  if (appA || appB) return Boolean(appA && appB && appA === appB);
+
+  return true;
+}
+
+/**
+ * Copies redaction masks from `sourceStepId` onto other steps in `session`
+ * (optionally constrained to steps from the same site/app viewport), skipping
+ * targets that already have strong overlap (`IoU >= iouThreshold` or 90% coverage).
+ */
+export function syncRegionsAcrossSteps(session, sourceStepId, options = {}) {
+  const next = createSession(session);
+  const sourceStep = next.steps.find((s) => s.id === sourceStepId);
+  if (!sourceStep || next.steps.length < 2) {
+    return { session: next, stepsUpdated: 0, regionsAdded: 0, updatedStepIds: [] };
+  }
+
+  let sourceRegions;
+  if (Number.isInteger(options.regionIndex) && options.regionIndex >= 0 && options.regionIndex < sourceStep.regions.length) {
+    sourceRegions = [sourceStep.regions[options.regionIndex]];
+  } else if (options.includeBaked === false) {
+    sourceRegions = sourceStep.regions.filter((r) => !r.baked);
+  } else {
+    sourceRegions = [...sourceStep.regions];
+  }
+
+  if (!sourceRegions.length) {
+    return { session: next, stepsUpdated: 0, regionsAdded: 0, updatedStepIds: [] };
+  }
+
+  const scope = options.scope === 'matching-page' ? 'matching-page' : 'all';
+  const iouThreshold = Number.isFinite(Number(options.iouThreshold))
+    ? clamp(options.iouThreshold, 0.2, 0.99)
+    : 0.65;
+
+  let regionsAdded = 0;
+  const updatedStepIds = [];
+
+  for (const target of next.steps) {
+    if (target.id === sourceStep.id) continue;
+    if (scope === 'matching-page' && !stepsSharePageContext(sourceStep, target)) continue;
+
+    let addedToStep = false;
+    for (const src of sourceRegions) {
+      const covered = target.regions.some((existing) => {
+        const { iou, coverageOfA } = regionIoU(src, existing);
+        return iou >= iouThreshold || coverageOfA >= 0.9;
+      });
+      if (covered) continue;
+
+      target.regions.push(normalizeRegion({ ...src, source: 'manual', baked: false }));
+      regionsAdded += 1;
+      addedToStep = true;
+    }
+    if (addedToStep) updatedStepIds.push(target.id);
+  }
+
+  if (regionsAdded > 0) next.updatedAt = Date.now();
+  return { session: next, stepsUpdated: updatedStepIds.length, regionsAdded, updatedStepIds };
+}
+
 export function countRegions(session) {
   return (session?.steps || []).reduce((sum, step) => sum + (step.regions?.length || 0), 0);
 }

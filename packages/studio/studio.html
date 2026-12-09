@@ -718,6 +718,13 @@
                       <button class="btn tiny" type="button" data-add-region="blur" data-i18n="btnBlur">+ Blur</button>
                       <button class="btn tiny" type="button" data-add-region="solid" data-i18n="btnSolid">+ Solid</button>
                     </div>
+                    <div class="region-sync-row">
+                      <select id="sync-regions-scope" class="compact-select" aria-label="Sync scope">
+                        <option value="all" data-i18n="syncScopeAll">All steps</option>
+                        <option value="matching-page" data-i18n="syncScopeSamePage">Same site / app</option>
+                      </select>
+                      <button id="sync-regions-btn" class="btn tiny" type="button" data-i18n="btnSyncRegions" disabled>Sync to steps</button>
+                    </div>
                     <ul id="region-list" class="region-list"></ul>
                   </div>
                   <div class="regions">

@@ -36,6 +36,7 @@ import {
   removeRegion,
   removeStep,
   SESSION_SCHEMA_VERSION,
+  syncRegionsAcrossSteps,
   updateAnnotation,
   updateRegion,
   updateStep,
@@ -2392,4 +2393,86 @@ test('springEase, velocity cursorTrail ghosts, and hideIdle cursorOpacity work a
 
   const html = exportInteractiveHtml(session, { lang: 'en' });
   assert.ok(html.includes('"hideIdle":true'));
+});
+
+test('syncRegionsAcrossSteps propagates regions across steps with IoU deduplication and page-scope filtering', () => {
+  const session = createSession({
+    title: 'Multi-step PII sync',
+    steps: [
+      {
+        id: 's1',
+        kind: 'click',
+        x: 200,
+        y: 200,
+        viewport: { width: 1280, height: 800 },
+        pageUrl: 'https://app.example.com/settings',
+        desktop: { appName: 'App.exe' },
+        regions: [
+          { x: 0.72, y: 0.04, w: 0.18, h: 0.06, mode: 'blur', source: 'auto', baked: true, piiTypes: ['email'] },
+          { x: 0.1, y: 0.8, w: 0.25, h: 0.08, mode: 'pixelate', source: 'manual', baked: false },
+        ],
+      },
+      {
+        id: 's2',
+        kind: 'click',
+        x: 320,
+        y: 260,
+        viewport: { width: 1280, height: 800 },
+        pageUrl: 'https://app.example.com/billing',
+        desktop: { appName: 'App.exe' },
+        // Overlapping cover of region 0 should prevent duplicate insertion.
+        regions: [{ x: 0.71, y: 0.035, w: 0.2, h: 0.07, mode: 'blur', source: 'auto', baked: false }],
+      },
+      {
+        id: 's3',
+        kind: 'click',
+        x: 400,
+        y: 300,
+        viewport: { width: 1280, height: 800 },
+        pageUrl: 'https://other-site.org/login',
+        desktop: { appName: 'Browser.exe' },
+        regions: [],
+      },
+    ],
+  });
+
+  // Page-scoped sync of all regions copies region 1 to s2 (region 0 already overlapped) and skips s3 (different site).
+  const pageScoped = syncRegionsAcrossSteps(session, 's1', { scope: 'matching-page' });
+  assert.equal(pageScoped.stepsUpdated, 1);
+  assert.equal(pageScoped.regionsAdded, 1);
+  assert.deepEqual(pageScoped.updatedStepIds, ['s2']);
+  assert.equal(pageScoped.session.steps[1].regions.length, 2);
+  assert.equal(pageScoped.session.steps[2].regions.length, 0);
+
+  // Syncing again across matching page adds 0 duplicates.
+  const secondPass = syncRegionsAcrossSteps(pageScoped.session, 's1', { scope: 'matching-page' });
+  assert.equal(secondPass.regionsAdded, 0);
+  assert.equal(secondPass.stepsUpdated, 0);
+
+  // Syncing single baked region (index 0) across all steps marks copy as manual/non-baked so later steps can un-blur if needed.
+  const allSingle = syncRegionsAcrossSteps(pageScoped.session, 's1', { regionIndex: 0, scope: 'all' });
+  assert.equal(allSingle.stepsUpdated, 1);
+  assert.equal(allSingle.regionsAdded, 1);
+  assert.deepEqual(allSingle.updatedStepIds, ['s3']);
+  assert.equal(allSingle.session.steps[2].regions[0].baked, false);
+  assert.equal(allSingle.session.steps[2].regions[0].source, 'manual');
+
+  // Desktop appName fallback matching when pageUrl is empty.
+  const desktopSess = createSession({
+    title: 'Desktop PII sync',
+    steps: [
+      {
+        id: 'd1',
+        viewport: { width: 1280, height: 720 },
+        desktop: { appName: 'Slack.exe' },
+        regions: [{ x: 0.05, y: 0.08, w: 0.14, h: 0.05, mode: 'solid', source: 'manual' }],
+      },
+      { id: 'd2', viewport: { width: 1280, height: 720 }, desktop: { appName: 'slack.exe' }, regions: [] },
+      { id: 'd3', viewport: { width: 1280, height: 720 }, desktop: { appName: 'Code.exe' }, regions: [] },
+    ],
+  });
+  const desktopSync = syncRegionsAcrossSteps(desktopSess, 'd1', { scope: 'matching-page' });
+  assert.equal(desktopSync.stepsUpdated, 1);
+  assert.deepEqual(desktopSync.updatedStepIds, ['d2']);
+  assert.equal(desktopSync.session.steps[2].regions.length, 0);
 });
