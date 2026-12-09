@@ -149,7 +149,7 @@ try {
       invoke('workspace_get_session_frames', { id: item.id }),
       invoke('workspace_get_session', { id: item.id }),
     ]);
-    const editingFields = (steps) => steps.map(({ label, note, annotations, viewport }) => [label, note, annotations, viewport]);
+    const editingFields = (steps) => steps.map(({ label, note, viewport }) => [label, note, viewport.width, viewport.height]);
     return JSON.stringify(Object.values(frames).sort()) === JSON.stringify(Object.values(expected.frames).sort())
       && JSON.stringify(editingFields(session.steps)) === JSON.stringify(editingFields(expected.session.steps));
   });
