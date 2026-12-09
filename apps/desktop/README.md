@@ -40,5 +40,6 @@ node scripts/build-desktop-web.mjs # builds apps/desktop/dist-web/
 node scripts/desktop.mjs test      # builds dist-web and runs cargo test
 node scripts/desktop.mjs check     # builds dist-web and runs cargo check
 node scripts/desktop.mjs dev       # launches ClickVideo Desktop (auto-selects MSVC or GNU toolchain)
-node scripts/desktop.mjs build     # builds release clickdemo-desktop.exe
+node scripts/desktop.mjs build     # builds slimmed release clickdemo-desktop.exe (~5.6 MB)
+node scripts/desktop.mjs smoke     # runs live Windows launch & UI responsiveness smoke test
 ```

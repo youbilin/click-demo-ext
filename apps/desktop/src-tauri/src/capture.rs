@@ -508,6 +508,100 @@ mod win {
         ctx.out
     }
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn PrintWindow(hwnd: *mut c_void, hdc_blt: *mut c_void, n_flags: u32) -> i32;
+    }
+
+    /// Captures a specific window surface via `PrintWindow(PW_RENDERFULLCONTENT)` so
+    /// DWM / hardware-accelerated or partially occluded windows render cleanly.
+    pub fn capture_window_surface_rgba(hwnd_val: u64) -> Result<(Vec<u8>, u32, u32), String> {
+        if hwnd_val == 0 {
+            return Err("Invalid window handle".to_string());
+        }
+        unsafe {
+            let hwnd = HWND(hwnd_val as *mut c_void);
+            let mut wr = RECT::default();
+            if GetWindowRect(hwnd, &mut wr).is_err() {
+                return Err("GetWindowRect failed".to_string());
+            }
+            let w = wr.right - wr.left;
+            let h = wr.bottom - wr.top;
+            if w <= 0 || h <= 0 {
+                return Err("Window has zero dimensions".to_string());
+            }
+
+            let screen_dc = GetDC(None);
+            if screen_dc.is_invalid() {
+                return Err("GetDC(screen) failed".to_string());
+            }
+            let _screen_guard = ScreenDcGuard(screen_dc);
+
+            let mem_dc = CreateCompatibleDC(Some(screen_dc));
+            if mem_dc.is_invalid() {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _mem_guard = MemDcGuard(mem_dc);
+
+            let bitmap = CreateCompatibleBitmap(screen_dc, w, h);
+            if bitmap.is_invalid() {
+                return Err("CreateCompatibleBitmap failed".to_string());
+            }
+            let _bmp_guard = BitmapGuard(bitmap);
+
+            let old_obj = SelectObject(mem_dc, HGDIOBJ(bitmap.0));
+            // PW_RENDERFULLCONTENT = 0x0000_0002 (Windows 8.1+ DWM composition capture).
+            let ok = PrintWindow(hwnd.0, mem_dc.0, 2) != 0;
+            if !ok {
+                let _ = SelectObject(mem_dc, old_obj);
+                return Err("PrintWindow(PW_RENDERFULLCONTENT) failed".to_string());
+            }
+
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..zeroed()
+                },
+                ..zeroed()
+            };
+
+            let mut pixels = vec![0u8; (w as usize) * (h as usize) * 4];
+            let lines = GetDIBits(
+                mem_dc,
+                bitmap,
+                0,
+                h as u32,
+                Some(pixels.as_mut_ptr() as *mut c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            let _ = SelectObject(mem_dc, old_obj);
+
+            if lines == 0 {
+                return Err("GetDIBits returned 0 scanlines".to_string());
+            }
+
+            let mut non_black_samples = 0usize;
+            let stride = ((w as usize * h as usize) / 128).max(1);
+            for (idx, px) in pixels.chunks_exact_mut(4).enumerate() {
+                px.swap(0, 2);
+                px[3] = 255;
+                if idx % stride == 0 && (px[0] > 2 || px[1] > 2 || px[2] > 2) {
+                    non_black_samples += 1;
+                }
+            }
+            if non_black_samples == 0 {
+                return Err("PrintWindow returned blank black frame".to_string());
+            }
+            Ok((pixels, w as u32, h as u32))
+        }
+    }
+
     pub fn capture_rect_rgba(rect: PhysicalRect) -> Result<(Vec<u8>, u32, u32), String> {
         if !rect.is_valid() {
             return Err("Capture rectangle must have positive width and height".to_string());
@@ -675,6 +769,36 @@ pub fn capture_rect_rgba_scaled(
 ) -> Result<(Vec<u8>, u32, u32), String> {
     let (rgba, w, h) = win::capture_rect_rgba(rect)?;
     resize_rgba_if_needed(rgba, w, h, max_width)
+}
+
+/// Captures a target window using DWM `PrintWindow(PW_RENDERFULLCONTENT)` when
+/// `prefer_window_surface` is true (capturing occluded/hardware-accelerated windows cleanly),
+/// with automatic fallback to GDI `BitBlt` for popups, menus, or incompatible DirectX apps.
+#[cfg(target_os = "windows")]
+pub fn capture_window_or_rect_rgba_scaled(
+    hwnd: Option<u64>,
+    rect: PhysicalRect,
+    max_width: u32,
+    prefer_window_surface: bool,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    if prefer_window_surface {
+        if let Some(h) = hwnd.filter(|v| *v != 0) {
+            if let Ok((rgba, w, h_px)) = win::capture_window_surface_rgba(h) {
+                return resize_rgba_if_needed(rgba, w, h_px, max_width);
+            }
+        }
+    }
+    capture_rect_rgba_scaled(rect, max_width)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn capture_window_or_rect_rgba_scaled(
+    _hwnd: Option<u64>,
+    _rect: PhysicalRect,
+    _max_width: u32,
+    _prefer_window_surface: bool,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    Err("Screen capture is only supported on Windows in this build".to_string())
 }
 
 #[cfg(not(target_os = "windows"))]

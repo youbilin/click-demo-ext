@@ -34,11 +34,7 @@ import {
 import { applyI18n, detectLang, pluralS, t } from '../core/i18n.js';
 import { applyRedactions, redactText, redactionCoverage } from '../core/pii-redactor.js';
 import {
-  applyDirectorPatch,
-  buildAiDirectorPrompt,
-  CURSOR_PRESETS,
   hexToRgba,
-  MOTION_PRESETS,
   normalizeDirector,
   resolveBackdrop,
   resolveCursorStyle,
@@ -56,8 +52,10 @@ import { renderMp4, drawTimelineFrame, MP4_PRESETS } from '../core/mp4-muxer.js'
 import { GifEncoder, GIF_PRESETS } from '../core/gif-encoder.js';
 import { sanitizeImportedSession } from '../core/storage.js';
 import { getPlatformAdapter } from './adapter.js';
-import { createAnnotationController, isAnnotationTool } from './annotations.js';
+import { createAnnotationController } from './annotations.js';
 import { createBlogViewController } from './blog-view.js';
+import { createDesktopSettingsModalController } from './desktop-modal.js';
+import { createDirectorModalController } from './director-modal.js';
 
 /* ------------------------------- element map ------------------------------ */
 
@@ -2470,224 +2468,25 @@ el.progressCancel?.addEventListener('click', () => {
 
 /* ------------------------------ AI Director UI ----------------------------- */
 
-function syncAiModal() {
-  const dir = activeDirector();
-  const curStyle = resolveCursorStyle(dir);
-  el.wallpaperSwatches?.querySelectorAll('[data-backdrop]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.backdrop === dir.backdrop.preset);
-  });
-  el.cursorPresets?.querySelectorAll('[data-cursor-preset]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.cursorPreset === dir.cursor.preset);
-  });
-  if (el.dirWindowChrome) el.dirWindowChrome.checked = Boolean(dir.backdrop.windowChrome);
-  if (el.dirSpotlight) el.dirSpotlight.checked = Boolean(dir.spotlight.enabled);
-  if (el.dirCalloutStyle) el.dirCalloutStyle.value = dir.callout.style || 'floating';
-  if (el.dirCalloutPlacement) el.dirCalloutPlacement.value = dir.callout.placement || 'auto';
-  if (el.dirCalloutTheme) el.dirCalloutTheme.value = dir.callout.theme || 'dark-glass';
-  if (el.dirIntroTitle) el.dirIntroTitle.value = dir.intro.enabled ? dir.intro.title : '';
-  if (el.dirOutroTitle) el.dirOutroTitle.value = dir.outro.enabled ? dir.outro.title : '';
-  if (el.dirCurSize) el.dirCurSize.value = String(dir.cursor.size);
-  if (el.dirCurSizeVal) el.dirCurSizeVal.textContent = `${dir.cursor.size.toFixed(2)}×`;
-  if (el.dirCurFill) el.dirCurFill.value = curStyle.fillColor;
-  if (el.dirCurStroke) el.dirCurStroke.value = curStyle.strokeColor;
-  if (el.dirCurClick) el.dirCurClick.value = curStyle.clickColor;
-  if (el.dirCurRipple) el.dirCurRipple.value = dir.cursor.ripple || 'double';
-  if (el.dirMotionPreset) el.dirMotionPreset.value = dir.pacing.preset || 'apple-keynote';
-  if (el.dirSpeed) el.dirSpeed.value = String(dir.pacing.speed);
-  if (el.dirSpeedVal) el.dirSpeedVal.textContent = `${dir.pacing.speed.toFixed(1)}×`;
-  if (el.dirCapPos) el.dirCapPos.value = dir.caption.position || 'bottom-center';
-  if (el.dirCapCustomRow) el.dirCapCustomRow.hidden = dir.caption.position !== 'custom';
-  if (el.dirCapX) el.dirCapX.value = String(dir.caption.customX);
-  if (el.dirCapY) el.dirCapY.value = String(dir.caption.customY);
-  if (el.dirCapFs) el.dirCapFs.value = String(dir.caption.fontSize);
-  if (el.dirCapFsVal) el.dirCapFsVal.textContent = `${dir.caption.fontSize}px`;
-  if (el.dirCapFw) el.dirCapFw.value = String(dir.caption.fontWeight);
-  if (el.dirCapFg) el.dirCapFg.value = dir.caption.textColor;
-  if (el.dirCapBg) el.dirCapBg.value = dir.caption.bgColor;
-  if (el.dirCapOpacity) el.dirCapOpacity.value = String(dir.caption.bgOpacity);
-}
-
-document.querySelectorAll('[data-dir-tab]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const tab = btn.dataset.dirTab;
-    document.querySelectorAll('[data-dir-tab]').forEach((b) => b.classList.toggle('is-active', b.dataset.dirTab === tab));
-    document.querySelectorAll('[data-dir-pane]').forEach((p) => { p.hidden = p.dataset.dirPane !== tab; });
-  });
-});
-
-function openAiModal() {
-  if (!state.session || !el.aiModal) return;
-  syncAiModal();
-  el.aiModal.hidden = false;
-}
-
-function closeAiModal() {
-  if (el.aiModal) el.aiModal.hidden = true;
-}
-
-async function patchDirector(updater) {
-  if (!state.session) return;
-  pushUndo();
-  const nextDir = activeDirector();
-  updater(nextDir);
-  state.session.director = normalizeDirector(nextDir, { stageStyle: state.session.stageStyle });
-  state.session.stageStyle = state.session.director.backdrop.preset === 'none' ? 'bleed' : 'framed';
-  if (el.exportStageStyle) el.exportStageStyle.value = state.session.stageStyle;
-  state.dirty = true;
-  syncAiModal();
-  syncStageShell();
-  await renderStage();
-  await persistSession();
-}
-
-el.aiDirectorBtn?.addEventListener('click', openAiModal);
-el.aiCloseX?.addEventListener('click', closeAiModal);
-el.aiCloseBtn?.addEventListener('click', closeAiModal);
-el.aiModal?.addEventListener('click', (event) => {
-  if (event.target === el.aiModal) closeAiModal();
-});
-
-el.wallpaperSwatches?.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-backdrop]');
-  if (!btn) return;
-  patchDirector((dir) => { dir.backdrop.preset = btn.dataset.backdrop || 'aurora'; });
-});
-
-el.dirWindowChrome?.addEventListener('change', () => {
-  patchDirector((dir) => { dir.backdrop.windowChrome = Boolean(el.dirWindowChrome.checked); });
-});
-
-el.dirSpotlight?.addEventListener('change', () => {
-  patchDirector((dir) => { dir.spotlight.enabled = Boolean(el.dirSpotlight.checked); });
-});
-
-el.dirCalloutStyle?.addEventListener('change', () => {
-  patchDirector((dir) => { dir.callout.style = el.dirCalloutStyle.value || 'floating'; });
-});
-el.dirCalloutPlacement?.addEventListener('change', () => {
-  patchDirector((dir) => { dir.callout.placement = el.dirCalloutPlacement.value || 'auto'; });
-});
-el.dirCalloutTheme?.addEventListener('change', () => {
-  patchDirector((dir) => { dir.callout.theme = el.dirCalloutTheme.value || 'dark-glass'; });
-});
-
-el.cursorPresets?.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-cursor-preset]');
-  if (!btn) return;
-  const id = btn.dataset.cursorPreset;
-  if (!CURSOR_PRESETS[id]) return;
-  patchDirector((dir) => {
-    dir.cursor.preset = id;
-    dir.cursor.fillColor = '';
-    dir.cursor.strokeColor = '';
-    dir.cursor.clickColor = '';
-  });
-});
-el.dirCurSize?.addEventListener('input', () => {
-  const v = Number(el.dirCurSize.value);
-  if (el.dirCurSizeVal) el.dirCurSizeVal.textContent = `${v.toFixed(2)}×`;
-  patchDirector((dir) => { dir.cursor.size = v; });
-});
-el.dirCurFill?.addEventListener('input', () => patchDirector((dir) => { dir.cursor.fillColor = el.dirCurFill.value; }));
-el.dirCurStroke?.addEventListener('input', () => patchDirector((dir) => { dir.cursor.strokeColor = el.dirCurStroke.value; }));
-el.dirCurClick?.addEventListener('input', () => patchDirector((dir) => { dir.cursor.clickColor = el.dirCurClick.value; }));
-el.dirCurRipple?.addEventListener('change', () => patchDirector((dir) => { dir.cursor.ripple = el.dirCurRipple.value; }));
-
-el.dirMotionPreset?.addEventListener('change', () => {
-  const id = el.dirMotionPreset.value;
-  const preset = MOTION_PRESETS[id];
-  if (!preset) return;
-  patchDirector((dir) => { dir.pacing.preset = id; });
-  if (state.session) {
-    state.session.motion = preset.easing;
-    if (el.exportMotion) el.exportMotion.value = preset.easing;
-    updateTransport();
-  }
-});
-el.dirSpeed?.addEventListener('input', () => {
-  const v = Number(el.dirSpeed.value);
-  if (el.dirSpeedVal) el.dirSpeedVal.textContent = `${v.toFixed(1)}×`;
-  patchDirector((dir) => { dir.pacing.speed = v; });
-  updateTransport();
-});
-
-el.dirCapPos?.addEventListener('change', () => patchDirector((dir) => { dir.caption.position = el.dirCapPos.value; }));
-el.dirCapX?.addEventListener('change', () => patchDirector((dir) => { dir.caption.customX = Number(el.dirCapX.value); }));
-el.dirCapY?.addEventListener('change', () => patchDirector((dir) => { dir.caption.customY = Number(el.dirCapY.value); }));
-el.dirCapFs?.addEventListener('input', () => {
-  const v = Number(el.dirCapFs.value);
-  if (el.dirCapFsVal) el.dirCapFsVal.textContent = `${v}px`;
-  patchDirector((dir) => { dir.caption.fontSize = v; });
-});
-el.dirCapFw?.addEventListener('change', () => patchDirector((dir) => { dir.caption.fontWeight = Number(el.dirCapFw.value); }));
-el.dirCapFg?.addEventListener('input', () => patchDirector((dir) => { dir.caption.textColor = el.dirCapFg.value; }));
-el.dirCapBg?.addEventListener('input', () => patchDirector((dir) => { dir.caption.bgColor = el.dirCapBg.value; }));
-el.dirCapOpacity?.addEventListener('input', () => patchDirector((dir) => { dir.caption.bgOpacity = Number(el.dirCapOpacity.value); }));
-
-el.mcpCopyBtn?.addEventListener('click', async () => {
-  const text = el.mcpSnippet?.textContent || '';
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(tr('toastMcpCopied'));
-  } catch {
-    toast(tr('toastMcpCopied'));
-  }
-});
-
-el.dirIntroTitle?.addEventListener('change', () => {
-  const title = el.dirIntroTitle.value.trim();
-  patchDirector((dir) => {
-    dir.intro.title = title;
-    dir.intro.enabled = Boolean(title);
-  });
-});
-
-el.dirOutroTitle?.addEventListener('change', () => {
-  const title = el.dirOutroTitle.value.trim();
-  patchDirector((dir) => {
-    dir.outro.title = title;
-    dir.outro.enabled = Boolean(title);
-  });
-});
-
-el.aiCopyBtn?.addEventListener('click', async () => {
-  if (!state.session) return;
-  const prompt = buildAiDirectorPrompt(state.session, {
-    lang: state.lang,
-    goal: el.aiGoal?.value || '',
-  });
-  try {
-    await navigator.clipboard.writeText(prompt);
-    toast(tr('toastAiCopied'));
-  } catch {
-    if (el.aiJsonInput) el.aiJsonInput.value = prompt;
-    toast(tr('toastAiCopied'));
-  }
-});
-
-el.aiApplyBtn?.addEventListener('click', async () => {
-  if (!state.session) return;
-  const raw = el.aiJsonInput?.value || '';
-  const result = applyDirectorPatch(state.session, raw);
-  if (!result.ok) {
-    toast(tr('toastAiInvalid', { err: result.error || 'invalid_json' }), 'error', 5000);
-    return;
-  }
-  pushUndo();
-  state.session = result.session;
-  state.dirty = true;
-  if (el.exportMotion) el.exportMotion.value = state.session.motion || 'smooth';
-  if (el.exportStageStyle) el.exportStageStyle.value = state.session.stageStyle || 'framed';
-  await persistSession();
-  syncAiModal();
-  syncStageShell();
-  renderEditor();
-  renderTimeline();
-  renderInspector();
-  await renderStage();
-  if (el.aiJsonInput) el.aiJsonInput.value = '';
-  closeAiModal();
-  toast(tr('toastAiApplied', { steps: result.summary.stepsUpdated, backdrop: result.summary.backdrop }), 'ok', 4800);
+createDirectorModalController({
+  el,
+  getSession: () => state.session,
+  setSession: (next) => {
+    state.session = next;
+    state.dirty = true;
+  },
+  getLang: () => state.lang,
+  activeDirector,
+  pushUndo,
+  persistSession,
+  syncStageShell,
+  renderEditor,
+  renderTimeline,
+  renderInspector,
+  renderStage,
+  updateTransport,
+  tr,
+  toast,
 });
 
 /* ------------------------------ sample generator --------------------------- */
@@ -2974,81 +2773,7 @@ document.addEventListener('visibilitychange', () => {
 
 /* ------------------------- desktop workspace modal ------------------------- */
 
-function fillDesktopConfigForm(cfg, warnings = []) {
-  if (!cfg) return;
-  if (el.dsWorkspaceDir) el.dsWorkspaceDir.value = cfg.workspaceDir || '';
-  if (el.dsCloseTray) el.dsCloseTray.checked = cfg.closeToTray !== false;
-  if (el.dsAutostart) el.dsAutostart.checked = Boolean(cfg.autostart);
-  if (el.dsShortcut) el.dsShortcut.value = cfg.recordShortcut || 'Alt+Shift+R';
-  if (el.dsShortcutWarning) {
-    if (Array.isArray(warnings) && warnings.length) {
-      el.dsShortcutWarning.hidden = false;
-      el.dsShortcutWarning.textContent = tr('shortcutConflictBanner', { list: warnings.join(' · ') });
-    } else {
-      el.dsShortcutWarning.hidden = true;
-      el.dsShortcutWarning.textContent = '';
-    }
-  }
-}
-
-async function openDesktopSettingsModal() {
-  if (!el.desktopModal) return;
-  const res = await api.send('GET_DESKTOP_CONFIG');
-  if (!res?.ok) {
-    toast(res?.message || 'Could not load desktop settings.', 'error');
-    return;
-  }
-  fillDesktopConfigForm(res.config, res.shortcutWarnings || []);
-  el.desktopModal.hidden = false;
-}
-
-function closeDesktopSettingsModal() {
-  if (el.desktopModal) el.desktopModal.hidden = true;
-}
-
-el.desktopSettingsBtn?.addEventListener('click', () => {
-  openDesktopSettingsModal().catch(() => {});
-});
-el.dsXBtn?.addEventListener('click', closeDesktopSettingsModal);
-el.dsCloseBtn?.addEventListener('click', closeDesktopSettingsModal);
-el.desktopModal?.addEventListener('click', (event) => {
-  if (event.target === el.desktopModal) closeDesktopSettingsModal();
-});
-
-el.dsPickDirBtn?.addEventListener('click', async () => {
-  const res = await api.send('PICK_WORKSPACE_DIR');
-  if (res?.cancelled) return;
-  if (!res?.ok) {
-    toast(res?.message || 'Could not update workspace directory.', 'error');
-    return;
-  }
-  fillDesktopConfigForm(res.config);
-});
-
-el.dsOpenDirBtn?.addEventListener('click', async () => {
-  const res = await api.send('OPEN_WORKSPACE_FOLDER');
-  if (!res?.ok) toast(res?.message || 'Could not open workspace folder.', 'error');
-});
-
-el.dsSaveBtn?.addEventListener('click', async () => {
-  const patch = {
-    closeToTray: Boolean(el.dsCloseTray?.checked),
-    autostart: Boolean(el.dsAutostart?.checked),
-    recordShortcut: String(el.dsShortcut?.value || '').trim() || 'Alt+Shift+R',
-  };
-  const res = await api.send('SET_DESKTOP_CONFIG', { patch });
-  if (!res?.ok) {
-    toast(res?.message || 'Could not save desktop settings.', 'error', 5000);
-    return;
-  }
-  fillDesktopConfigForm(res.config);
-  closeDesktopSettingsModal();
-  toast(tr('toastDesktopSaved'));
-});
-
-el.dsQuitBtn?.addEventListener('click', async () => {
-  await api.send('QUIT_APP');
-});
+createDesktopSettingsModalController({ el, api, tr, toast });
 
 window.addEventListener('beforeunload', (event) => {
   if (!state.dirty) return;

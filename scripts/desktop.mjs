@@ -13,6 +13,7 @@
  *   node scripts/desktop.mjs test
  *   node scripts/desktop.mjs dev
  *   node scripts/desktop.mjs build
+ *   node scripts/desktop.mjs smoke
  */
 
 import { spawnSync } from 'node:child_process';
@@ -105,6 +106,14 @@ if (cmd === 'web') {
   process.exit(0);
 }
 
+if (cmd === 'smoke') {
+  const smokeRes = spawnSync(process.execPath, [resolve(ROOT, 'scripts/desktop-smoke.mjs'), ...extraArgs], {
+    cwd: ROOT,
+    stdio: 'inherit',
+  });
+  process.exit(smokeRes.status ?? 1);
+}
+
 const CARGO_MAP = {
   check: ['check'],
   test: ['test'],
@@ -114,7 +123,7 @@ const CARGO_MAP = {
 
 const cargoArgs = CARGO_MAP[cmd];
 if (!cargoArgs) {
-  console.error(`Unknown desktop command: ${cmd}. Use web | check | test | dev | build.`);
+  console.error(`Unknown desktop command: ${cmd}. Use web | check | test | dev | build | smoke.`);
   process.exit(1);
 }
 

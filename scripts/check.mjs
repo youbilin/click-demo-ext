@@ -126,11 +126,9 @@ if (manifest) {
 
 const CHROME_API_RE = /(?<![.-])\bchrome\.[a-zA-Z_]/;
 const coreFiles = walk(resolve(ROOT, 'packages/core'), ['.js', '.mjs']);
-const studioPlatformFree = [
-  resolve(ROOT, 'packages/studio/studio.js'),
-  resolve(ROOT, 'packages/studio/annotations.js'),
-  resolve(ROOT, 'packages/studio/blog-view.js'),
-];
+const studioPlatformFree = walk(resolve(ROOT, 'packages/studio'), ['.js', '.mjs']).filter(
+  (file) => !file.endsWith('adapter.js'),
+);
 for (const file of [...coreFiles, ...studioPlatformFree]) {
   const code = readFileSync(file, 'utf8');
   if (CHROME_API_RE.test(code)) {

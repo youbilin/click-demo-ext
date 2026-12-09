@@ -1,6 +1,7 @@
 use crate::capture::{
-    capture_rect_rgba_scaled, encode_rgba_for_storage, get_cursor_position,
-    get_window_rect_live, window_info_at_point, PhysicalRect, DEFAULT_MAX_CAPTURE_WIDTH,
+    capture_rect_rgba_scaled, capture_window_or_rect_rgba_scaled, encode_rgba_for_storage,
+    get_cursor_position, get_window_rect_live, window_info_at_point, PhysicalRect,
+    DEFAULT_MAX_CAPTURE_WIDTH,
 };
 use crate::input_hook::{now_millis, InputHookHandle, MouseButtonKind, RawInputEvent};
 use crate::ocr::{blur_rgba_regions_in_place, enqueue_step_ocr, RedactionBox};
@@ -610,9 +611,24 @@ fn run_capture_worker(
                         }
 
                         // Capture frame FIRST so dropdowns/context menus are frozen before they dismiss.
-                        let Ok((mut rgba, out_w, out_h)) =
-                            capture_rect_rgba_scaled(capture_rect, DEFAULT_MAX_CAPTURE_WIDTH)
-                        else {
+                        // When clicking directly on a locked window (not an external popup menu), prefer
+                        // DWM PrintWindow so partially occluded / hardware-accelerated windows capture cleanly.
+                        let (locked_hwnd, prefer_dwm) = match &target {
+                            CaptureTarget::Window { hwnd, .. } => {
+                                let same_hwnd = pt_info
+                                    .as_ref()
+                                    .map(|i| i.hwnd == *hwnd)
+                                    .unwrap_or(false);
+                                (Some(*hwnd), same_hwnd)
+                            }
+                            _ => (None, false),
+                        };
+                        let Ok((mut rgba, out_w, out_h)) = capture_window_or_rect_rgba_scaled(
+                            locked_hwnd,
+                            capture_rect,
+                            DEFAULT_MAX_CAPTURE_WIDTH,
+                            prefer_dwm,
+                        ) else {
                             continue;
                         };
                         let fp = frame_fingerprint(&rgba, out_w, out_h);

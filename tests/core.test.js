@@ -1939,6 +1939,8 @@ test('scripts/build-desktop-web.mjs builds self-contained dist-web payload and v
     'studio/studio.js',
     'studio/annotations.js',
     'studio/blog-view.js',
+    'studio/desktop-modal.js',
+    'studio/director-modal.js',
     'studio/adapter.js',
     'bridge/boot.js',
     'bridge/tauri-adapter.js',
