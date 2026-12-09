@@ -445,6 +445,53 @@ function ascii(text) {
  * @param {(progress: number) => void} [options.onProgress]
  * @returns {Promise<Uint8Array>} MP4 bytes
  */
+export class AudioExportError extends Error {
+  constructor(code, message, cause) { super(message, { cause }); this.name = 'AudioExportError'; this.code = code; }
+}
+
+export async function prepareTimelineAudio(timeline, options = {}, environment = globalThis) {
+  if (options.includeAudio === false) return null;
+  const scenes = timeline?.scenes || [];
+  const voiceScenes = scenes.filter((scene) => scene.audio?.dataUrl);
+  const hasClicks = options.includeClickSfx !== false && scenes.some((scene) => scene.kind !== 'result' && scene.kind !== 'pan');
+  if (!voiceScenes.length && !hasClicks) return null;
+  const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 1, bitrate: 128_000 };
+  if (!environment.AudioEncoder || !environment.AudioData) {
+    throw new AudioExportError('audioUnsupported', 'This device cannot export audio. Disable Include audio to export a silent video.');
+  }
+  if (typeof environment.AudioEncoder.isConfigSupported === 'function') {
+    const supported = await environment.AudioEncoder.isConfigSupported(config).catch(() => ({ supported: false }));
+    if (!supported.supported) throw new AudioExportError('audioUnsupported', 'This device cannot encode the audio track. Disable Include audio to export a silent video.');
+  }
+  const voiceoverBuffers = new Map();
+  if (voiceScenes.length) {
+    const Context = environment.AudioContext || environment.webkitAudioContext;
+    if (!Context) throw new AudioExportError('audioUnsupported', 'This device cannot read voiceover clips. Disable Include audio or use another browser.');
+    const context = new Context();
+    try {
+      for (const scene of voiceScenes) {
+        if (options.shouldCancel?.()) throw new DOMException('Export cancelled', 'AbortError');
+        try {
+          const response = await environment.fetch(scene.audio.dataUrl);
+          if (!response.ok) throw new Error('Could not read clip');
+          const decoded = await context.decodeAudioData(await response.arrayBuffer());
+          if (!decoded.length || !decoded.numberOfChannels) throw new Error('Empty audio clip');
+          const mono = new Float32Array(decoded.length);
+          for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+            const data = decoded.getChannelData(channel);
+            for (let i = 0; i < decoded.length; i++) mono[i] += data[i] / decoded.numberOfChannels;
+          }
+          voiceoverBuffers.set(scene.id, { samples: mono, sampleRate: decoded.sampleRate });
+        } catch (error) {
+          if (error.name === 'AbortError') throw error;
+          throw new AudioExportError('audioClipFailed', `Could not read voiceover on step ${scenes.indexOf(scene) + 1}. Replace this clip or disable Include audio.`, error);
+        }
+      }
+    } finally { await context.close().catch(() => {}); }
+  }
+  return { ...synthesizeTimelineAudioPcm(timeline, { includeClickSfx: options.includeClickSfx !== false, voiceoverBuffers }), config };
+}
+
 export async function renderMp4(timeline, options = {}) {
   if (typeof VideoEncoder === 'undefined') throw new Error('WebCodecs VideoEncoder is unavailable');
 
@@ -454,6 +501,8 @@ export async function renderMp4(timeline, options = {}) {
   const height = requested.height;
   const fps = options.fps || 30;
   const frames = options.frames || {};
+  // Validate every requested clip and device capability before encoding video.
+  const audio = await prepareTimelineAudio(typeof timeline === 'function' ? timeline(width, height) : timeline, options);
   const canvas = options.canvas || (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : document.createElement('canvas'));
   canvas.width = width;
   canvas.height = height;
@@ -552,44 +601,15 @@ export async function renderMp4(timeline, options = {}) {
 
   if (options.onProgress) options.onProgress(0.92);
   let audioTrack = null;
-  if (options.includeAudio !== false) {
+  if (audio?.hasSignal) {
     try {
-      const voiceoverBuffers = new Map();
-      const Ctx = typeof AudioContext !== 'undefined' ? AudioContext : typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null;
-      if (Ctx) {
-        const audioScenes = (timeline?.scenes || []).filter((s) => s.audio?.dataUrl);
-        if (audioScenes.length) {
-          const decCtx = new Ctx();
-          try {
-            for (const sc of audioScenes) {
-              try {
-                const res = await fetch(sc.audio.dataUrl);
-                const ab = await res.arrayBuffer();
-                const decoded = await decCtx.decodeAudioData(ab);
-                const mono = new Float32Array(decoded.length);
-                for (let ch = 0; ch < decoded.numberOfChannels; ch += 1) {
-                  const data = decoded.getChannelData(ch);
-                  for (let i = 0; i < decoded.length; i += 1) mono[i] += data[i] / decoded.numberOfChannels;
-                }
-                voiceoverBuffers.set(sc.id, { samples: mono, sampleRate: decoded.sampleRate });
-              } catch { /* skip unreadable clip */ }
-            }
-          } finally {
-            await decCtx.close().catch(() => {});
-          }
-        }
-      }
-      const { pcm, sampleRate, hasSignal } = synthesizeTimelineAudioPcm(timeline, {
-        includeClickSfx: options.includeClickSfx !== false,
-        voiceoverBuffers,
-      });
-      if (hasSignal) {
-        audioTrack = await encodePcmToAac(pcm, sampleRate);
-      }
-    } catch {
-      audioTrack = null;
+      audioTrack = await encodePcmToAac(audio.pcm, audio.sampleRate, { ...options, config: audio.config });
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+      throw new AudioExportError('audioEncodeFailed', 'Audio encoding failed. Retry or disable Include audio to export a silent video.', error);
     }
   }
+  if (options.shouldCancel?.()) throw new DOMException('Export cancelled', 'AbortError');
 
   if (options.onProgress) options.onProgress(0.96);
   const mp4 = muxMp4({ width: outW, height: outH, fps, avcC: avcC || defaultAvcC(), samples, audio: audioTrack });
@@ -597,13 +617,8 @@ export async function renderMp4(timeline, options = {}) {
   return mp4;
 }
 
-async function encodePcmToAac(pcm, sampleRate = 48000) {
-  if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
-  const cfg = { codec: 'mp4a.40.2', sampleRate, numberOfChannels: 1, bitrate: 128_000 };
-  if (typeof AudioEncoder.isConfigSupported === 'function') {
-    const support = await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
-    if (!support?.supported) return null;
-  }
+async function encodePcmToAac(pcm, sampleRate = 48000, options = {}) {
+  const cfg = options.config || { codec: 'mp4a.40.2', sampleRate, numberOfChannels: 1, bitrate: 128_000 };
   const samples = [];
   let audioConfig = null;
   let encError = null;
@@ -629,6 +644,7 @@ async function encodePcmToAac(pcm, sampleRate = 48000) {
   try {
     for (let i = 0; i < pcm.length; i += chunkSize) {
       if (encError) throw encError;
+      if (options.shouldCancel?.()) throw new DOMException('Export cancelled', 'AbortError');
       const frameData = new Float32Array(chunkSize);
       frameData.set(pcm.subarray(i, Math.min(pcm.length, i + chunkSize)));
       const audioData = new AudioData({
@@ -644,9 +660,11 @@ async function encodePcmToAac(pcm, sampleRate = 48000) {
       } finally {
         audioData.close();
       }
+      await drainEncoderQueue(encoder, 8);
     }
     await encoder.flush();
-    if (encError || !samples.length) return null;
+    if (encError) throw encError;
+    if (!samples.length) throw new Error('No audio samples were encoded.');
   } finally {
     if (encoder.state !== 'closed') encoder.close();
   }

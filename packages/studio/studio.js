@@ -594,7 +594,7 @@ function checkExportCancelled() {
 }
 
 function reportExportError(error, fallback) {
-  if (error.name !== 'AbortError') toast(`${fallback} ${error.message}`, 'error', 6000);
+  if (error.name !== 'AbortError') toast(error.name === 'AudioExportError' ? tr(error.code) : `${fallback} ${error.message}`, 'error', 8000);
 }
 
 function showProgress(label) {

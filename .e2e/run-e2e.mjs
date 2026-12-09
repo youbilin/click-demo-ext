@@ -373,9 +373,24 @@ check('GIF export is a real GIF89a', gif.subarray(0, 6).toString('ascii') === 'G
 
 await studio.click('#export-more-btn');
 await studio.waitForTimeout(150);
+const audioCapability = await studio.evaluate(async () => {
+  const module = await import('./../core/mp4-muxer.js');
+  const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 };
+  const supported = typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined'
+    && (await AudioEncoder.isConfigSupported(config)).supported;
+  let code;
+  try {
+    await module.prepareTimelineAudio({ totalMs: 1000, scenes: [{ id: 'bad-audio', kind: 'click', startMs: 0, audio: { dataUrl: 'data:audio/wav;base64,aW52YWxpZA==' } }] });
+  } catch (error) { code = error.code; }
+  return { supported, code };
+});
+check('audio preflight reports unreadable clips or unsupported audio before video encoding',
+  audioCapability.code === (audioCapability.supported ? 'audioClipFailed' : 'audioUnsupported'));
+if (!audioCapability.supported) await studio.locator('#export-audio').uncheck();
 const mp4Path = await downloadVia(() => studio.click('[data-export="mp4"]'), 'demo.mp4');
 const mp4 = readFileSync(mp4Path);
 check('MP4 export starts with an ftyp box', mp4.subarray(4, 8).toString('ascii') === 'ftyp', `${mp4.length} bytes`);
+check('MP4 contains the explicitly requested audio track', mp4.includes(Buffer.from('soun')) === Boolean(audioCapability.supported));
 
 await studio.click('#export-more-btn');
 const bundlePath = await downloadVia(() => studio.click('[data-export="bundle"]'), 'browser.clickdemo.json');
@@ -553,6 +568,7 @@ if (process.env.CLICKVIDEO_E2E_LONG_EXPORT === '1') {
       peak.jsHeap = Math.max(peak.jsHeap, result?.metrics.find((metric) => metric.name === 'JSHeapUsedSize')?.value || 0);
     }, 250);
     await studio.click('#export-more-btn');
+    if (!audioCapability.supported) await studio.locator('#export-audio').uncheck();
     const start = performance.now();
     const path = await downloadVia(() => studio.click(`[data-export="${format}"]`), `40-steps.${format}`);
     clearInterval(poll);
