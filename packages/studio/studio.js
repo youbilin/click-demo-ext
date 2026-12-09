@@ -105,6 +105,7 @@ const el = {
   exportStageStyle: $('export-stage-style'),
   exportTheme: $('export-theme'),
   exportAutoplay: $('export-autoplay'),
+  exportGuided: $('export-guided'),
   exportLabels: $('export-labels'),
   exportVerify: $('export-verify'),
   exportHideFooter: $('export-hide-footer'),
@@ -2292,6 +2293,13 @@ el.exportStageStyle?.addEventListener('change', async () => {
   toast(state.session.stageStyle === 'framed' ? 'Stage set to Framed backdrop.' : 'Stage set to Full bleed.');
 });
 
+el.exportGuided?.addEventListener('change', () => {
+  if (el.exportGuided.checked && el.exportAutoplay) el.exportAutoplay.checked = false;
+});
+el.exportAutoplay?.addEventListener('change', () => {
+  if (el.exportAutoplay.checked && el.exportGuided) el.exportGuided.checked = false;
+});
+
 function exportOptions() {
   return {
     mode: 'full',
@@ -2300,6 +2308,7 @@ function exportOptions() {
     director: activeDirector(),
     theme: el.exportTheme?.value || 'auto',
     autoplay: Boolean(el.exportAutoplay?.checked),
+    guided: Boolean(el.exportGuided?.checked),
     showLabels: el.exportLabels?.checked !== false,
     watermark: el.exportHideFooter?.checked ? false : undefined,
     motion: { easing: el.exportMotion?.value || state.session?.motion || 'smooth' },
@@ -2890,6 +2899,7 @@ const deliverables = createDeliverablesController({
     el.exportTheme.value = preset.theme;
     el.exportLabels.checked = preset.showLabels;
     el.exportAutoplay.checked = preset.autoplay;
+    if (el.exportGuided) el.exportGuided.checked = preset.guided === true;
     el.exportHideFooter.checked = preset.hideFooter;
     el.exportVerify.checked = preset.verify;
     state.blogCropMode = preset.crop;

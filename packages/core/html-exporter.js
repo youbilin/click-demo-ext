@@ -20,6 +20,7 @@ import { t, pluralS } from './i18n.js';
 const ICON_SOUND_OFF = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3.5L11 15.5V4.5L6.5 8H3z"/><path d="m14.5 7.5 3 5m0-5-3 5"/></svg>';
 const ICON_SOUND_ON = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3.5L11 15.5V4.5L6.5 8H3z"/><path d="M14 7.2a4.2 4.2 0 0 1 0 5.6m2.3-7.9a7.4 7.4 0 0 1 0 10.2"/></svg>';
 const ICON_FULLSCREEN = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5V4h3.5M13 4h3.5v3.5M16.5 12.5V16H13M7 16H3.5v-3.5"/></svg>';
+const ICON_GUIDE = '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></svg>';
 const ICON_PREV = '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>';
 const ICON_NEXT = '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4.5 13 10l-5.5 5.5"/></svg>';
 
@@ -160,6 +161,44 @@ body:not(.is-embed) .cd-stage-shell {
 .cd-target-hit:hover:not([data-hl-style="none"]):not([data-hl-style="brackets"]) { filter: brightness(1.08); }
 .cd-target-hit.is-fallback:hover { background: color-mix(in srgb, var(--cd-hl-color, #3b82f6) 14%, transparent) !important; border: 1.5px solid var(--cd-hl-color, #3b82f6) !important; }
 .cd-target-hit:focus-visible { outline: 2px solid var(--cd-hl-color, #3b82f6); outline-offset: 3px; }
+.cd-root.is-guided .cd-target-hit.is-visible:not([data-hl-style="none"]) { animation: cd-guide-beacon 1.9s ease-in-out infinite; }
+.cd-target-hit.is-nudge { animation: cd-guide-shake 380ms cubic-bezier(0.36,0.07,0.19,0.97) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--cd-hl-color, #3b82f6) 55%, transparent) !important; }
+@keyframes cd-guide-beacon {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.16); transform: scale(1.015); }
+}
+@keyframes cd-guide-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-4px); }
+  40%, 80% { transform: translateX(4px); }
+}
+.cd-guide-toast {
+  position: absolute; left: 50%; top: 14px; transform: translate(-50%, -8px); z-index: 9;
+  padding: 6px 13px; border-radius: 999px; background: rgba(18,20,26,0.92); backdrop-filter: blur(10px);
+  border: 1px solid rgba(255,255,255,0.16); color: #f8fafc; font-size: 12px; font-weight: 560;
+  box-shadow: 0 10px 26px rgba(0,0,0,0.55); opacity: 0; pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease; white-space: nowrap; max-width: calc(100% - 28px);
+  overflow: hidden; text-overflow: ellipsis;
+}
+.cd-guide-toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+.cd-guide-toast.is-warn { border-color: rgba(245,158,11,0.58); color: #fde68a; }
+.cd-guide-input-wrap {
+  position: absolute; z-index: 9; display: flex; align-items: center; gap: 4px;
+  padding: 3px 5px; border-radius: 9px; background: rgba(18,20,26,0.95); backdrop-filter: blur(10px);
+  border: 1.5px solid var(--cd-hl-color, #3b82f6); box-shadow: 0 12px 30px rgba(0,0,0,0.58);
+}
+.cd-guide-input-wrap[hidden] { display: none; }
+.cd-guide-input {
+  background: transparent; border: 0; outline: none; color: #f8fafc; font-size: 12.5px;
+  padding: 4px 6px; min-width: 140px; flex: 1; font-family: inherit;
+}
+.cd-guide-input::placeholder { color: rgba(203,213,225,0.68); }
+.cd-guide-input-go {
+  border: 0; border-radius: 6px; background: var(--cd-hl-color, #3b82f6); color: #ffffff;
+  width: 26px; height: 26px; display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  cursor: pointer; flex: none;
+}
+.cd-guide-input-go:hover { filter: brightness(1.1); }
 .cd-callout {
   position: absolute; z-index: 8; max-width: min(var(--cd-callout-maxw, 320px), 78%); padding: 10px 13px; border-radius: 12px;
   background: var(--cd-callout-bg, rgba(20,22,28,0.94)); backdrop-filter: blur(12px);
@@ -406,6 +445,11 @@ export function playerRuntime() {
   var prevBtn = root.querySelector('[data-cd="prev"]');
   var nextBtn = root.querySelector('[data-cd="next"]');
   var playBtn = root.querySelector('[data-cd="play"]');
+  var guidedBtn = root.querySelector('[data-cd="guided"]');
+  var guideToast = root.querySelector('.cd-guide-toast');
+  var guideInputWrap = root.querySelector('.cd-guide-input-wrap');
+  var guideInput = root.querySelector('.cd-guide-input');
+  var guideInputGo = root.querySelector('.cd-guide-input-go');
   var muteBtn = root.querySelector('[data-cd="labels"]');
   var soundBtn = root.querySelector('[data-cd="sound"]');
   var fsBtn = root.querySelector('[data-cd="fullscreen"]');
@@ -413,13 +457,15 @@ export function playerRuntime() {
   var ui = data.i18n || { play: 'Play', pause: 'Pause', replay: 'Replay demo', clickNext: 'Click to continue' };
 
   var current = -1;
-  var playing = Boolean(opts.autoplay);
+  var guided = Boolean(opts.guided);
+  var playing = guided ? false : Boolean(opts.autoplay);
   var showLabels = opts.showLabels !== false;
   var soundOn = false;
   var audioCtx = null;
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var rafId = 0;
   var holdTimer = 0;
+  var guideToastTimer = 0;
   var layerA = root.querySelector('.cd-layer[data-cd="layer-a"]');
   var layerB = root.querySelector('.cd-layer[data-cd="layer-b"]');
   var front = layerA;
@@ -837,6 +883,50 @@ export function playerRuntime() {
     else hotspot.classList.remove('is-visible');
   }
 
+  function showGuideToast(msg, warn, ms) {
+    if (!guideToast || !msg) return;
+    clearTimeout(guideToastTimer);
+    guideToast.textContent = msg;
+    guideToast.classList.toggle('is-warn', Boolean(warn));
+    guideToast.classList.add('is-visible');
+    guideToastTimer = setTimeout(function () {
+      guideToast.classList.remove('is-visible');
+    }, ms || 2200);
+  }
+
+  function hideGuideInput() {
+    if (!guideInputWrap) return;
+    guideInputWrap.hidden = true;
+    if (guideInput) guideInput.value = '';
+  }
+
+  function syncGuideInput(scene, cam) {
+    if (!guideInputWrap) return;
+    var isInputStep = Boolean(guided && scene && (scene.kind === 'input' || scene.kind === 'type') && scene.nRect);
+    if (!isInputStep) {
+      hideGuideInput();
+      return;
+    }
+    var r = scene.nRect;
+    var leftPct = clamp((cam.tx + cam.scale * r.x) * 100, 4, 62);
+    var topPct = clamp((cam.ty + cam.scale * (r.y + r.h)) * 100 + 2, 10, 82);
+    if (topPct > 74) topPct = clamp((cam.ty + cam.scale * r.y) * 100 - 11, 6, 74);
+    guideInputWrap.style.left = leftPct.toFixed(2) + '%';
+    guideInputWrap.style.top = topPct.toFixed(2) + '%';
+    guideInputWrap.style.minWidth = clamp(r.w * cam.scale * 100, 22, 54).toFixed(1) + '%';
+    if (guideInput) {
+      guideInput.value = '';
+      guideInput.placeholder = ui.guidedInputPlaceholder || 'Type here & press Enter…';
+    }
+    guideInputWrap.hidden = false;
+  }
+
+  function syncGuidedUi() {
+    root.classList.toggle('is-guided', guided);
+    if (guidedBtn) guidedBtn.setAttribute('aria-pressed', guided ? 'true' : 'false');
+    if (!guided) hideGuideInput();
+  }
+
   function showCaption(scene) {
     if (!caption) return;
     var hasFloating = (calloutStyle === 'floating' || calloutStyle === 'both') && scene && scene.kind !== 'result' && Boolean(scene.nRect);
@@ -897,6 +987,7 @@ export function playerRuntime() {
     showCaption(scene);
     renderAnnotations(scene);
     renderKeystroke(scene);
+    hideGuideInput();
     if (progressFill) progressFill.style.width = ((index + 1) / scenes.length) * 100 + '%';
     if (progress) progress.setAttribute('aria-valuenow', String(index + 1));
     if (counter) counter.textContent = (index + 1) + ' / ' + scenes.length;
@@ -926,7 +1017,9 @@ export function playerRuntime() {
         placeProjected(cursor, scene.point, to);
         placeProjected(ripple, scene.point, to);
         placeProjected(rippleOuter, scene.point, to);
-        placeTargetHit(scene, to, 0.72, true);
+        placeTargetHit(scene, to, guided ? 0.94 : 0.72, true);
+        syncGuideInput(scene, to);
+        if (guided && index === 0) showGuideToast(ui.guidedPrompt || ui.clickNext, false, 2400);
         fireRipple();
       }
       return;
@@ -1066,7 +1159,9 @@ export function playerRuntime() {
           placeProjected(cursor, scene.point, to);
           placeProjected(ripple, scene.point, to);
           placeProjected(rippleOuter, scene.point, to);
-          placeTargetHit(scene, to, 0.72, true);
+          placeTargetHit(scene, to, guided ? 0.94 : 0.72, true);
+          syncGuideInput(scene, to);
+          if (guided && index === 0) showGuideToast(ui.guidedPrompt || ui.clickNext, false, 2400);
         }
       }
     }
@@ -1101,7 +1196,7 @@ export function playerRuntime() {
 
   function schedule() {
     clearTimeout(holdTimer);
-    if (!playing) return;
+    if (!playing || guided) return;
     var scene = scenes[current];
     if (!scene) return;
     holdTimer = setTimeout(function () {
@@ -1122,6 +1217,10 @@ export function playerRuntime() {
 
   function togglePlay() {
     playing = !playing;
+    if (playing && guided) {
+      guided = false;
+      syncGuidedUi();
+    }
     syncPlayButton();
     if (playing) {
       if (current >= scenes.length - 1) goTo(0, true);
@@ -1143,11 +1242,63 @@ export function playerRuntime() {
   if (prevBtn) prevBtn.addEventListener('click', function (e) { e.stopPropagation(); goTo(current - 1); });
   if (nextBtn) nextBtn.addEventListener('click', function (e) { e.stopPropagation(); goTo(current + 1); });
   if (playBtn) playBtn.addEventListener('click', function (e) { e.stopPropagation(); togglePlay(); });
+  if (guidedBtn) {
+    guidedBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      guided = !guided;
+      if (guided && playing) {
+        playing = false;
+        syncPlayButton();
+        clearTimeout(holdTimer);
+      }
+      syncGuidedUi();
+      var sc = scenes[current];
+      if (sc && sc.kind !== 'result') {
+        placeTargetHit(sc, sc.camera, guided ? 0.94 : 0.72, true);
+        if (guided) {
+          syncGuideInput(sc, sc.camera);
+          showGuideToast(ui.guidedPrompt || ui.clickNext, false, 2400);
+        }
+      }
+    });
+  }
+  function completeGuidedStep() {
+    hideGuideInput();
+    var sc = scenes[current];
+    if (sc && current >= scenes.length - 1 && guided && !outroOverlay) {
+      showGuideToast(ui.guidedDone || ui.replay, false, 2200);
+    }
+    if (sc) {
+      placeProjected(ripple, sc.point, sc.camera);
+      placeProjected(rippleOuter, sc.point, sc.camera);
+      fireRipple();
+    }
+    advance();
+  }
   if (hotspot) {
     hotspot.addEventListener('click', function (e) {
       e.stopPropagation();
       if (playing) { playing = false; syncPlayButton(); clearTimeout(holdTimer); }
-      advance();
+      if (guided) completeGuidedStep();
+      else advance();
+    });
+  }
+  if (guideInputWrap) {
+    guideInputWrap.addEventListener('click', function (e) { e.stopPropagation(); });
+  }
+  if (guideInput) {
+    guideInput.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        completeGuidedStep();
+      }
+    });
+  }
+  if (guideInputGo) {
+    guideInputGo.addEventListener('click', function (e) {
+      e.stopPropagation();
+      completeGuidedStep();
     });
   }
   if (progress) {
@@ -1202,7 +1353,21 @@ export function playerRuntime() {
   });
 
   stage.addEventListener('click', function (e) {
-    if (e.target.closest && e.target.closest('button')) return;
+    if (e.target.closest && e.target.closest('button, input')) return;
+    if (guided) {
+      var sc = scenes[current];
+      if (!sc || sc.kind === 'result') {
+        advance();
+        return;
+      }
+      if (hotspot) {
+        hotspot.classList.remove('is-nudge');
+        void hotspot.offsetWidth;
+        hotspot.classList.add('is-nudge');
+      }
+      showGuideToast(ui.guidedWrong || ui.guidedPrompt || ui.clickNext, true, 1800);
+      return;
+    }
     if (!playing) advance();
   });
   stage.addEventListener('keydown', function (e) {
@@ -1230,6 +1395,7 @@ export function playerRuntime() {
     io.observe(stage);
   }
 
+  syncGuidedUi();
   syncPlayButton();
   if (introOverlay) {
     prepareFrame(0, { scale: 1, tx: 0, ty: 0, fx: 0.5, fy: 0.5 });
@@ -1354,10 +1520,16 @@ export function exportInteractiveHtml(session, options = {}) {
       pause: t(lang, 'playerPause'),
       replay: t(lang, 'playerReplay'),
       clickNext: t(lang, 'playerNext'),
+      guided: t(lang, 'playerGuided'),
+      guidedPrompt: t(lang, 'playerGuidedPrompt'),
+      guidedWrong: t(lang, 'playerGuidedWrong'),
+      guidedInputPlaceholder: t(lang, 'playerGuidedInputPlaceholder'),
+      guidedDone: t(lang, 'playerGuidedDone'),
     },
     options: {
-      autoplay: Boolean(options.autoplay),
-      autoplayOnVisible: Boolean(options.autoplayOnVisible ?? options.autoplay),
+      autoplay: Boolean(options.autoplay) && !options.guided,
+      autoplayOnVisible: Boolean(options.autoplayOnVisible ?? options.autoplay) && !options.guided,
+      guided: Boolean(options.guided),
       showLabels: options.showLabels !== false,
       placeholder: t(lang, 'playerPlaceholder'),
     },
@@ -1448,7 +1620,7 @@ ${mode === 'embed' ? EMBED_CSS : ''}
 </style>
 </head>
 <body class="${bodyClass}">
-<div class="cd-root">
+<div class="cd-root${options.guided ? ' is-guided' : ''}">
 ${head}  <div class="${shellClass}">
   <div class="cd-window">
 ${chromeHtml}  <div class="cd-stage" tabindex="0" role="group" aria-label="${title}">
@@ -1461,6 +1633,8 @@ ${chromeHtml}  <div class="cd-stage" tabindex="0" role="group" aria-label="${tit
     <div class="cd-spotlight" aria-hidden="true"></div>
     <button class="cd-target-hit" type="button" data-cd="hotspot" data-hl-style="${hlStyle.style}" aria-label="${escapeHtml(t(lang, 'playerNext'))}"><i class="cd-hl-c" data-c="tl" aria-hidden="true"></i><i class="cd-hl-c" data-c="tr" aria-hidden="true"></i><i class="cd-hl-c" data-c="br" aria-hidden="true"></i><i class="cd-hl-c" data-c="bl" aria-hidden="true"></i></button>
     <div class="cd-callout" data-caret="top"><span class="cd-callout-arrow" aria-hidden="true"></span><div class="cd-callout-head"><span class="cd-callout-badge">1</span><span class="cd-callout-title"></span></div><div class="cd-callout-body"></div></div>
+    <div class="cd-guide-toast" aria-live="polite"></div>
+    <div class="cd-guide-input-wrap" hidden><input class="cd-guide-input" type="text" autocomplete="off" /><button class="cd-guide-input-go" type="button" aria-label="${escapeHtml(t(lang, 'playerNext'))}">↵</button></div>
     <svg class="${cursorClass}" data-shape="${curStyle.shape}" data-gesture="arrow" viewBox="0 0 30 30" aria-hidden="true">
       <circle class="cd-cur-shape cd-cur-ring" cx="4" cy="4" r="10" fill="none" stroke="var(--cd-cur-click, #38bdf8)" stroke-width="2" opacity="0.85"/>
       <g class="cd-cur-shape cd-cur-dot">
@@ -1492,6 +1666,7 @@ ${introHtml}${outroHtml}  </div>
     <button class="cd-btn" type="button" data-cd="next" aria-label="${escapeHtml(t(lang, 'playerNext'))}"><span>${escapeHtml(t(lang, 'playerNext'))}</span>${ICON_NEXT}</button>
     <span class="cd-counter">1 / ${scenes.length}</span>
     <div class="cd-progress" role="progressbar" aria-valuemin="1" aria-valuemax="${scenes.length}" aria-valuenow="1" title="${escapeHtml(t(lang, 'playerScrubTitle'))}"><div class="cd-progress-fill"></div></div>
+    <button class="cd-btn" type="button" data-cd="guided" aria-pressed="${options.guided ? 'true' : 'false'}" aria-label="${escapeHtml(t(lang, 'playerGuidedTitle'))}" title="${escapeHtml(t(lang, 'playerGuidedTitle'))}">${ICON_GUIDE}<span>${escapeHtml(t(lang, 'playerGuided'))}</span></button>
     <button class="cd-btn" type="button" data-cd="labels" aria-pressed="${options.showLabels !== false ? 'true' : 'false'}" aria-label="${escapeHtml(t(lang, 'playerLabels'))}">${escapeHtml(t(lang, 'playerLabels'))}</button>
     <button class="cd-btn is-icon" type="button" data-cd="sound" aria-pressed="false" aria-label="${escapeHtml(t(lang, 'playerSoundTitle'))}" title="${escapeHtml(t(lang, 'playerSoundTitle'))}"><span data-sound="off">${ICON_SOUND_OFF}</span><span data-sound="on" style="display:none">${ICON_SOUND_ON}</span></button>
     <button class="cd-btn is-icon" type="button" data-cd="fullscreen" aria-label="${escapeHtml(t(lang, 'playerFullscreenTitle'))}" title="${escapeHtml(t(lang, 'playerFullscreenTitle'))}">${ICON_FULLSCREEN}</button>

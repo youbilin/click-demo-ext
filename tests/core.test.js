@@ -5,6 +5,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeExportPreset } from '../packages/core/export-presets.js';
 
 import {
   addAnnotation,
@@ -2170,4 +2171,26 @@ test('createTauriAdapter routes EXPORT_MARKDOWN_BUNDLE to desktop_export_markdow
   assert.equal(res.assetCount, 1);
   assert.equal(received.slug, 'my-guide');
   assert.equal(received.assets[0].filename, 'step-01.webp');
+});
+
+test('interactive guided tour mode renders guided chrome, input overlay, and persists in presets', () => {
+  const session = createSession({
+    title: 'Guided Onboarding Tour',
+    steps: [
+      { id: 'g1', kind: 'input', x: 360, y: 260, rect: { left: 260, top: 240, width: 220, height: 40 }, label: 'Type workspace slug' },
+      { id: 'g2', kind: 'click', x: 640, y: 420, rect: { left: 580, top: 400, width: 120, height: 40 }, label: 'Create workspace' },
+      { id: 'g3', kind: 'result', x: 640, y: 400, label: 'All set' },
+    ],
+  });
+
+  const html = exportInteractiveHtml(session, { guided: true, autoplay: true, lang: 'zh' });
+  assert.ok(html.includes('cd-root is-guided'));
+  assert.ok(html.includes('data-cd="guided"'));
+  assert.ok(html.includes('cd-guide-toast'));
+  assert.ok(html.includes('cd-guide-input-wrap'));
+  assert.ok(html.includes('"guided":true'));
+  assert.ok(html.includes('"autoplay":false'));
+
+  const preset = makeExportPreset('Onboarding Guided', { guided: true, autoplay: false });
+  assert.equal(preset.guided, true);
 });

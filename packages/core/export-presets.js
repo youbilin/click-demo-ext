@@ -21,6 +21,7 @@ export function makeExportPreset(name, settings, id = createId('preset')) {
     quality: option(settings.quality, ['compact', 'balanced', 'high'], 'balanced'),
     theme: option(settings.theme, ['auto', 'dark', 'light'], 'auto'),
     autoplay: settings.autoplay === true,
+    guided: settings.guided === true,
     showLabels: settings.showLabels !== false,
     hideFooter: settings.hideFooter === true,
     verify: settings.verify !== false,
