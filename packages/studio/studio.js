@@ -3876,6 +3876,21 @@ async function boot() {
           const previousRegions = new Set(step.regions.map((region) => JSON.stringify(region)));
           step.regions.push(...remote.regions.filter((region) => region.baked && !previousRegions.has(JSON.stringify(region))));
           step.piiTypes = [...new Set([...step.piiTypes, ...remote.piiTypes])];
+          const shouldAdoptTarget = remote.nRect
+            && (!step.nRect || (step.desktop?.targetSource === 'contour' && remote.desktop?.targetSource === 'ocr'));
+          if (shouldAdoptTarget) {
+            step.nRect = remote.nRect;
+            step.rect = remote.rect;
+            step.zoomEnabled = remote.zoomEnabled;
+            step.scale = remote.scale;
+          }
+          if (remote.desktop) {
+            step.desktop = { ...(step.desktop || {}), ...remote.desktop };
+          }
+          if (remote.label && (!step.label || step.label === 'Click' || step.label.startsWith('Click in ')
+            || step.label === 'Right-click' || step.label.startsWith('Right-click in '))) {
+            step.label = remote.label;
+          }
           snapshot.frames[step.id] = framesRes.frames[step.id];
           step.ocrStatus = remote.ocrStatus;
         }

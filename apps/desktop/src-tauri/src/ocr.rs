@@ -1,4 +1,8 @@
 use crate::capture::encode_rgba_for_storage;
+use crate::uia::{
+    detect_local_contour_rect, is_useful_uia_rect, suggest_scale_for_nrect, NormalizedRect,
+    TargetRectSource,
+};
 use crate::AppState;
 use crossbeam_channel::{bounded, Sender};
 use regex::Regex;
@@ -174,6 +178,195 @@ pub fn detect_pii_regions_from_ocr(lines: &[OcrLineBox], img_w: u32, img_h: u32)
     }
 
     merge_redaction_boxes(raw_boxes)
+}
+
+#[inline]
+fn round5(v: f64) -> f64 {
+    (v * 100_000.0).round() / 100_000.0
+}
+
+fn rect_tightly_encloses(outer: NormalizedRect, inner: NormalizedRect) -> bool {
+    if outer.w * outer.h > 0.08 {
+        return false;
+    }
+    let icx = inner.x + inner.w * 0.5;
+    let icy = inner.y + inner.h * 0.5;
+    if icx < outer.x || icx > outer.x + outer.w || icy < outer.y || icy > outer.y + outer.h {
+        return false;
+    }
+    let ix = (outer.x + outer.w).min(inner.x + inner.w) - outer.x.max(inner.x);
+    let iy = (outer.y + outer.h).min(inner.y + inner.h) - outer.y.max(inner.y);
+    if ix <= 0.0 || iy <= 0.0 {
+        return false;
+    }
+    let inner_area = (inner.w * inner.h).max(1e-9);
+    (ix * iy) / inner_area >= 0.75
+}
+
+/// Finds the tight clickable text/button bounding box near normalized click `(nx, ny)`
+/// from OCR word layout, merging close words on the same line (e.g. "Save changes")
+/// without swallowing distant toolbar items.
+pub fn find_ocr_target_rect(
+    lines: &[OcrLineBox],
+    img_w: u32,
+    img_h: u32,
+    nx: f64,
+    ny: f64,
+) -> Option<(NormalizedRect, String)> {
+    if img_w < 16 || img_h < 16 || !nx.is_finite() || !ny.is_finite() || lines.is_empty() {
+        return None;
+    }
+    let fw = img_w as f64;
+    let fh = img_h as f64;
+    let px = nx.clamp(0.0, 1.0) * fw;
+    let py = ny.clamp(0.0, 1.0) * fh;
+
+    let mut best: Option<(usize, usize, f64, f64)> = None;
+    for (li, line) in lines.iter().enumerate() {
+        for (wi, w) in line.words.iter().enumerate() {
+            if w.text.trim().is_empty() || w.w <= 0.0 || w.h <= 0.0 || w.w > fw * 0.5 || w.h > fh * 0.2 {
+                continue;
+            }
+            let dx = if px < w.x {
+                w.x - px
+            } else if px > w.x + w.w {
+                px - (w.x + w.w)
+            } else {
+                0.0
+            };
+            let dy = if py < w.y {
+                w.y - py
+            } else if py > w.y + w.h {
+                py - (w.y + w.h)
+            } else {
+                0.0
+            };
+            let dist = (dx * dx + dy * dy).sqrt();
+            if !(dx <= 10.0 && dy <= 8.0) && dist > 28.0 {
+                continue;
+            }
+            let center_dist = ((px - (w.x + w.w * 0.5)).hypot(py - (w.y + w.h * 0.5))).max(0.0);
+            let replace = match best {
+                None => true,
+                Some((_, _, best_dist, best_center)) => {
+                    dist < best_dist - 1e-3 || ((dist - best_dist).abs() <= 1e-3 && center_dist < best_center)
+                }
+            };
+            if replace {
+                best = Some((li, wi, dist, center_dist));
+            }
+        }
+    }
+
+    let (line_idx, seed_idx, _, _) = best?;
+    let words = &lines[line_idx].words;
+    let seed = &words[seed_idx];
+    let ref_h = seed.h.max(12.0);
+    let max_gap = (ref_h * 1.45).min(28.0);
+
+    let mut start = seed_idx;
+    while start > 0 {
+        let prev = &words[start - 1];
+        let curr = &words[start];
+        let cy_prev = prev.y + prev.h * 0.5;
+        let cy_curr = curr.y + curr.h * 0.5;
+        let gap = (prev.x.max(curr.x) - (prev.x + prev.w).min(curr.x + curr.w)).max(0.0);
+        if (cy_prev - cy_curr).abs() > ref_h * 0.85 || gap > max_gap || prev.text.trim().is_empty() {
+            break;
+        }
+        start -= 1;
+    }
+
+    let mut end = seed_idx;
+    while end + 1 < words.len() {
+        let curr = &words[end];
+        let next = &words[end + 1];
+        let cy_curr = curr.y + curr.h * 0.5;
+        let cy_next = next.y + next.h * 0.5;
+        let gap = (curr.x.max(next.x) - (curr.x + curr.w).min(next.x + next.w)).max(0.0);
+        if (cy_curr - cy_next).abs() > ref_h * 0.85 || gap > max_gap || next.text.trim().is_empty() {
+            break;
+        }
+        end += 1;
+    }
+
+    let slice = &words[start..=end];
+    let min_x = slice.iter().map(|w| w.x).fold(f64::INFINITY, f64::min);
+    let min_y = slice.iter().map(|w| w.y).fold(f64::INFINITY, f64::min);
+    let max_x = slice.iter().map(|w| w.x + w.w).fold(0.0f64, f64::max);
+    let max_y = slice.iter().map(|w| w.y + w.h).fold(0.0f64, f64::max);
+    let bh = (max_y - min_y).max(6.0);
+    let pad_x = (bh * 0.55).clamp(8.0, 22.0);
+    let pad_y = (bh * 0.32).clamp(5.0, 14.0);
+
+    let nx0 = (min_x - pad_x).clamp(0.0, fw) / fw;
+    let ny0 = (min_y - pad_y).clamp(0.0, fh) / fh;
+    let nx1 = (max_x + pad_x).clamp(0.0, fw) / fw;
+    let ny1 = (max_y + pad_y).clamp(0.0, fh) / fh;
+    let nw = round5((nx1 - nx0).clamp(0.0, 1.0));
+    let nh = round5((ny1 - ny0).clamp(0.0, 1.0));
+    if nw > 0.55 || nh > 0.22 || nw * nh > 0.14 || nw < 0.006 || nh < 0.008 {
+        return None;
+    }
+
+    let phrase: String = slice
+        .iter()
+        .map(|w| w.text.trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(60)
+        .collect();
+
+    Some((
+        NormalizedRect {
+            x: round5(nx0),
+            y: round5(ny0),
+            w: nw,
+            h: nh,
+        },
+        phrase,
+    ))
+}
+
+/// Resolves the highest-precision clickable target rectangle across three tiers:
+/// 1. Tight UIA control rect
+/// 2. Tight pill contour enclosing an OCR label, or OCR button text phrase rect
+/// 3. Local visual edge/contour box for unlabeled icons/buttons
+pub fn resolve_hybrid_target_rect(
+    uia_nrect: Option<NormalizedRect>,
+    control_type: &str,
+    lines: &[OcrLineBox],
+    rgba: Option<(&[u8], u32, u32)>,
+    img_w: u32,
+    img_h: u32,
+    nx: f64,
+    ny: f64,
+) -> Option<(NormalizedRect, TargetRectSource, Option<String>)> {
+    if let Some(r) = uia_nrect.filter(|rect| is_useful_uia_rect(*rect, control_type)) {
+        return Some((r, TargetRectSource::Uia, None));
+    }
+
+    let ocr_match = find_ocr_target_rect(lines, img_w, img_h, nx, ny);
+    let contour = rgba.and_then(|(buf, w, h)| detect_local_contour_rect(buf, w, h, nx, ny));
+
+    match (contour, ocr_match) {
+        (Some(c), Some((o, phrase))) => {
+            let label = (!phrase.is_empty()).then_some(phrase);
+            if rect_tightly_encloses(c, o) {
+                Some((c, TargetRectSource::Contour, label))
+            } else {
+                Some((o, TargetRectSource::Ocr, label))
+            }
+        }
+        (None, Some((o, phrase))) => {
+            let label = (!phrase.is_empty()).then_some(phrase);
+            Some((o, TargetRectSource::Ocr, label))
+        }
+        (Some(c), None) => Some((c, TargetRectSource::Contour, None)),
+        (None, None) => None,
+    }
 }
 
 fn padded_box(x: f64, y: f64, w: f64, h: f64, pii_types: Vec<String>) -> RedactionBox {
@@ -431,26 +624,109 @@ fn pending_step<'a>(session: &'a mut Value, step_id: &str) -> Option<&'a mut Val
     })
 }
 
-fn scan_frame(bytes: &[u8]) -> Result<(Option<String>, Vec<RedactionBox>), String> {
+struct ScanFrameOutcome {
+    redacted_data_url: Option<String>,
+    regions: Vec<RedactionBox>,
+    ocr_target: Option<(NormalizedRect, String)>,
+    width: u32,
+    height: u32,
+}
+
+fn scan_frame(bytes: &[u8], click_hint: Option<(f64, f64)>) -> Result<ScanFrameOutcome, String> {
     let decoded = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     let rgba_img = decoded.to_rgba8();
     let (width, height) = rgba_img.dimensions();
     let mut rgba = rgba_img.into_raw();
     let lines = run_windows_ocr(&rgba, width, height)?;
+    let ocr_target = click_hint.and_then(|(nx, ny)| find_ocr_target_rect(&lines, width, height, nx, ny));
     let regions = detect_pii_regions_from_ocr(&lines, width, height);
-    let data_url = if regions.is_empty() {
+    let redacted_data_url = if regions.is_empty() {
         None
     } else {
         blur_rgba_regions_in_place(&mut rgba, width, height, &regions);
         Some(encode_rgba_for_storage(&rgba, width, height)?)
     };
-    Ok((data_url, regions))
+    Ok(ScanFrameOutcome {
+        redacted_data_url,
+        regions,
+        ocr_target,
+        width,
+        height,
+    })
+}
+
+fn parse_normalized_rect(v: &Value) -> Option<NormalizedRect> {
+    let x = v.get("x").and_then(Value::as_f64)?;
+    let y = v.get("y").and_then(Value::as_f64)?;
+    let w = v.get("w").and_then(Value::as_f64)?;
+    let h = v.get("h").and_then(Value::as_f64)?;
+    if !x.is_finite() || !y.is_finite() || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    Some(NormalizedRect { x, y, w, h })
+}
+
+fn apply_ocr_target_refinement(step: &mut Value, ocr_nr: NormalizedRect, phrase: &str, out_w: u32, out_h: u32) {
+    let cur_nrect = step.get("nRect").and_then(parse_normalized_rect);
+    let cur_source = step
+        .get("desktop")
+        .and_then(|d| d.get("targetSource"))
+        .and_then(Value::as_str);
+
+    let replace_rect = match (cur_nrect, cur_source) {
+        (None, _) => true,
+        (Some(existing), Some("contour")) => !rect_tightly_encloses(existing, ocr_nr),
+        _ => false,
+    };
+
+    if replace_rect {
+        step["nRect"] = json!({
+            "x": ocr_nr.x,
+            "y": ocr_nr.y,
+            "w": ocr_nr.w,
+            "h": ocr_nr.h,
+        });
+        step["rect"] = json!({
+            "x": ((ocr_nr.x * out_w as f64) * 100.0).round() / 100.0,
+            "y": ((ocr_nr.y * out_h as f64) * 100.0).round() / 100.0,
+            "w": ((ocr_nr.w * out_w as f64) * 100.0).round() / 100.0,
+            "h": ((ocr_nr.h * out_h as f64) * 100.0).round() / 100.0,
+        });
+        let (zoom_en, scale) = suggest_scale_for_nrect(Some(ocr_nr));
+        step["zoomEnabled"] = json!(zoom_en);
+        step["scale"] = json!(scale);
+        if let Some(desktop) = step.get_mut("desktop").and_then(Value::as_object_mut) {
+            desktop.insert("targetSource".to_string(), json!("ocr"));
+        }
+    }
+
+    // Security guard: only populate empty controlName / generic click label with PII-free OCR text.
+    if !phrase.is_empty() && detect_pii_types_in_text(phrase).is_empty() {
+        let should_fill_name = step
+            .get("desktop")
+            .and_then(|d| d.get("controlName"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(false);
+        if should_fill_name {
+            if let Some(desktop) = step.get_mut("desktop").and_then(Value::as_object_mut) {
+                desktop.insert("controlName".to_string(), json!(phrase));
+            }
+        }
+        let kind = step.get("kind").and_then(Value::as_str).unwrap_or("click");
+        let cur_label = step.get("label").and_then(Value::as_str).unwrap_or("");
+        if kind == "right-click" && (cur_label == "Right-click" || cur_label.starts_with("Right-click in ")) {
+            step["label"] = json!(format!("Right-click \"{phrase}\""));
+        } else if matches!(kind, "click" | "double-click") && (cur_label == "Click" || cur_label.starts_with("Click in ")) {
+            step["label"] = json!(format!("Click \"{phrase}\""));
+        }
+    }
 }
 
 fn finish_job(
     job: &OcrJob,
     original: Option<&[u8]>,
-    result: Result<(Option<String>, Vec<RedactionBox>), String>,
+    result: Result<ScanFrameOutcome, String>,
 ) -> Result<(), String> {
     let state = job.app.state::<AppState>();
     let ws = state.workspace.lock().map_err(|e| e.to_string())?;
@@ -463,20 +739,25 @@ fn finish_job(
         }
     }
 
-    let result = result.and_then(|(url, regions)| {
-        if let Some(url) = url {
-            ws.save_frame(&job.session_id, &job.step_id, &url, None)?;
+    let outcome = result.and_then(|out| {
+        if let Some(url) = &out.redacted_data_url {
+            ws.save_frame(&job.session_id, &job.step_id, url, None)?;
         }
-        Ok(regions)
+        Ok(out)
     });
-    let (status, regions) = match result {
-        Ok(regions) => ("done", regions),
+    let (status, regions, ocr_target, dims) = match outcome {
+        Ok(out) => ("done", out.regions, out.ocr_target, (out.width, out.height)),
         Err(err) => {
             eprintln!("[ocr] Step processing failed: {err}");
-            ("failed", Vec::new())
+            ("failed", Vec::new(), None, (0, 0))
         }
     };
     step["ocrStatus"] = json!(status);
+    if let Some((ocr_nr, phrase)) = ocr_target {
+        if dims.0 > 0 && dims.1 > 0 {
+            apply_ocr_target_refinement(step, ocr_nr, &phrase, dims.0, dims.1);
+        }
+    }
     if let Some(existing) = step.get_mut("regions").and_then(Value::as_array_mut) {
         for region in &regions {
             existing.push(serde_json::to_value(region).map_err(|e| e.to_string())?);
@@ -504,17 +785,32 @@ fn finish_job(
 }
 
 fn process_job(job: OcrJob) -> Result<(), String> {
-    let bytes = {
+    let (bytes, click_hint) = {
         let state = job.app.state::<AppState>();
         let ws = state.workspace.lock().map_err(|e| e.to_string())?;
         let Some(mut session) = ws.get_session(&job.session_id)? else { return Ok(()) };
-        if pending_step(&mut session, &job.step_id).is_none() {
+        let Some(step) = pending_step(&mut session, &job.step_id) else {
             return Ok(());
-        }
-        ws.get_frame_raw_bytes(&job.session_id, &job.step_id)
+        };
+        let kind = step.get("kind").and_then(Value::as_str).unwrap_or("");
+        let needs_target_refine = matches!(kind, "click" | "right-click" | "double-click" | "input")
+            && (step.get("nRect").is_none_or(Value::is_null)
+                || step
+                    .get("desktop")
+                    .and_then(|d| d.get("targetSource"))
+                    .and_then(Value::as_str)
+                    == Some("contour"));
+        let hint = if needs_target_refine {
+            step.get("nx")
+                .and_then(Value::as_f64)
+                .zip(step.get("ny").and_then(Value::as_f64))
+        } else {
+            None
+        };
+        (ws.get_frame_raw_bytes(&job.session_id, &job.step_id), hint)
     };
     match bytes {
-        Ok(Some((_, bytes))) => finish_job(&job, Some(&bytes), scan_frame(&bytes)),
+        Ok(Some((_, bytes))) => finish_job(&job, Some(&bytes), scan_frame(&bytes, click_hint)),
         Ok(None) => finish_job(&job, None, Err("Frame missing".into())),
         Err(err) => finish_job(&job, None, Err(err)),
     }
@@ -646,5 +942,70 @@ mod tests {
             "expected text contrast to collapse below 40, got {}",
             max_l - min_l
         );
+    }
+
+    #[test]
+    fn resolves_hybrid_uia_ocr_and_contour_targets_accurately() {
+        let lines = vec![OcrLineBox {
+            text: "Save changes Cancel".to_string(),
+            words: vec![
+                OcrWordBox { text: "Save".to_string(), x: 120.0, y: 80.0, w: 42.0, h: 18.0 },
+                OcrWordBox { text: "changes".to_string(), x: 168.0, y: 80.0, w: 66.0, h: 18.0 },
+                OcrWordBox { text: "Cancel".to_string(), x: 350.0, y: 80.0, w: 54.0, h: 18.0 },
+            ],
+        }];
+
+        // Tier 1: Tight UIA Button rect is kept verbatim.
+        let tight_uia = Some(NormalizedRect { x: 0.11, y: 0.14, w: 0.14, h: 0.05 });
+        let res1 = resolve_hybrid_target_rect(tight_uia, "Button", &lines, None, 1000, 500, 0.15, 0.17)
+            .expect("tier 1 uia");
+        assert_eq!(res1.1, TargetRectSource::Uia);
+        assert!(res1.2.is_none());
+
+        // Tier 2: Oversized UIA Pane rect is rejected -> OCR merges "Save changes" without swallowing "Cancel".
+        let huge_pane = Some(NormalizedRect { x: 0.02, y: 0.02, w: 0.88, h: 0.85 });
+        let res2 = resolve_hybrid_target_rect(huge_pane, "Pane", &lines, None, 1000, 500, 0.15, 0.18)
+            .expect("tier 2 ocr");
+        assert_eq!(res2.1, TargetRectSource::Ocr);
+        assert_eq!(res2.2.as_deref(), Some("Save changes"));
+        assert!(res2.0.w < 0.20, "must not include distant Cancel button");
+
+        // Tier 3: Icon-only click with no UIA and no OCR falls back to local contour detection.
+        let w = 400u32;
+        let h = 240u32;
+        let mut rgba = vec![250u8; (w * h * 4) as usize];
+        for y in 40..68 {
+            for x in 60..88 {
+                let i = ((y * w + x) * 4) as usize;
+                rgba[i] = 24;
+                rgba[i + 1] = 24;
+                rgba[i + 2] = 27;
+                rgba[i + 3] = 255;
+            }
+        }
+        let res3 = resolve_hybrid_target_rect(None, "", &[], Some((&rgba, w, h)), w, h, 74.0 / w as f64, 54.0 / h as f64)
+            .expect("tier 3 contour");
+        assert_eq!(res3.1, TargetRectSource::Contour);
+        assert!(res3.2.is_none());
+
+        // Tier 2+3 synergy: colored pill contour tightly encloses OCR label "Deploy" -> keep contour box + OCR label.
+        let mut pill = vec![248u8; (w * h * 4) as usize];
+        for y in 120..158 {
+            for x in 150..270 {
+                let i = ((y * w + x) * 4) as usize;
+                pill[i] = 79;
+                pill[i + 1] = 70;
+                pill[i + 2] = 229;
+                pill[i + 3] = 255;
+            }
+        }
+        let pill_lines = vec![OcrLineBox {
+            text: "Deploy".to_string(),
+            words: vec![OcrWordBox { text: "Deploy".to_string(), x: 185.0, y: 131.0, w: 50.0, h: 16.0 }],
+        }];
+        let res4 = resolve_hybrid_target_rect(None, "Pane", &pill_lines, Some((&pill, w, h)), w, h, 205.0 / w as f64, 139.0 / h as f64)
+            .expect("contour enclosing ocr");
+        assert_eq!(res4.1, TargetRectSource::Contour);
+        assert_eq!(res4.2.as_deref(), Some("Deploy"));
     }
 }

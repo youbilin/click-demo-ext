@@ -7,7 +7,10 @@ use crate::input_hook::{now_millis, InputHookHandle, MouseButtonKind, RawInputEv
 use crate::ocr::{blur_rgba_regions_in_place, enqueue_step_ocr, RedactionBox};
 use crate::overlay::{close_hud_window, open_hud_window};
 use crate::tray::show_main_window;
-use crate::uia::{normalize_uia_rect, query_element_at_point, suggest_scale_for_nrect};
+use crate::uia::{
+    detect_local_contour_rect, normalize_uia_control_rect, query_element_at_point,
+    suggest_scale_for_nrect, TargetRectSource,
+};
 use crate::AppState;
 use crossbeam_channel::{bounded, Receiver, Sender};
 use serde::{Deserialize, Serialize};
@@ -649,6 +652,7 @@ fn run_capture_worker(
                         }
 
                         // Query Windows UI Automation on dedicated STA thread (80ms timeout fallback).
+                        let (nx, ny) = capture_rect.normalize_point(x, y);
                         let uia_info = query_element_at_point(x, y);
                         let control_name = uia_info
                             .as_ref()
@@ -658,10 +662,17 @@ fn run_capture_worker(
                             .as_ref()
                             .map(|u| u.control_type.clone())
                             .unwrap_or_default();
-                        let nrect = uia_info
+                        let (nrect, target_source) = match uia_info
                             .as_ref()
                             .and_then(|u| u.bounding_rect)
-                            .and_then(|r| normalize_uia_rect(r, capture_rect));
+                            .and_then(|r| normalize_uia_control_rect(r, capture_rect, &control_type))
+                        {
+                            Some(nr) => (Some(nr), TargetRectSource::Uia.as_str()),
+                            None => match detect_local_contour_rect(&rgba, out_w, out_h, nx, ny) {
+                                Some(nr) => (Some(nr), TargetRectSource::Contour.as_str()),
+                                None => (None, "none"),
+                            },
+                        };
                         let (zoom_enabled, scale) = suggest_scale_for_nrect(nrect);
 
                         let auto_redact = read_auto_redact_enabled(&app);
@@ -694,7 +705,6 @@ fn run_capture_worker(
                             continue;
                         };
 
-                        let (nx, ny) = capture_rect.normalize_point(x, y);
                         let kind = match button {
                             MouseButtonKind::Left => "click",
                             MouseButtonKind::Right => "right-click",
@@ -783,6 +793,7 @@ fn run_capture_worker(
                                 "controlName": control_name,
                                 "controlType": control_type,
                                 "captureMode": target.mode_str(),
+                                "targetSource": target_source,
                             },
                             "keystroke": Value::Null,
                             "annotations": [],
