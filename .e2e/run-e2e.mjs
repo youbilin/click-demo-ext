@@ -418,6 +418,66 @@ await pollPage(studio, async (id) => (await chrome.runtime.sendMessage({ type: '
 await studio.reload({ waitUntil: 'load' });
 await studio.locator('#stage-empty').waitFor({ state: 'hidden' });
 check('repair undo, redo and reload retain the correct screenshot', true);
+
+// Continue an existing project through the Studio handoff; its earlier steps and
+// screenshots must remain identical, including a continuation with no new clicks.
+const sendRecording = (type, extra = {}) => studio.evaluate(([type, extra]) => chrome.runtime.sendMessage({ type, ...extra }), [type, extra]);
+const originalContinuation = (await sendRecording('GET_SESSION', { id: repairFixture.session.id })).session;
+const continuationPixels = (await sendRecording('GET_SESSION_FRAMES', { id: originalContinuation.id })).frames;
+const recordingTabId = await studio.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url?.startsWith(url)).id, base);
+await studio.locator('#continue-recording-btn').click();
+await studio.locator('#recording-handoff').waitFor({ state: 'visible' });
+check('Studio queues continuation with an explicit target-page gesture handoff', (await sendRecording('GET_STATUS')).recordingIntent.kind === 'continue');
+await studio.locator('#handoff-ready').click();
+await page.bringToFront();
+const continuedStart = await sendRecording('START_RECORDING', { tabId: recordingTabId });
+check('continuation retains project identity and its original step baseline', continuedStart.ok && continuedStart.sessionId === originalContinuation.id && continuedStart.baselineStepCount === originalContinuation.steps.length);
+await page.locator('#send').click();
+await pollPage(studio, async (count) => (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })).stepCount > count, originalContinuation.steps.length);
+await sendRecording('STOP_RECORDING');
+await pollPage(studio, async () => document.querySelector('#retake-step-btn')?.disabled === false);
+const continuedProject = (await sendRecording('GET_SESSION', { id: originalContinuation.id })).session;
+check('continuation preserves all prior captions, audio, timing and screenshot pixels',
+  JSON.stringify(continuedProject.steps.slice(0, originalContinuation.steps.length)) === JSON.stringify(originalContinuation.steps)
+  && (await sendRecording('GET_SESSION_FRAMES', { id: originalContinuation.id })).frames[originalContinuation.steps[0].id] === continuationPixels[originalContinuation.steps[0].id]);
+await studio.locator('#continue-recording-btn').click();
+await studio.locator('#handoff-ready').click();
+await sendRecording('START_RECORDING', { tabId: recordingTabId });
+await sendRecording('STOP_RECORDING');
+check('an empty continuation keeps every existing step', JSON.stringify((await sendRecording('GET_SESSION', { id: originalContinuation.id })).session.steps) === JSON.stringify(continuedProject.steps));
+
+await studio.goto(`chrome-extension://${extId}/src/studio/studio.html?session=${originalContinuation.id}`, { waitUntil: 'load' });
+await studio.locator('.step-item').first().click();
+await studio.locator('#retake-step-btn').click();
+await studio.locator('#recording-handoff').waitFor({ state: 'visible' });
+await studio.locator('#handoff-ready').click();
+await page.bringToFront();
+const retakeStart = await sendRecording('START_RECORDING', { tabId: recordingTabId });
+check('retake captures into an independent source project', retakeStart.ok && retakeStart.sessionId !== originalContinuation.id);
+await page.locator('#email').click();
+await pollPage(studio, async () => (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })).stepCount > 0);
+await sendRecording('STOP_RECORDING');
+await studio.locator('#retake-dialog').waitFor({ state: 'visible' });
+await studio.locator('[data-retake-source-step]').first().click();
+await studio.locator('#retake-dialog').waitFor({ state: 'hidden' });
+const retakenProject = (await sendRecording('GET_SESSION', { id: originalContinuation.id })).session;
+const retakenPixels = (await sendRecording('GET_SESSION_FRAMES', { id: originalContinuation.id })).frames;
+check('partial retake changes only the selected capture and preserves editorial fields',
+  retakenPixels[originalContinuation.steps[0].id] !== continuationPixels[originalContinuation.steps[0].id]
+  && ['id', 'originId', 'label', 'note', 'durationMs', 'holdMs', 'audio', 'annotations'].every((key) => JSON.stringify(retakenProject.steps[0][key]) === JSON.stringify(continuedProject.steps[0][key]))
+  && JSON.stringify(retakenProject.steps.slice(1)) === JSON.stringify(continuedProject.steps.slice(1)));
+await pollPage(studio, async (id) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session.retakeTarget.applied, retakeStart.sessionId);
+check('the retake source remains saved with its applied status', true);
+
+// Cancelling the gesture handoff clears intent, so the next normal recording is new.
+await studio.locator('#continue-recording-btn').click();
+await studio.locator('#handoff-cancel').click();
+check('cancelling the handoff clears queued continuation', !(await sendRecording('GET_STATUS')).recordingIntent);
+await page.bringToFront();
+const freshStart = await sendRecording('START_RECORDING', { tabId: recordingTabId });
+check('a subsequent normal recording gets a fresh project after cancellation', freshStart.ok && freshStart.sessionId !== originalContinuation.id && freshStart.baselineStepCount === 0);
+await sendRecording('STOP_RECORDING');
+
 await studio.goto(`chrome-extension://${extId}/src/studio/studio.html?session=${session.session.id}`, { waitUntil: 'load' });
 await studio.locator('#editor').waitFor({ state: 'visible' });
 await studio.locator('.step-item').first().click();

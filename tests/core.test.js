@@ -1854,6 +1854,8 @@ test('Tauri adapter and storage backend handle full desktop IPC & workspace roun
         return { ok: true, path: `C:\\Exports\\${args.filename}`, bytesLength: args.base64.length };
       case 'desktop_open_selector':
         return { ok: true, status: 'selecting', mode: args.mode };
+      case 'desktop_start_recording':
+        return { ok: true, status: 'selecting', mode: args.options.mode };
       default:
         return { ok: false, reason: 'unknown_cmd', cmd };
     }

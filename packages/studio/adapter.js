@@ -69,40 +69,11 @@ export function createChromeExtensionAdapter() {
         return { ok: false, reason: 'worker_unreachable', message: String(error?.message || error) };
       }
     },
-    async startNewRecording() {
-      const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }).catch(() => []);
-      const unrecordable = /^(chrome|edge|about|devtools|view-source|chrome-extension):/i;
-      const candidates = [];
-      for (const win of windows) {
-        for (const tab of win.tabs || []) {
-          if (tab.url && !unrecordable.test(tab.url)) candidates.push(tab);
-        }
-      }
-      candidates.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
-      const tab = candidates[0];
-      if (!tab) {
-        return {
-          ok: false,
-          status: 'no_tab',
-          message: 'Open the site you want to record in another tab, then press Alt+Shift+R or click the ClickDemo toolbar icon.',
-        };
-      }
-      const res = await adapter.send('START_RECORDING', { tabId: tab.id });
-      if (tab.windowId) chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
-      if (tab.id) chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-      if (!res.ok) {
-        // With activeTab-only privacy, Chrome requires a user gesture on the target tab.
-        return {
-          ok: false,
-          status: 'needs_gesture',
-          message: 'Switched to your tab — press Alt+Shift+R (or click the toolbar icon) to start recording.',
-        };
-      }
-      return {
-        ok: true,
-        status: 'started',
-        message: 'Recording started. Click through the flow, then press Alt+Shift+R to stop.',
-      };
+    async startNewRecording(options = {}) {
+      const res = await adapter.send('QUEUE_RECORDING', { options });
+      if (!res?.ok) return res;
+      return { ok: true, status: 'needs_gesture', intent: res.intent,
+        message: 'Return to the page you want to record, then press Alt+Shift+R or click Start recording in the toolbar popup.' };
     },
     subscribeRecordingComplete(onComplete) {
       if (typeof chrome === 'undefined' || !chrome.storage?.onChanged || typeof onComplete !== 'function') {
@@ -113,7 +84,8 @@ export function createChromeExtensionAdapter() {
         const prev = changes.clickdemo_recording_state.oldValue;
         const next = changes.clickdemo_recording_state.newValue;
         if (prev?.recording && !next?.recording && next?.sessionId) {
-          onComplete(next.sessionId);
+          onComplete(next.sessionId, { stepCount: next.stepCount, initialStepCount: next.baselineStepCount || 0,
+            newStepCount: (next.stepCount || 0) - (next.baselineStepCount || 0), pendingSave: next.pendingSave, warning: next.storageError || '' });
         }
       };
       chrome.storage.onChanged.addListener(listener);

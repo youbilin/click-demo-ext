@@ -295,7 +295,7 @@ export function createTauriAdapter({ invoke, listen } = {}) {
           case 'QUIT_APP':
             return await call('desktop_quit_app');
           case 'START_RECORDING':
-            return await call('desktop_open_selector', { mode: extra.mode || extra.options?.mode || 'window' });
+            return await call('desktop_start_recording', { options: { ...extra.options, mode: extra.mode || extra.options?.mode || 'window' } });
           case 'STOP_RECORDING':
             return await call('desktop_stop_recording');
           case 'TOGGLE_RECORDING':
@@ -315,7 +315,7 @@ export function createTauriAdapter({ invoke, listen } = {}) {
     },
     async startNewRecording(options = {}) {
       try {
-        return await call('desktop_open_selector', { mode: options?.mode || 'window' });
+        return await call('desktop_start_recording', { options: { ...options, mode: options?.mode || 'window' } });
       } catch (error) {
         return { ok: false, status: 'error', message: String(error?.message || error) };
       }

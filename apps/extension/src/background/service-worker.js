@@ -19,6 +19,7 @@
 
 import { addStep, createSession, guessTitle, MAX_STEPS, reconcileStepToFrame } from '../core/model.js';
 import { applyWorkflowPreset } from '../core/workflow-presets.js';
+import { recordingIntent, validateRecordingIntent } from '../core/recording-intent.js';
 import {
   commitProject,
   listProjectVersions,
@@ -41,6 +42,7 @@ import { commitRecordingChange, recoverInterruptedRecordings, retryStorageWrite 
 
 const STATE_KEY = 'clickdemo_recording_state';
 const SETTINGS_KEY = 'clickdemo_settings';
+const RECORDING_INTENT_KEY = 'clickdemo_recording_intent';
 const ACTIVE_SESSION_KEY = 'clickdemo_active_session_id';
 const PENDING_SAVE_KEY = 'clickdemo_pending_capture';
 let volatilePendingSave = null;
@@ -227,15 +229,31 @@ async function startRecording(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return { ok: false, reason: 'missing_tab' };
 
-  const session = createSession(applyWorkflowPreset({
+  // Permission denial must leave both the existing project and queued intent untouched.
+  try { await chrome.scripting.executeScript({ target: { tabId }, func: () => true }); }
+  catch (error) { return { ok: false, reason: 'inject_failed', message: String(error?.message || error) }; }
+  const storedIntent = await chrome.storage.session.get(RECORDING_INTENT_KEY);
+  const intent = storedIntent[RECORDING_INTENT_KEY] || { kind: 'new' };
+  const original = intent.kind !== 'new' ? await loadSession(intent.sessionId) : null;
+  validateRecordingIntent(intent, original);
+
+  let session = createSession(applyWorkflowPreset({
     title: guessTitle({ pageTitle: tab?.title, siteUrl: tab?.url }),
     siteUrl: tab?.url || '',
     motion: settings.motion || 'smooth',
     viewport: { width: tab?.width || 1280, height: tab?.height || 800 },
     recordingState: 'recording',
   }, settings.workflowPreset));
-  await saveSession(session);
-  await setState({ recording: true, sessionId: session.id, stepCount: 0, tabId, startedAt: Date.now(), settings, storageError: '', pendingSave: false });
+  const baselineStepCount = intent.kind === 'continue' ? original.steps.length : 0;
+  if (intent.kind === 'continue') session = await commitRecordingChange(original, { ...original, recordingState: 'recording' });
+  else {
+    if (intent.kind === 'retake') {
+      session.retakeTarget = { sessionId: intent.sessionId, stepId: intent.stepId, base: intent.base, applied: false };
+      session.title = intent.title || `Retake: ${original.title}`;
+    }
+    session = await saveSession(session);
+  }
+  await setState({ recording: true, sessionId: session.id, stepCount: baselineStepCount, baselineStepCount, continuing: intent.kind === 'continue', tabId, startedAt: Date.now(), settings, storageError: '', pendingSave: false });
   volatilePendingSave = null;
   await chrome.storage.session.remove(PENDING_SAVE_KEY);
   await chrome.storage.session.set({ [ACTIVE_SESSION_KEY]: session.id });
@@ -264,11 +282,16 @@ async function startRecording(tabId) {
       // or an orphan empty session in IndexedDB.
       standbyByTab.delete(tabId);
       await setState({ recording: false, sessionId: null, stepCount: 0, tabId: null, startedAt: 0 });
-      await deleteSession(session.id).catch(() => {});
+      if (intent.kind === 'continue') {
+        const restored = await commitRecordingChange(session, original);
+        intent.base = { revisionId: restored.revisionId, updatedAt: restored.updatedAt };
+        await chrome.storage.session.set({ [RECORDING_INTENT_KEY]: intent });
+      } else await deleteSession(session.id).catch(() => {});
       return { ok: false, reason: 'inject_failed', message: String(error?.message || error) };
     }
   }
-  return { ok: true, sessionId: session.id };
+  await chrome.storage.session.remove(RECORDING_INTENT_KEY);
+  return { ok: true, sessionId: session.id, baselineStepCount };
 }
 
 async function stopRecording({ reason = 'user' } = {}) {
@@ -294,7 +317,7 @@ async function finishRecording(initialState, reason) {
   // Capture the final result screen if the page visually changed after the last click
   // (e.g. confirmation toast, opened settings view, navigated result page), just like
   // Arcade / Supademo / Tango so the demo shows the outcome of the final click.
-  if (!state.pendingSave && state.tabId && session && session.steps.length > 0 && session.steps.length < MAX_STEPS && settings.captureFrames) {
+  if (!state.pendingSave && state.tabId && session && session.steps.length > (state.baselineStepCount || 0) && session.steps.length < MAX_STEPS && settings.captureFrames) {
     try {
       const [evalRes] = await chrome.scripting.executeScript({
         target: { tabId: state.tabId },
@@ -344,8 +367,6 @@ async function finishRecording(initialState, reason) {
     }
   }
 
-  await setState({ recording: false, tabId: null });
-
   if (state.tabId) {
     standbyByTab.delete(state.tabId);
     bumpTabGen(state.tabId);
@@ -362,13 +383,14 @@ async function finishRecording(initialState, reason) {
 
   const finishedState = await getState();
   if (session && !finishedState.pendingSave) {
-    if (!session.steps.length) {
+    if (!session.steps.length && !state.continuing) {
       await deleteSession(session.id).catch(() => {});
-      await setState({ sessionId: null, stepCount: 0 });
+      await setState({ recording: false, tabId: null, sessionId: null, stepCount: 0 });
       return { ok: true, sessionId: null, stepCount: 0, discarded: true, settings };
     }
     session = await retryStorageWrite(() => commitRecordingChange(session, { ...session, recordingState: 'complete' }));
   }
+  await setState({ recording: false, tabId: null, stepCount: session?.steps.length || 0 });
   if (reason === 'cross_origin') {
     try {
       await chrome.action.setBadgeText({ text: '!' });
@@ -540,7 +562,8 @@ const HANDLERS = {
     const state = await getState();
     const settings = await getSettings();
     const session = state.sessionId ? await loadSession(state.sessionId) : null;
-    return { ok: true, ...state, stepCount: session?.steps.length || 0, settings };
+    const stored = await chrome.storage.session.get(RECORDING_INTENT_KEY);
+    return { ok: true, ...state, stepCount: session?.steps.length || 0, settings, recordingIntent: stored[RECORDING_INTENT_KEY] || null };
   },
 
   async RETRY_RECORDING_SAVE() {
@@ -560,6 +583,23 @@ const HANDLERS = {
       if (state.recording) return { ok: true, alreadyRecording: true, sessionId: state.sessionId };
       return startRecording(message.tabId);
     });
+  },
+
+  async QUEUE_RECORDING(message, sender) {
+    if (!sender?.url?.startsWith(chrome.runtime.getURL('src/studio/'))) return { ok: false, reason: 'not_allowed' };
+    return runRecordingCommand(async () => {
+      const state = await getState();
+      if (state.recording || state.pendingSave) return { ok: false, reason: 'recording_in_progress' };
+      const intent = recordingIntent(message.options);
+      validateRecordingIntent(intent, intent.kind !== 'new' ? await loadSession(intent.sessionId) : null);
+      await chrome.storage.session.set({ [RECORDING_INTENT_KEY]: intent });
+      return { ok: true, intent };
+    });
+  },
+
+  async CANCEL_QUEUED_RECORDING() {
+    await chrome.storage.session.remove(RECORDING_INTENT_KEY);
+    return { ok: true };
   },
 
   async STOP_RECORDING() {

@@ -76,6 +76,8 @@ import { createCommandPalette } from './command-palette.js';
 import { setIconButtonContent } from './icons.js';
 import { PreviewCache, previewDimensions } from '../core/preview-cache.js';
 import { frameIssues, replaceStepCapture } from '../core/recording-repair.js';
+import { createRecordingActions } from './recording-actions.js';
+import { matchesProjectBase } from '../core/project-versions.js';
 
 /* ------------------------------- element map ------------------------------ */
 
@@ -2219,6 +2221,7 @@ el.confirmRedaction?.addEventListener('click', async () => {
 
 function renderInspector() {
   renderRepairStatus();
+  recordingActions?.render();
   const step = currentStep();
   if (el.confirmRedaction) el.confirmRedaction.hidden = step?.ocrStatus !== 'failed';
   const disabled = !step;
@@ -3835,6 +3838,11 @@ async function startStudioRecording(options = {}) {
   if (state.projectBusy) return;
   if (state.session && (!(await persistSession()) || state.dirty)) return;
   const res = await getPlatformAdapter().startNewRecording({ mode: state.recordMode || 'window', ...options });
+  if (res?.status === 'needs_gesture') {
+    $('handoff-summary').textContent = tr('recordingHandoff_' + (res.intent?.kind || 'new'));
+    $('recording-handoff').showModal();
+    return res;
+  }
   if (!res?.ok) {
     const duration = res?.status === 'needs_gesture' ? 5600 : 5200;
     const kind = res?.status === 'unsupported' ? 'error' : 'ok';
@@ -3846,6 +3854,13 @@ async function startStudioRecording(options = {}) {
 }
 
 el.newDemo?.addEventListener('click', () => startStudioRecording());
+
+$('handoff-ready')?.addEventListener('click', () => $('recording-handoff').close());
+$('handoff-cancel')?.addEventListener('click', async () => {
+  const res = await api.send('CANCEL_QUEUED_RECORDING');
+  if (res?.ok) $('recording-handoff').close();
+  else toast(res?.message || tr('projectError'), 'error');
+});
 
 el.recordModeSelect?.addEventListener('change', async () => {
   const next = ['window', 'region', 'display'].includes(el.recordModeSelect.value)
@@ -3897,6 +3912,32 @@ const projects = createProjectController({
   isDesktop: () => getPlatformAdapter().kind === 'desktop',
 });
 
+const recordingActions = createRecordingActions({
+  api, tr, toast, getSession: () => state.session, getStep: currentStep,
+  isBusy: () => state.projectBusy,
+  ensureVersion: () => projects.ensureVersion(), saveCheckpoint: (session) => projects.saveCheckpoint(session),
+  startRecording: startStudioRecording,
+  isDesktop: () => getPlatformAdapter().kind === 'desktop',
+  canRecord: () => Boolean(getPlatformAdapter().capabilities?.canRecordDesktop || getPlatformAdapter().capabilities?.canRecordBrowserTab),
+  async selectTarget(id, stepId) {
+    await selectSession(id);
+    if (state.session?.id !== id) throw new Error(tr('projectChanged'));
+    if (stepId) {
+      const index = state.session.steps.findIndex((step) => step.id === stepId);
+      if (index < 0) throw new Error(tr('projectChanged'));
+      setViewMode('demo');
+      setInspectorTab('step');
+      await goTo(index);
+    }
+  },
+  async replaceCapture(target, sourceStep, frame) {
+    return withProjectOperation(async () => {
+      if (!matchesProjectBase(state.session, { ...target.base, exact: true })) throw new Error(tr('projectChanged'));
+      await commitCaptureReplacement(target.stepId, frame, { width: sourceStep.viewport.width, height: sourceStep.viewport.height, sourceStep });
+    });
+  },
+});
+
 el.importInput?.addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
@@ -3916,12 +3957,13 @@ getPlatformAdapter().subscribeRecordingComplete((sessionId, meta = {}) => {
     toast(tr('toastRecordingEmpty'), 'ok', 4200);
     return;
   }
-  loadSessionList().then(() => {
+  loadSessionList().then(async () => {
     if (sessionId) {
-      selectSession(sessionId).catch(() => {});
+      await selectSession(sessionId);
+      if (state.session?.retakeTarget && !state.session.retakeTarget.applied) await recordingActions.showRetake(sessionId);
       if (Number(meta?.stepCount) > 0) {
         const n = Number(meta.stepCount);
-        toast(tr('toastRecordingComplete', { n, s: pluralS(n) }), 'ok', 4600);
+        toast(meta.initialStepCount > 0 ? tr('recordingAdded', { n: meta.newStepCount }) : tr('toastRecordingComplete', { n, s: pluralS(n) }), 'ok', 4600);
       }
     }
   }).catch(() => {});
@@ -4039,6 +4081,7 @@ async function boot() {
         state.redactedCache.delete(remote.id);
         renderTimeline();
         renderInspector();
+        recordingActions.refreshIfOpen();
         if (state.viewMode === 'blog') {
           await blogViewCtrl.render();
         } else {

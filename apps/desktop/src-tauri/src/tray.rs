@@ -57,9 +57,11 @@ pub fn trigger_toggle_recording_flow(app: &AppHandle) {
                 return;
             }
             if is_selector_open(&app_handle) {
+                state.recording.clear_recording_intent();
                 close_selector_overlay(&app_handle, true);
                 return;
             }
+            state.recording.clear_recording_intent();
             if let Err(err) = open_selector_overlay(&app_handle, "window") {
                 eprintln!("[ClickVideo] open_selector_overlay error: {err}");
                 show_main_window(&app_handle);

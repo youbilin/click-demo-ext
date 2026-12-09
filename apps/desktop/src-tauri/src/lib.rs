@@ -357,6 +357,10 @@ async fn desktop_list_capture_targets() -> Value {
 
 #[tauri::command]
 async fn desktop_open_selector(app: AppHandle, mode: Option<String>) -> Value {
+    open_selector_for_recording(app, mode, Value::Null).await
+}
+
+async fn open_selector_for_recording(app: AppHandle, mode: Option<String>, options: Value) -> Value {
     let app_clone = app.clone();
     let mode_str = mode.unwrap_or_else(|| "window".to_string());
     match tauri::async_runtime::spawn_blocking(move || {
@@ -368,9 +372,15 @@ async fn desktop_open_selector(app: AppHandle, mode: Option<String>) -> Value {
                 "message": "Recording is already in progress."
             });
         }
+        if let Err(error) = state.recording.prepare_recording(&app_clone, options) {
+            return json!({ "ok": false, "status": "error", "message": error });
+        }
         match open_selector_overlay(&app_clone, &mode_str) {
             Ok(()) => json!({ "ok": true, "status": "selecting" }),
-            Err(err) => json!({ "ok": false, "status": "error", "message": err }),
+            Err(err) => {
+                state.recording.clear_recording_intent();
+                json!({ "ok": false, "status": "error", "message": err })
+            },
         }
     })
     .await
@@ -384,6 +394,7 @@ async fn desktop_open_selector(app: AppHandle, mode: Option<String>) -> Value {
 async fn desktop_cancel_selector(app: AppHandle) -> Value {
     let app_clone = app.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
+        app_clone.state::<AppState>().recording.clear_recording_intent();
         close_selector_overlay(&app_clone, true);
     })
     .await;
@@ -418,7 +429,7 @@ async fn desktop_start_recording(app: AppHandle, options: Option<Value>) -> Valu
         .and_then(|v| v.get("mode"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    desktop_open_selector(app, mode).await
+    open_selector_for_recording(app, mode, options.unwrap_or(Value::Null)).await
 }
 
 #[tauri::command]

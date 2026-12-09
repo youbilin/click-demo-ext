@@ -321,6 +321,7 @@ export function createSession(input = {}) {
     stageStyle: input.stageStyle === 'bleed' ? 'bleed' : 'framed',
     director: input.director && typeof input.director === 'object' ? JSON.parse(JSON.stringify(input.director)) : null,
     workflowPreset: WORKFLOW_PRESET_IDS.includes(input.workflowPreset) ? input.workflowPreset : null,
+    retakeTarget: normalizeRetakeTarget(input.retakeTarget),
     projectId: projectKey(input.projectId) || projectKey(id),
     revisionId: projectKey(input.revisionId),
     ancestors: Array.isArray(input.ancestors) ? [...new Set(input.ancestors.map(projectKey).filter(Boolean))].slice(-2048) : [],
@@ -334,6 +335,13 @@ export function createSession(input = {}) {
     },
     steps,
   };
+}
+
+export function normalizeRetakeTarget(input) {
+  const sessionId = projectKey(input?.sessionId);
+  const stepId = projectKey(input?.stepId);
+  if (!sessionId || !stepId || !input.base || !Number.isFinite(Number(input.base.updatedAt))) return null;
+  return { sessionId, stepId, base: { revisionId: projectKey(input.base.revisionId), updatedAt: Math.max(0, Number(input.base.updatedAt)) }, applied: input.applied === true };
 }
 
 /** Adds a step, keeping the session inside MAX_STEPS and refreshing updatedAt. */

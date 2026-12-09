@@ -270,6 +270,80 @@ try {
     for (const suffix of ['.html', '.mp4', '.md']) assert.ok(zip.names.some((entry) => entry.endsWith(suffix)), zip.names.join(', '));
     assert.ok(zip.names.some((entry) => entry.startsWith('assets/')));
   }
+  // Continue and retake through the real Studio controls and selector, with the
+  // original native project protected by a persisted version and undo baseline.
+  const studioUrl = new URL(studio.url());
+  studioUrl.search = `?session=${id}`;
+  await studio.goto(studioUrl.href);
+  await studio.locator('#continue-recording-btn').waitFor({ state: 'visible' });
+  const originalProject = (await invoke('workspace_get_session', { id })).session;
+  const originalFrames = (await invoke('workspace_get_session_frames', { id })).frames;
+  const confirmFixture = () => invoke('desktop_confirm_capture_target', { target: { mode: 'window', hwnd, pid,
+    title: 'ClickVideo E2E Capture', appName: 'Fixture', rect: { x, y, width, height } } });
+  const stale = await invoke('desktop_start_recording', { options: { resumeProjectId: id,
+    resumeBase: { revisionId: originalProject.revisionId, updatedAt: originalProject.updatedAt - 1 } } });
+  assert.equal(stale.ok, false);
+  assert.deepEqual((await invoke('workspace_get_session', { id })).session.steps, originalProject.steps);
+  await studio.locator('#continue-recording-btn').click();
+  await waitFor('continuation selector', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/selector.html')));
+  const continuation = await confirmFixture();
+  assert.equal(continuation.snapshot.sessionId, id);
+  assert.equal(continuation.snapshot.initialStepCount, originalProject.steps.length);
+  const continuationHud = await waitFor('continuation HUD', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/hud.html')));
+  await waitFor('HUD protects original steps', () => continuationHud.locator('#undo-btn').isDisabled());
+  assert.equal((await invoke('desktop_undo_last_step')).ok, false);
+  await invoke('desktop_capture_result_step');
+  await waitFor('continued frame', async () => (await snapshot()).stepCount === originalProject.steps.length + 1);
+  await invoke('desktop_undo_last_step');
+  await waitFor('continued undo baseline', async () => (await snapshot()).stepCount === originalProject.steps.length);
+  const emptyContinuation = await invoke('desktop_stop_recording');
+  assert.equal(emptyContinuation.snapshot.sessionId, id);
+  assert.deepEqual((await invoke('workspace_get_session', { id })).session.steps, originalProject.steps);
+  assert.deepEqual((await invoke('workspace_get_session_frames', { id })).frames, originalFrames);
+
+  await waitFor('continuation editor ready', () => studio.locator('#continue-recording-btn').isEnabled());
+  await studio.locator('#continue-recording-btn').click();
+  await waitFor('second selector', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/selector.html')));
+  await confirmFixture();
+  await invoke('desktop_capture_result_step');
+  await waitFor('new appended native frame', async () => (await snapshot()).stepCount === originalProject.steps.length + 1);
+  await invoke('desktop_stop_recording');
+  await waitFor('continued OCR complete', async () => !(await invoke('workspace_get_session', { id })).session.steps.some((step) => step.ocrStatus === 'pending'));
+  const appendedProject = await studio.evaluate(async (id) => {
+    const { createSession } = await import('../core/model.js');
+    return createSession((await window.__TAURI__.core.invoke('workspace_get_session', { id })).session);
+  }, id);
+  assert.deepEqual(appendedProject.steps.slice(0, originalProject.steps.length), originalProject.steps);
+  assert.equal((await invoke('workspace_get_session_frames', { id })).frames[step.id], originalFrames[step.id]);
+  await waitFor('retake enabled', () => studio.locator('#retake-step-btn').isEnabled());
+  await studio.locator('.step-item').first().click();
+  await studio.locator('#retake-step-btn').click();
+  await waitFor('retake selector', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/selector.html')));
+  const sourceStart = await confirmFixture();
+  assert.notEqual(sourceStart.snapshot.sessionId, id);
+  await invoke('desktop_capture_result_step');
+  await waitFor('retake frame', async () => (await snapshot()).stepCount === 1);
+  await invoke('desktop_stop_recording');
+  await studio.locator('#retake-dialog').waitFor({ state: 'visible' });
+  await waitFor('OCR refresh enables the retake chooser', () => studio.locator('[data-retake-source-step]').first().isEnabled());
+  await studio.locator('[data-retake-source-step]').first().click();
+  await studio.locator('#retake-dialog').waitFor({ state: 'hidden' });
+  const retaken = (await invoke('workspace_get_session', { id })).session;
+  assert.notEqual(retaken.steps[0].frameId, appendedProject.steps[0].frameId);
+  for (const field of ['id', 'originId', 'label', 'note', 'annotations', 'audio', 'durationMs', 'holdMs']) {
+    assert.deepEqual(retaken.steps[0][field], appendedProject.steps[0][field]);
+  }
+  assert.deepEqual(retaken.steps.slice(1), appendedProject.steps.slice(1));
+  await waitFor('retake source applied', async () => (await invoke('workspace_get_session', { id: sourceStart.snapshot.sessionId })).session.retakeTarget.applied);
+  await studio.locator('#continue-recording-btn').click();
+  await waitFor('cancel selector', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/overlay/selector.html')));
+  await invoke('desktop_cancel_selector');
+  const fresh = await confirmFixture();
+  assert.notEqual(fresh.snapshot.sessionId, id);
+  assert.equal(fresh.snapshot.initialStepCount, 0);
+  await invoke('desktop_stop_recording');
+  console.log('Native continuation, protected undo, empty sessions, partial retake, OCR refresh and cancellation passed.');
+
   // Exercise real disk failure inside this test's isolated workspace only.
   const startedForFailure = await invoke('desktop_confirm_capture_target', {
     target: { mode: 'window', hwnd, pid, title: 'Storage failure fixture', appName: 'Fixture', rect: { x, y, width, height } },

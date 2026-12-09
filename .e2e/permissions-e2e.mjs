@@ -60,16 +60,27 @@ try {
   await page.bringToFront();
   // CDP key events do not invoke browser-level shortcuts. Send the real shortcut
   // only to this test-owned browser window, using its unique fixture title.
-  if (process.platform === 'win32') {
-    const activate = "$ProgressPreference='SilentlyContinue'; $sender = New-Object -ComObject WScript.Shell; if (!$sender.AppActivate('Production permissions fixture')) { throw 'Test window is not active' }; Start-Sleep -Milliseconds 300; $sender.SendKeys('^+u')";
-    execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(activate, 'utf16le').toString('base64')], { windowsHide: true });
-  } else {
+  async function pressRecordingShortcut() {
+    await page.bringToFront();
+    await page.waitForTimeout(800);
+    if (process.platform === 'win32') {
+      execFileSync('powershell.exe', ['-NoProfile', '-File', resolve(work, 'send-shortcut.ps1')], {
+        windowsHide: true, env: { ...process.env, CLICKVIDEO_PERMISSION_PROFILE: profile },
+      });
+    } else {
     const windowId = execFileSync('xdotool', ['search', '--onlyvisible', '--name', '^Production permissions fixture']).toString().trim().split('\n')[0];
     execFileSync('xdotool', ['windowfocus', windowId]);
     await page.waitForTimeout(300);
     execFileSync('xdotool', ['key', '--clearmodifiers', 'ctrl+shift+u']);
+    }
   }
-  await pollPage(studio, async () => (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })).recording);
+  await worker.evaluate(() => chrome.commands.onCommand.addListener((command) => { globalThis.__e2eCommand = command; }));
+  await pressRecordingShortcut();
+  await pollPage(studio, async () => (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })).recording).catch(async (cause) => {
+    console.error('Shortcut diagnostic:', JSON.stringify(await send('GET_STATUS')),
+      await worker.evaluate(() => globalThis.__e2eCommand || 'command_not_received'));
+    throw cause;
+  });
   pass('the shipped keyboard command grants activeTab and starts recording');
   await page.locator('#click').click();
   await pollPage(studio, async () => (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })).stepCount >= 1);
@@ -137,6 +148,29 @@ try {
   await page.waitForURL(otherBase);
   await pollPage(studio, async () => !(await chrome.runtime.sendMessage({ type: 'GET_STATUS' })).recording);
   pass('cross-origin navigation revokes access and stops recording cleanly');
+  const targetProject = (await send('GET_SESSION', { id: rapidState.sessionId })).session;
+  const targetFrames = (await send('GET_SESSION_FRAMES', { id: targetProject.id })).frames;
+  assert.equal((await send('QUEUE_RECORDING', { options: { resumeProjectId: targetProject.id,
+    resumeBase: { revisionId: targetProject.revisionId, updatedAt: targetProject.updatedAt } } })).ok, true);
+  const runningVersion = [...versions.values()].find((item) => item.scriptURL.includes(id) && item.runningStatus === 'running');
+  await debug.send('ServiceWorker.stopWorker', { versionId: runningVersion.versionId });
+  assert.equal((await send('GET_STATUS')).recordingIntent.sessionId, targetProject.id);
+  pass('a queued continuation survives a real extension worker restart');
+  const deniedContinuation = await send('START_RECORDING', { tabId: activeTabId });
+  assert.equal(deniedContinuation.ok, false);
+  assert.equal((await send('GET_STATUS')).recordingIntent.kind, 'continue');
+  assert.deepEqual((await send('GET_SESSION', { id: targetProject.id })).session, targetProject);
+  assert.deepEqual((await send('GET_SESSION_FRAMES', { id: targetProject.id })).frames, targetFrames);
+  pass('continuation without a new activeTab gesture leaves the original and queued intent intact');
+  await send('CANCEL_QUEUED_RECORDING');
+  await page.bringToFront();
+  await pressRecordingShortcut();
+  await pollPage(studio, async () => (await chrome.runtime.sendMessage({ type: 'GET_STATUS' })).recording);
+  const fresh = await send('GET_STATUS');
+  assert.notEqual(fresh.sessionId, targetProject.id);
+  assert.equal(fresh.baselineStepCount, 0);
+  await send('STOP_RECORDING');
+  pass('cancelling queued continuation restores normal gesture-started recording');
   const output = resolve(work, 'artifacts');
   mkdirSync(output, { recursive: true });
   writeFileSync(resolve(output, 'production-permissions.json'), `${JSON.stringify({ manifest, checks: results }, null, 2)}\n`);

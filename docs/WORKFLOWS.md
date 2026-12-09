@@ -21,3 +21,13 @@ The inspector shows the number of screenshots needing attention. Open **Screensh
 Replacement commits the image and metadata together, clears the missing-frame state and preserves captions, annotations, audio and step timing. Existing privacy regions are applied to the replacement. Review those regions against the new image before sharing it.
 
 The prior project is saved as a version. Undo restores the previous screenshot bytes, including on Windows; redo restores the replacement. A failed or conflicting save keeps the prior project intact. Windows replacements use fresh image filenames, so interrupted writes cannot overwrite the last committed screenshot.
+
+## Continued recording and partial retakes
+
+**Continue recording** appends new steps to the current project. Its original steps, screenshot pixels and editing data remain intact. Windows recording Undo stops at the original step count. Stopping without new steps preserves the project.
+
+**Retake this step** starts an independent source recording. After recording, choose a reviewed screenshot to replace the selected original step. Captions, annotations, audio and timing stay intact. The original project is checkpointed first; the source remains saved separately. **Keep as a separate recording** removes the retake link instead of changing the original project.
+
+The extension queues a request from Studio. Return to the target page and use Alt+Shift+R or **Start recording** in the toolbar popup to grant access to that page. A failed permission check leaves the request queued and the original project intact. The request survives an extension-worker restart and can be cancelled in Studio or the popup. Windows uses its capture selector; cancelling it clears the request.
+
+These actions validate the exact saved project version, block unfinished screenshot review, and enforce the forty-step cap before starting. If the target changed while a retake was recording, Studio keeps the source and asks you to reopen the target. Recording actions are hidden in the standalone web workbench.

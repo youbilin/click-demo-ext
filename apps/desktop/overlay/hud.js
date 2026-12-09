@@ -38,6 +38,7 @@ const COPY = {
 let lang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
 let paused = false;
 let stepCount = 0;
+let initialStepCount = 0;
 let flashTimer = 0;
 let canRetry = false;
 let saveMessage = '';
@@ -60,7 +61,7 @@ function render() {
       ? '<polygon points="6.5,4.5 16,10 6.5,15.5"/>'
       : '<rect x="5" y="4.5" width="3.2" height="11" rx="1"/><rect x="11.8" y="4.5" width="3.2" height="11" rx="1"/>';
   }
-  if (el.undoBtn) el.undoBtn.disabled = stepCount <= 0;
+  if (el.undoBtn) el.undoBtn.disabled = stepCount <= initialStepCount;
   if (el.snapBtn) el.snapBtn.disabled = canRetry;
   if (el.undoBtn && canRetry) el.undoBtn.disabled = true;
 }
@@ -81,7 +82,7 @@ el.snapBtn.addEventListener('click', () => {
 });
 
 el.undoBtn?.addEventListener('click', () => {
-  if (stepCount <= 0) return;
+  if (stepCount <= initialStepCount || canRetry) return;
   invoke?.('desktop_undo_last_step').catch(() => {});
 });
 
@@ -93,6 +94,7 @@ el.pauseBtn.addEventListener('click', async () => {
     canRetry = Boolean(res.snapshot.canRetry);
     saveMessage = res.snapshot.message || '';
     stepCount = Number(res.snapshot.stepCount) || stepCount;
+    initialStepCount = Number(res.snapshot.initialStepCount) || 0;
     render();
   }
 });
@@ -115,6 +117,7 @@ async function boot() {
     canRetry = Boolean(statusRes.snapshot.canRetry);
     saveMessage = statusRes.snapshot.message || '';
     stepCount = Number(statusRes.snapshot.stepCount) || 0;
+    initialStepCount = Number(statusRes.snapshot.initialStepCount) || 0;
   }
   render();
 
@@ -133,6 +136,7 @@ async function boot() {
     canRetry = Boolean(snap.canRetry);
     saveMessage = snap.message || '';
     if (Number.isFinite(Number(snap.stepCount))) stepCount = Number(snap.stepCount);
+    initialStepCount = Number(snap.initialStepCount) || 0;
     render();
   });
 }

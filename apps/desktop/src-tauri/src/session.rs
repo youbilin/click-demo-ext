@@ -113,6 +113,7 @@ pub struct RecordingSnapshot {
     pub paused: bool,
     pub session_id: Option<String>,
     pub step_count: usize,
+    pub initial_step_count: usize,
     pub max_steps: usize,
     pub capture_mode: Option<String>,
     pub message: String,
@@ -127,6 +128,7 @@ impl Default for RecordingSnapshot {
             paused: false,
             session_id: None,
             step_count: 0,
+            initial_step_count: 0,
             max_steps: MAX_STEPS,
             capture_mode: None,
             message: String::new(),
@@ -155,6 +157,8 @@ struct ActiveRecording {
     capture_mode: String,
     paused: Arc<AtomicBool>,
     step_count: Arc<AtomicUsize>,
+    initial_step_count: usize,
+    continuing: bool,
     worker_tx: Sender<WorkerMsg>,
     hook: Option<InputHookHandle>,
     worker_join: Option<JoinHandle<usize>>,
@@ -194,6 +198,7 @@ pub struct RecordingController {
     active: Mutex<Option<ActiveRecording>>,
     pending_save: Mutex<Option<PendingSave>>,
     storage_error: Mutex<String>,
+    pending_intent: Mutex<Option<Value>>,
 }
 
 impl Default for RecordingController {
@@ -202,6 +207,7 @@ impl Default for RecordingController {
             active: Mutex::new(None),
             pending_save: Mutex::new(None),
             storage_error: Mutex::new(String::new()),
+            pending_intent: Mutex::new(None),
         }
     }
 }
@@ -306,6 +312,39 @@ fn apply_recording_style(session: &mut Value, settings: &Value) {
     if style["director"].is_object() { session["director"] = style["director"].clone(); }
 }
 
+fn validate_recording_target(session: &Value, options: &Value) -> Result<(), String> {
+    let retake = options.get("retakeTarget").filter(|value| !value.is_null());
+    let id = options["resumeProjectId"].as_str().or_else(|| retake.and_then(|target| target["sessionId"].as_str())).ok_or("Recording target is missing")?;
+    let base = retake.map(|target| &target["base"]).unwrap_or(&options["resumeBase"]);
+    if session["id"].as_str() != Some(id) || !session["historyOf"].is_null()
+        || session["archivedAt"].as_u64().unwrap_or(0) > 0
+        || !base.is_object() || session["revisionId"] != base["revisionId"]
+        || session["updatedAt"].as_u64() != base["updatedAt"].as_u64() {
+        return Err("The local project changed. Reopen it and try again.".into());
+    }
+    let steps = session["steps"].as_array().ok_or("Project is missing steps")?;
+    if steps.iter().any(|step| step["ocrStatus"].as_str() == Some("pending")) {
+        return Err("Wait for screenshot review to finish.".into());
+    }
+    if let Some(target) = retake {
+        let step_id = target["stepId"].as_str().ok_or("Retake step is missing")?;
+        if !steps.iter().any(|step| step["id"].as_str() == Some(step_id)) { return Err("Retake step is missing".into()); }
+    } else if steps.len() >= MAX_STEPS { return Err("A project can contain up to 40 steps.".into()); }
+    Ok(())
+}
+
+fn continued_project(mut session: Value) -> Value {
+    let mut ancestors = session["ancestors"].as_array().cloned().unwrap_or_default();
+    if session["revisionId"].is_string() && !ancestors.contains(&session["revisionId"]) { ancestors.push(session["revisionId"].clone()); }
+    if ancestors.len() > 2048 { ancestors.drain(..ancestors.len() - 2048); }
+    session["ancestors"] = json!(ancestors);
+    session["revisionId"] = json!(make_id("revision", 1));
+    if session["projectId"].is_null() { session["projectId"] = session["id"].clone(); }
+    session["updatedAt"] = json!(now_millis().max(session["updatedAt"].as_u64().unwrap_or(0).saturating_add(1)));
+    session["recordingState"] = json!("recording");
+    session
+}
+
 /// Appends a captured step to the latest persisted session under the workspace lock so
 /// background OCR updates on earlier steps are never overwritten by a stale in-memory copy.
 fn persist_appended_step(
@@ -361,12 +400,13 @@ fn persist_double_click_merge(
     }
 }
 
-fn persist_undo_last_step(app: &AppHandle, session_id: &str, fallback_session: &mut Value) -> Option<usize> {
+fn persist_undo_last_step(app: &AppHandle, session_id: &str, fallback_session: &mut Value, initial_step_count: usize) -> Option<usize> {
     let result = (|| -> Result<Option<(Value, usize)>, String> {
         let state = app.state::<AppState>();
         let ws = state.workspace.lock().map_err(|e| e.to_string())?;
         let mut latest = ws.get_session(session_id)?.ok_or("Recording project is missing")?;
         let steps = latest.get_mut("steps").and_then(Value::as_array_mut).ok_or("Recording is missing steps")?;
+        if steps.len() <= initial_step_count { return Ok(None); }
         let Some(removed) = steps.pop() else { return Ok(None) };
         let count = steps.len();
         latest["updatedAt"] = json!(now_millis());
@@ -405,6 +445,7 @@ fn run_capture_worker(
 ) -> usize {
     let self_pid = std::process::id();
     let session_id = session["id"].as_str().unwrap_or("").to_string();
+    let initial_step_count = session["steps"].as_array().map_or(0, Vec::len);
     let mut last_click: Option<LastClick> = None;
 
     while let Ok(msg) = rx.recv() {
@@ -423,7 +464,7 @@ fn run_capture_worker(
                         saved.map(|(_, count)| count)
                     }
                     Some(PendingSave::DoubleClick(index)) => persist_double_click_merge(&app, &session_id, &mut session, index).map(|(count, _)| count),
-                    Some(PendingSave::Undo) => persist_undo_last_step(&app, &session_id, &mut session),
+                    Some(PendingSave::Undo) => persist_undo_last_step(&app, &session_id, &mut session, initial_step_count),
                     None => None,
                 };
                 if let Some(count) = count {
@@ -437,7 +478,7 @@ fn run_capture_worker(
                 }
             },
             WorkerMsg::UndoLast => {
-                if let Some(new_count) = persist_undo_last_step(&app, &session_id, &mut session) {
+                if let Some(new_count) = persist_undo_last_step(&app, &session_id, &mut session, initial_step_count) {
                     step_count_atomic.store(new_count, Ordering::SeqCst);
                     last_click = None;
                     let _ = app.emit(
@@ -1075,6 +1116,25 @@ fn run_capture_worker(
 }
 
 impl RecordingController {
+    pub fn clear_recording_intent(&self) {
+        if let Ok(mut intent) = self.pending_intent.lock() { *intent = None; }
+    }
+
+    pub fn prepare_recording(&self, app: &AppHandle, options: Value) -> Result<(), String> {
+        if self.is_recording() || self.has_pending_save() { return Err("Recording is already active or a save needs retry.".into()); }
+        let resume = options.get("resumeProjectId").filter(|v| !v.is_null());
+        let retake = options.get("retakeTarget").filter(|v| !v.is_null());
+        if resume.is_some() && retake.is_some() { return Err("Choose a continuation or a retake.".into()); }
+        if resume.is_some() || retake.is_some() {
+            let id = resume.and_then(Value::as_str).or_else(|| retake.and_then(|v| v["sessionId"].as_str())).ok_or("Recording target is missing")?;
+            let state = app.state::<AppState>();
+            let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+            let session = ws.get_session(id)?.ok_or("Recording project is missing")?;
+            validate_recording_target(&session, &options)?;
+        }
+        *self.pending_intent.lock().map_err(|e| e.to_string())? = Some(options);
+        Ok(())
+    }
     fn has_pending_save(&self) -> bool {
         self.pending_save.lock().map(|pending| pending.is_some()).unwrap_or(false)
     }
@@ -1114,6 +1174,7 @@ impl RecordingController {
                     paused,
                     session_id: Some(act.session_id.clone()),
                     step_count: act.step_count.load(Ordering::SeqCst),
+                    initial_step_count: act.initial_step_count,
                     max_steps: MAX_STEPS,
                     capture_mode: Some(act.capture_mode.clone()),
                     message: self.storage_error.lock().map(|error| error.clone()).unwrap_or_default(),
@@ -1144,7 +1205,8 @@ impl RecordingController {
         let now = now_millis();
         if let Ok(mut pending) = self.pending_save.lock() { *pending = None; }
         if let Ok(mut error) = self.storage_error.lock() { error.clear(); }
-        let session_id = make_id("session", 1);
+        let mut session_id = make_id("session", 1);
+        let options = self.pending_intent.lock().map_err(|e| e.to_string())?.take().unwrap_or(Value::Null);
         let mut initial_session = json!({
             "id": session_id,
             "schema": 3,
@@ -1164,18 +1226,31 @@ impl RecordingController {
             "steps": [],
         });
 
-        let ignored_shortcuts = {
+        let (ignored_shortcuts, initial_step_count) = {
             let state = app.state::<AppState>();
             let ws = state.workspace.lock().map_err(|e| e.to_string())?;
             let settings = ws.get_settings()?;
             apply_recording_style(&mut initial_session, &settings);
+            if let Some(id) = options["resumeProjectId"].as_str() {
+                let original = ws.get_session(id)?.ok_or("Recording project is missing")?;
+                validate_recording_target(&original, &options)?;
+                initial_session = continued_project(original);
+                session_id = id.to_string();
+            } else if let Some(target) = options.get("retakeTarget").filter(|value| !value.is_null()) {
+                let id = target["sessionId"].as_str().ok_or("Retake project is missing")?;
+                let original = ws.get_session(id)?.ok_or("Retake project is missing")?;
+                validate_recording_target(&original, &options)?;
+                initial_session["retakeTarget"] = target.clone();
+                initial_session["title"] = json!(options["title"].as_str().unwrap_or("Retake").chars().take(120).collect::<String>());
+            }
+            let count = initial_session["steps"].as_array().map_or(0, Vec::len);
             ws.save_session(initial_session.clone())?;
             let cfg = ws.config();
-            vec![cfg.record_shortcut, cfg.capture_result_shortcut]
+            (vec![cfg.record_shortcut, cfg.capture_result_shortcut], count)
         };
 
         let paused = Arc::new(AtomicBool::new(false));
-        let step_count = Arc::new(AtomicUsize::new(0));
+        let step_count = Arc::new(AtomicUsize::new(initial_step_count));
         let (worker_tx, worker_rx) = bounded::<WorkerMsg>(64);
 
         // Forward non-blocking input hook events into WorkerMsg.
@@ -1220,6 +1295,8 @@ impl RecordingController {
                 capture_mode: capture_mode.clone(),
                 paused,
                 step_count,
+                initial_step_count,
+                continuing: options["resumeProjectId"].is_string(),
                 worker_tx,
                 hook: Some(hook),
                 worker_join: Some(worker_join),
@@ -1262,6 +1339,7 @@ impl RecordingController {
         let Some(act) = guard.as_ref() else {
             return Err("No active recording".to_string());
         };
+        if act.step_count.load(Ordering::SeqCst) <= act.initial_step_count { return Err("No new steps to undo".into()); }
         act.worker_tx
             .try_send(WorkerMsg::UndoLast)
             .map_err(|e| format!("Failed to queue undo: {e}"))
@@ -1292,7 +1370,7 @@ impl RecordingController {
 
         let session_id = active.session_id.clone();
         let pending = self.has_pending_save();
-        let discarded = final_steps == 0 && !pending;
+        let discarded = final_steps == 0 && !pending && !active.continuing;
         if discarded {
             if let Ok(ws) = app.state::<AppState>().workspace.lock() {
                 let _ = ws.delete_session(&session_id);
@@ -1317,6 +1395,7 @@ impl RecordingController {
             paused: false,
             session_id: if discarded { None } else { Some(session_id.clone()) },
             step_count: final_steps,
+            initial_step_count: active.initial_step_count,
             max_steps: MAX_STEPS,
             capture_mode: Some(active.capture_mode),
             can_retry: false,
@@ -1334,6 +1413,8 @@ impl RecordingController {
             json!({
                 "sessionId": if discarded { Value::Null } else { json!(session_id) },
                 "stepCount": final_steps,
+                "initialStepCount": active.initial_step_count,
+                "newStepCount": final_steps.saturating_sub(active.initial_step_count),
                 "discarded": discarded,
                 "pendingSave": pending,
                 "warning": if pending { self.storage_error.lock().map(|e| e.clone()).unwrap_or_default() } else { String::new() },
@@ -1345,6 +1426,33 @@ impl RecordingController {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn continuation_and_retakes_validate_exact_targets_and_preserve_steps() {
+        let session = serde_json::json!({ "id": "project", "revisionId": "revision", "updatedAt": 42,
+            "historyOf": null, "projectId": "lineage", "steps": [{ "id": "step", "label": "Keep", "ocrStatus": "done" }] });
+        let options = serde_json::json!({ "resumeProjectId": "project", "resumeBase": { "revisionId": "revision", "updatedAt": 42 } });
+        assert!(super::validate_recording_target(&session, &options).is_ok());
+        let continued = super::continued_project(session.clone());
+        assert_eq!(continued["id"], session["id"]);
+        assert_eq!(continued["projectId"], session["projectId"]);
+        assert_eq!(continued["steps"], session["steps"]);
+        assert_ne!(continued["revisionId"], session["revisionId"]);
+        assert!(super::validate_recording_target(&continued, &options).is_err());
+        let mut changed = session.clone();
+        changed["updatedAt"] = serde_json::json!(43);
+        assert!(super::validate_recording_target(&changed, &options).is_err());
+        changed = session.clone();
+        changed["steps"][0]["ocrStatus"] = serde_json::json!("pending");
+        assert!(super::validate_recording_target(&changed, &options).is_err());
+        changed = session.clone();
+        changed["steps"] = serde_json::json!(vec![session["steps"][0].clone(); super::MAX_STEPS]);
+        assert!(super::validate_recording_target(&changed, &options).is_err());
+        let mut retake = serde_json::json!({ "retakeTarget": { "sessionId": "project", "stepId": "step", "base": options["resumeBase"] } });
+        assert!(super::validate_recording_target(&session, &retake).is_ok());
+        retake["retakeTarget"]["stepId"] = serde_json::json!("missing");
+        assert!(super::validate_recording_target(&session, &retake).is_err());
+    }
+
     #[test]
     fn recording_preferences_apply_only_supported_styles() {
         let mut session = serde_json::json!({ "motion": "smooth", "stageStyle": "framed", "steps": [] });

@@ -503,6 +503,9 @@
                   </div>
 
                   <div class="insp-project-bar">
+                    <button id="continue-recording-btn" class="btn tiny" type="button" data-i18n="continueRecording">Continue recording</button>
+                    <button id="retake-step-btn" class="btn tiny" type="button" data-i18n="retakeStep">Retake this step</button>
+                    <button id="retake-apply-btn" class="btn tiny primary" type="button" hidden data-i18n="retakeApply">Use recorded retake</button>
                     <button id="repair-issues-btn" class="btn small repair-status" type="button" aria-haspopup="dialog" hidden></button>
                     <button id="project-history-btn" class="btn tiny" type="button" aria-haspopup="dialog" data-i18n="projectHistory">Versions</button>
                     <button id="project-append-btn" class="btn tiny" type="button" aria-haspopup="dialog" data-i18n="projectAppend">Append recording</button>
@@ -867,6 +870,28 @@
       </div>
     </div>
   </div>
+
+  <dialog id="recording-handoff" class="workbench-dialog recording-handoff" aria-labelledby="handoff-title">
+    <h2 id="handoff-title" data-i18n="recordingHandoffTitle">Ready to record</h2>
+    <p id="handoff-summary"></p>
+    <p data-i18n="recordingHandoffDesc">Return to the webpage you want to record. Press Alt+Shift+R, or click the ClickVideo toolbar icon and Start recording.</p>
+    <p class="muted" data-i18n="recordingHandoffStop">Use the same shortcut to stop, then come back to Studio.</p>
+    <div class="workbench-dialog-footer">
+      <button id="handoff-cancel" class="btn" type="button" data-i18n="recordingCancelQueued">Cancel recording request</button>
+      <button id="handoff-ready" class="btn primary" type="button" autofocus data-i18n="guideDismiss">Got it</button>
+    </div>
+  </dialog>
+
+  <dialog id="retake-dialog" class="workbench-dialog" aria-labelledby="retake-dialog-title">
+    <h2 id="retake-dialog-title" data-i18n="retakeTitle">Choose the replacement screenshot</h2>
+    <p class="muted" data-i18n="retakeHint">Only the selected step will change. Its text, annotations, audio and timing stay intact.</p>
+    <div id="retake-dialog-body" class="workbench-dialog-body"></div>
+    <p id="retake-dialog-error" class="workbench-dialog-error" role="alert" hidden></p>
+    <div class="workbench-dialog-footer">
+      <div><button id="retake-refresh-btn" class="btn" type="button" data-i18n="refreshList">Refresh</button><button id="retake-keep-btn" class="btn" type="button" data-i18n="retakeKeep">Keep as a separate recording</button></div>
+      <button id="retake-dialog-close" class="btn" type="button" autofocus data-i18n="aiCloseBtn">Close</button>
+    </div>
+  </dialog>
 
   <dialog id="repair-dialog" class="workbench-dialog" aria-labelledby="repair-dialog-title">
     <h2 id="repair-dialog-title" data-i18n="repairTitle">Screenshot review</h2>

@@ -12,6 +12,7 @@ const els = {
   stop: document.getElementById('stop-btn'),
   retry: document.getElementById('retry-btn'),
   studio: document.getElementById('studio-btn'),
+  cancelQueued: document.getElementById('cancel-queued-btn'),
   autoRedact: document.getElementById('auto-redact'),
   captureFrames: document.getElementById('capture-frames'),
   storage: document.getElementById('storage'),
@@ -119,8 +120,10 @@ function render(state) {
       : t(currentLang, 'popupIdle', { n: count, s: pluralS(count) });
   }
   if (els.hint) {
-    els.hint.textContent = lastState.storageError || (recording ? t(currentLang, 'popupHintRec') : t(currentLang, 'popupHintIdle'));
+    els.hint.textContent = lastState.storageError || (!recording && lastState.recordingIntent ? t(currentLang, 'recordingHandoff_' + lastState.recordingIntent.kind) : recording ? t(currentLang, 'popupHintRec') : t(currentLang, 'popupHintIdle'));
   }
+  if (els.cancelQueued) els.cancelQueued.hidden = recording || !lastState.recordingIntent;
+  if (els.start) els.start.textContent = t(currentLang, lastState.recordingIntent?.kind === 'continue' ? 'continueRecording' : lastState.recordingIntent?.kind === 'retake' ? 'retakeStep' : 'btnStartRec');
   if (els.retry) els.retry.hidden = !lastState.pendingSave;
   if (els.badge) els.badge.hidden = !recording;
   if (els.start) els.start.hidden = recording;
@@ -217,6 +220,11 @@ els.studio?.addEventListener('click', async () => {
   } catch {
     window.open(url, '_blank');
   }
+});
+
+els.cancelQueued?.addEventListener('click', async () => {
+  await messaging.send('CANCEL_QUEUED_RECORDING');
+  await refresh();
 });
 
 async function persistSetting(key, value) {
