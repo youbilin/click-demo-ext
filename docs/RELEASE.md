@@ -1,5 +1,7 @@
 # Installers and software updates
 
+The current software upgrade is 1.1.0. Changes and validation are recorded in [1.1.0 notes](RELEASE_NOTES_1.1.0.md).
+
 The Windows distribution is a per-user NSIS installer. It installs ClickVideo and downloads the WebView2 runtime if necessary. No administrator account is required for the normal installation.
 
 Run `npm ci --prefix tooling` to install the pinned Tauri CLI. Generate icons with `node scripts/make-icons.mjs`, then build with `node scripts/desktop.mjs bundle -- --locked`. The installer is written to `apps/desktop/src-tauri/target/production/release/bundle/nsis/`. This separate target directory permits building while an existing production app is running.
@@ -21,3 +23,5 @@ Updater signatures authenticate future updates; Windows Authenticode identifies 
 ## GitHub builds
 
 The manually dispatched **Build installable software** workflow produces downloadable build artifacts and does not publish releases. Configure `TAURI_SIGNING_PRIVATE_KEY` and its password in GitHub Actions secrets for signed update artifacts. Optional Authenticode secrets are `CLICKVIDEO_SIGN_CERTIFICATE_BASE64` and `CLICKVIDEO_SIGN_PASSWORD`. No private key or certificate belongs in a commit.
+
+Run `gh workflow run release.yml --ref main` after pushing the verified version. Use `gh run list --workflow release.yml` to find its run, then `gh run download <run-id> --name clickvideo-installers --dir dist/github-artifacts` to download the installers and extension package. The Actions page also exposes the artifact after the build completes.

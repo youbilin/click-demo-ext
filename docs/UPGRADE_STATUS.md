@@ -19,7 +19,7 @@ Requested scope: complete P0 and P1 fixes, push each verified step to GitHub, th
 | CI follow-up: deterministic library refresh and append target | Complete | Standalone library suite and 53 browser checks including importing and appending a Windows recording; wait for the refreshed row and select append sources by project ID |
 | Apple-inspired desktop, Studio and extension UI | Complete | 106 JS tests, 26 Rust tests, 53 browser checks and 10 shipped-permission checks; light/dark and English/Chinese layout from 390 to 1440px, keyboard drawer isolation, export bounds, contrast and reduced motion; actual Windows Studio/settings/HUD/selector, failed-save retry button and 150% display geometry |
 | UI follow-up: native HUD font metrics | Complete | Linux CI exposed English Resume clipping; adjusted spacing and checked every language/theme/recording state with both system and Arial fallback metrics in the 424×56 window |
-| Version upgrade, deliverables and final verification | Pending | |
+| Version upgrade and local deliverables | Complete | 1.1.0 aligned across application, extension, recorder, Cargo lock and MCP; 106 JS tests and 26 Rust tests; rebuilt NSIS installer, extension ZIP, version-bound updater signature/manifest and verified SHA256 checksums; installer product/file versions checked |
 
 Design direction: a local creative workbench with a quiet translucent library sidebar, a generous canvas, compact editing controls, system typography, neutral light/dark surfaces, blue selection states, and purposeful motion. Controls remain keyboard accessible and respect reduced motion.
 

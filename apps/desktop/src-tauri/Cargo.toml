@@ -1,6 +1,6 @@
 [package]
 name = "clickdemo-desktop"
-version = "1.0.0"
+version = "1.1.0"
 description = "ClickVideo Desktop — lightweight Windows tutorial & interactive demo studio"
 edition = "2021"
 rust-version = "1.92"

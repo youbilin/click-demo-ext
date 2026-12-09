@@ -76,14 +76,18 @@ the change is not obvious. Types in use: `feat`, `fix`, `test`, `docs`, `ci`, `c
 ## Releasing
 
 ```bash
-# 1. bump the version in manifest.json (and package.json)
+# 1. align versions in package.json, the extension manifest and recorder,
+#    Tauri config, Cargo.toml/Cargo.lock, and MCP server information
 # 2. verify
 node scripts/test.mjs && node scripts/check.mjs
 # 3. build the store artifact
 node scripts/package.mjs     # → dist/click-demo-ext-<version>.zip
-# 4. tag
-git tag -a v1.0.0 -m "v1.0.0" && git push origin v1.0.0
+# 4. build native installers and signed update artifacts
+node scripts/desktop.mjs bundle -- --locked
+node scripts/prepare-release.mjs
 ```
 
-CI uploads the zip as a build artifact on every push, so a release can be cut from
-the Actions tab without a local build.
+CI uploads the extension ZIP on every push. After pushing the verified version,
+dispatch **Build installable software** for downloadable Windows artifacts.
+Public release publication and Windows publisher signing are separate steps;
+see [Installers and updates](docs/RELEASE.md).

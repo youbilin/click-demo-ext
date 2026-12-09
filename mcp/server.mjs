@@ -43,7 +43,7 @@ import { advanceProject } from '../packages/core/project-versions.js';
 import { prepareExportFrames } from '../packages/core/export-safety.js';
 import { renderRedactedFrame } from './raster.mjs';
 
-const SERVER_INFO = { name: 'clickdemo-mcp', version: '1.0.0' };
+const SERVER_INFO = { name: 'clickdemo-mcp', version: '1.1.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 
 function parseDefaultDir() {

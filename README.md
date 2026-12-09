@@ -22,6 +22,8 @@
 
 > 浏览器扩展和 Windows 桌面端均可独立录制、编辑和导出。用 `.clickdemo.json` 跨端转移截图、步骤、标注和动效，再继续编辑。
 
+The 1.1.0 upgrade includes production fixes, guided workflows, recording repair, project management and an Apple-inspired interface. See [1.1.0 notes](docs/RELEASE_NOTES_1.1.0.md) and [installer instructions](docs/RELEASE.md).
+
 | Choose | Capture | Local storage |
 | --- | --- | --- |
 | Browser extension | Web pages and browser interactions | Extension IndexedDB |

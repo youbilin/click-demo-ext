@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ClickVideo - Interactive Tutorial & Demo Studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Record clickable product demos with Screen-Studio-style zoom, destructive PII redaction, and zero-dependency single-file HTML / GIF / MP4 export. 100% local.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "storage", "scripting", "unlimitedStorage"],
