@@ -268,6 +268,10 @@ export function createTauriAdapter({ invoke, listen } = {}) {
           }
           case 'GET_DESKTOP_CONFIG':
             return await call('desktop_get_config');
+          case 'CHECK_UPDATE':
+            return await call('desktop_check_update');
+          case 'INSTALL_UPDATE':
+            return await call('desktop_install_update');
           case 'SET_DESKTOP_CONFIG':
             return await call('desktop_set_config', { patch: extra.patch || {} });
           case 'PICK_WORKSPACE_DIR':
@@ -319,6 +323,9 @@ export function createTauriAdapter({ invoke, listen } = {}) {
       return subscribe('clickdemo://recording-complete', (payload) => {
         onComplete(payload?.sessionId || null, payload || {});
       });
+    },
+    subscribeUpdateProgress(handler) {
+      return subscribe('clickdemo://update-progress', handler);
     },
     subscribeDesktopEvents({ onWindowHidden, onHotkeyToggle, onWorkspaceChanged, onStepOcrUpdated, onRecordingError } = {}) {
       const unsubs = [

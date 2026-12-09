@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
 use tray::{
     apply_autostart, open_folder_in_explorer, register_shortcut, reregister_shortcut, setup_tray,
@@ -29,6 +30,61 @@ pub struct AppState {
     pub is_quitting: AtomicBool,
     pub tray_items: Mutex<Option<TrayMenuHandles>>,
     pub shortcut_warnings: Mutex<Vec<String>>,
+}
+
+#[derive(Default)]
+struct UpdateState {
+    pending: Mutex<Option<Update>>,
+    installing: AtomicBool,
+}
+
+#[tauri::command]
+async fn desktop_check_update(app: AppHandle) -> Value {
+    let updates = app.state::<UpdateState>();
+    let result = match app.updater() {
+        Ok(updater) => updater.check().await,
+        Err(error) => return json!({ "ok": false, "message": error.to_string() }),
+    };
+    match result {
+        Ok(update) => {
+            let metadata = update.as_ref().map(|update| json!({ "version": update.version, "currentVersion": update.current_version }));
+            match updates.pending.lock() {
+                Ok(mut pending) => { *pending = update; json!({ "ok": true, "update": metadata }) },
+                Err(error) => json!({ "ok": false, "message": error.to_string() }),
+            }
+        }
+        Err(error) => json!({ "ok": false, "reason": "update_check_failed", "message": error.to_string() }),
+    }
+}
+
+#[tauri::command]
+async fn desktop_install_update(app: AppHandle) -> Value {
+    let state = app.state::<AppState>();
+    let updates = app.state::<UpdateState>();
+    if state.recording.is_recording() { return json!({ "ok": false, "message": "Finish recording before installing an update." }); }
+    if updates.installing.swap(true, Ordering::SeqCst) { return json!({ "ok": false, "message": "An update is already installing." }); }
+    let update = updates.pending.lock().ok().and_then(|mut pending| pending.take());
+    let Some(update) = update else {
+        updates.installing.store(false, Ordering::SeqCst);
+        return json!({ "ok": false, "message": "Check for updates first." });
+    };
+    let mut downloaded = 0usize;
+    let mut last_emit = std::time::Instant::now();
+    let result = update.download_and_install(|chunk, total| {
+        downloaded += chunk;
+        if last_emit.elapsed().as_millis() >= 100 {
+            let _ = app.emit("clickdemo://update-progress", json!({ "stage": "downloading", "downloaded": downloaded, "total": total }));
+            last_emit = std::time::Instant::now();
+        }
+    }, || { let _ = app.emit("clickdemo://update-progress", json!({ "stage": "installing" })); }).await;
+    updates.installing.store(false, Ordering::SeqCst);
+    match result {
+        Ok(_) => json!({ "ok": true }),
+        Err(error) => {
+            if let Ok(mut pending) = updates.pending.lock() { *pending = Some(update); }
+            json!({ "ok": false, "message": error.to_string() })
+        }
+    }
 }
 
 fn is_local_app_url(url: &tauri::Url) -> bool {
@@ -57,6 +113,7 @@ fn desktop_ping(state: State<'_, AppState>) -> Value {
         "config": config,
         "shortcutWarnings": warnings,
         "recovery": recovery,
+        "version": env!("CARGO_PKG_VERSION"),
     })
 }
 
@@ -68,7 +125,7 @@ fn desktop_get_config(state: State<'_, AppState>) -> Value {
         .map(|w| w.clone())
         .unwrap_or_default();
     match state.workspace.lock() {
-        Ok(ws) => json!({ "ok": true, "config": ws.config(), "shortcutWarnings": warnings }),
+        Ok(ws) => json!({ "ok": true, "config": ws.config(), "shortcutWarnings": warnings, "version": env!("CARGO_PKG_VERSION") }),
         Err(e) => json!({ "ok": false, "reason": "lock_error", "message": e.to_string() }),
     }
 }
@@ -694,6 +751,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![]),
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -738,6 +796,7 @@ pub fn run() {
             tray_items: Mutex::new(None),
             shortcut_warnings: Mutex::new(Vec::new()),
         })
+        .manage(UpdateState::default())
         .setup(move |app| {
             let handle = app.handle();
             ocr::resume_pending_jobs(handle.clone());
@@ -784,6 +843,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_ping,
+            desktop_check_update,
+            desktop_install_update,
             desktop_get_config,
             desktop_set_config,
             desktop_pick_workspace_dir,

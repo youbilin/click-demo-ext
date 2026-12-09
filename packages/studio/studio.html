@@ -831,6 +831,14 @@
           <input id="ds-shortcut" type="text" maxlength="40" placeholder="Alt+Shift+R" />
         </label>
         <p id="ds-shortcut-warning" class="shortcut-warning" hidden></p>
+        <div class="field update-section">
+          <span>ClickVideo <span id="ds-version"></span></span>
+          <p id="ds-update-status" class="muted" role="status" aria-live="polite" data-i18n="updateHint">Check for a signed software update.</p>
+          <div class="path-row">
+            <button id="ds-check-update" class="btn small" type="button" data-i18n="checkUpdate">Check for updates</button>
+            <button id="ds-install-update" class="btn small primary" type="button" hidden data-i18n="installUpdate">Install update</button>
+          </div>
+        </div>
       </div>
 
       <div class="modal-actions modal-actions-split">

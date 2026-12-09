@@ -1,0 +1,8 @@
+{
+  "name": "clickvideo-release-tools",
+  "private": true,
+  "description": "Pinned native packaging CLI; excluded from shipped applications.",
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

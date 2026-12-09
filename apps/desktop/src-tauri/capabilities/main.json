@@ -10,6 +10,8 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-desktop-ping",
+    "allow-desktop-check-update",
+    "allow-desktop-install-update",
     "allow-desktop-get-config",
     "allow-desktop-set-config",
     "allow-desktop-pick-workspace-dir",

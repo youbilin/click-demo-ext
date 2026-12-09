@@ -1,0 +1,47 @@
+name: Build installable software
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned packaging tools
+        run: npm ci --prefix tooling --no-audit --no-fund
+      - name: Prepare optional Windows certificate
+        env:
+          CERTIFICATE: ${{ secrets.CLICKVIDEO_SIGN_CERTIFICATE_BASE64 }}
+        run: |
+          if ($env:CERTIFICATE) {
+            $certificatePath = Join-Path $env:RUNNER_TEMP 'clickvideo-signing.pfx'
+            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:CERTIFICATE))
+            "CLICKVIDEO_SIGN_CERTIFICATE=$certificatePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+      - name: Build installer and extension
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CLICKVIDEO_SIGN_PASSWORD: ${{ secrets.CLICKVIDEO_SIGN_PASSWORD }}
+        run: |
+          node scripts/make-icons.mjs
+          node scripts/desktop.mjs bundle -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+          node scripts/package.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Extension package failed' }
+          node scripts/prepare-release.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Release preparation failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clickvideo-installers
+          path: dist/releases/
+          if-no-files-found: error
+          retention-days: 30

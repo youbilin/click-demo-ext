@@ -252,6 +252,10 @@ const el = {
   dsAutostart: $('ds-autostart'),
   dsShortcut: $('ds-shortcut'),
   dsShortcutWarning: $('ds-shortcut-warning'),
+  dsVersion: $('ds-version'),
+  dsUpdateStatus: $('ds-update-status'),
+  dsCheckUpdate: $('ds-check-update'),
+  dsInstallUpdate: $('ds-install-update'),
   welcomeNote: document.querySelector('#welcome [data-i18n="welcomeNote"]'),
   welcomeExtension: $('welcome-extension'),
   welcomeDesktop: $('welcome-desktop'),
@@ -310,6 +314,9 @@ const state = {
 /* -------------------------------- messaging -------------------------------- */
 
 const api = {
+  subscribeUpdateProgress(handler) {
+    return getPlatformAdapter().subscribeUpdateProgress?.(handler);
+  },
   async send(type, extra = {}) {
     return getPlatformAdapter().send(type, extra);
   },
@@ -3801,7 +3808,7 @@ document.addEventListener('visibilitychange', () => {
 
 /* ------------------------- desktop workspace modal ------------------------- */
 
-createDesktopSettingsModalController({ el, api, tr, toast });
+createDesktopSettingsModalController({ el, api, tr, toast, beforeInstall: async () => (await persistSession()) && !state.dirty });
 
 window.addEventListener('beforeunload', (event) => {
   if (!state.dirty) return;

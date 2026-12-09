@@ -17,7 +17,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,9 +122,37 @@ const CARGO_MAP = {
   build: ['build', '--release', '--features', 'tauri/custom-protocol'],
 };
 
+if (cmd === 'bundle') {
+  const cli = resolve(ROOT, 'tooling/node_modules/@tauri-apps/cli/tauri.js');
+  if (!existsSync(cli)) {
+    console.error('Install packaging tools with npm ci --prefix tooling.');
+    process.exit(1);
+  }
+  const { cargoBin, toolchainArgs, env } = resolveWindowsCargoEnv();
+  if (toolchainArgs.length) env.RUSTUP_TOOLCHAIN = toolchainArgs[0].slice(1);
+  env.CARGO_TARGET_DIR ||= resolve(TAURI_DIR, 'target/production');
+  const key = env.CLICKVIDEO_SIGNING_KEY_PATH || join(homedir(), '.clickvideo-signing', 'updater.key');
+  if (!env.TAURI_SIGNING_PRIVATE_KEY && existsSync(key)) {
+    env.TAURI_SIGNING_PRIVATE_KEY = readFileSync(key, 'utf8');
+    env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ||= '';
+  }
+  const override = {};
+  if (!env.TAURI_SIGNING_PRIVATE_KEY) override.bundle = { createUpdaterArtifacts: false };
+  if (env.CLICKVIDEO_SIGN_CERTIFICATE) {
+    override.bundle ||= {};
+    override.bundle.windows = { signCommand: `powershell -NoProfile -File "${resolve(ROOT, 'scripts/sign-windows.ps1')}" "%1"` };
+  }
+  const configArgs = Object.keys(override).length ? ['--config', JSON.stringify(override)] : [];
+  const result = spawnSync(process.execPath, [cli, 'build', '--ci', '--bundles', 'nsis', '--runner', cargoBin, ...configArgs, ...extraArgs], {
+    cwd: TAURI_DIR, env, stdio: 'inherit', shell: false,
+  });
+  if (result.error) console.error(result.error.message);
+  process.exit(result.status ?? 1);
+}
+
 const cargoArgs = CARGO_MAP[cmd];
 if (!cargoArgs) {
-  console.error(`Unknown desktop command: ${cmd}. Use web | check | test | dev | build | smoke.`);
+  console.error(`Unknown desktop command: ${cmd}. Use web | check | test | dev | build | build-debug | bundle | smoke.`);
   process.exit(1);
 }
 

@@ -10,7 +10,15 @@ export function createDesktopSettingsModalController({
   api,
   tr,
   toast,
+  beforeInstall = async () => true,
 }) {
+  api.subscribeUpdateProgress?.((progress) => {
+    if (!el.dsUpdateStatus) return;
+    if (progress?.stage === 'installing') el.dsUpdateStatus.textContent = tr('updateApplying');
+    else if (progress?.total > 0) el.dsUpdateStatus.textContent = tr('updateDownloading', {
+      percent: Math.min(100, Math.round(progress.downloaded / progress.total * 100)),
+    });
+  });
   function fillDesktopConfigForm(cfg, warnings = []) {
     if (!cfg) return;
     if (el.dsWorkspaceDir) el.dsWorkspaceDir.value = cfg.workspaceDir || '';
@@ -36,6 +44,7 @@ export function createDesktopSettingsModalController({
       return;
     }
     fillDesktopConfigForm(res.config, res.shortcutWarnings || []);
+    if (el.dsVersion) el.dsVersion.textContent = res.version || '';
     el.desktopModal.hidden = false;
   }
 
@@ -85,6 +94,37 @@ export function createDesktopSettingsModalController({
 
   el.dsQuitBtn?.addEventListener('click', async () => {
     await api.send('QUIT_APP');
+  });
+
+  el.dsCheckUpdate?.addEventListener('click', async () => {
+    el.dsCheckUpdate.disabled = true;
+    if (el.dsUpdateStatus) el.dsUpdateStatus.textContent = tr('updateChecking');
+    try {
+      const res = await api.send('CHECK_UPDATE');
+      if (el.dsInstallUpdate) el.dsInstallUpdate.hidden = !res?.ok || !res.update;
+      if (el.dsUpdateStatus) el.dsUpdateStatus.textContent = !res?.ok
+        ? `${tr('updateCheckFailed')} ${res?.message || ''}`
+        : res.update ? tr('updateAvailable', { version: res.update.version }) : tr('updateCurrent');
+    } catch (error) {
+      if (el.dsUpdateStatus) el.dsUpdateStatus.textContent = `${tr('updateCheckFailed')} ${error.message}`;
+    } finally { el.dsCheckUpdate.disabled = false; }
+  });
+
+  el.dsInstallUpdate?.addEventListener('click', async () => {
+    if (!(await beforeInstall())) { toast(tr('projectUnsaved'), 'error'); return; }
+    if (!window.confirm(tr('updateInstallConfirm'))) return;
+    el.dsInstallUpdate.disabled = true;
+    if (el.dsCheckUpdate) el.dsCheckUpdate.disabled = true;
+    if (el.dsUpdateStatus) el.dsUpdateStatus.textContent = tr('updateInstalling');
+    try {
+      const res = await api.send('INSTALL_UPDATE');
+      if (!res?.ok && el.dsUpdateStatus) el.dsUpdateStatus.textContent = res?.message || tr('updateCheckFailed');
+    } catch (error) {
+      if (el.dsUpdateStatus) el.dsUpdateStatus.textContent = error.message || tr('updateCheckFailed');
+    } finally {
+      el.dsInstallUpdate.disabled = false;
+      if (el.dsCheckUpdate) el.dsCheckUpdate.disabled = false;
+    }
   });
 
   return { open, close, fillDesktopConfigForm };

@@ -13,6 +13,17 @@ export function detectLang(preferred) {
 
 export const MESSAGES = {
   en: {
+    checkUpdate: 'Check for updates',
+    installUpdate: 'Install update',
+    updateHint: 'Updates are downloaded only when you request them.',
+    updateChecking: 'Checking for an update…',
+    updateCheckFailed: 'Could not check for updates. Try again later.',
+    updateCurrent: 'You are using the latest published version.',
+    updateAvailable: 'Version {version} is available.',
+    updateInstalling: 'Downloading and verifying the update…',
+    updateDownloading: 'Downloading update… {percent}%',
+    updateApplying: 'Signature verified. Installing the update…',
+    updateInstallConfirm: 'Install the update? ClickVideo will close while the installer runs. Your saved projects will stay on this computer.',
     retrySave: 'Retry save',
     saveFailed: 'Save failed. Your completed steps are safe. Retry before continuing.',
     recordingRecovered: 'Recovered an interrupted recording. Your completed steps are ready to edit.',
@@ -518,6 +529,17 @@ export const MESSAGES = {
   },
 
   zh: {
+    checkUpdate: '检查更新',
+    installUpdate: '安装更新',
+    updateHint: '仅在你主动操作时检查和下载更新。',
+    updateChecking: '正在检查更新…',
+    updateCheckFailed: '暂时无法检查更新，请稍后重试。',
+    updateCurrent: '你正在使用最新的已发布版本。',
+    updateAvailable: '新版本 {version} 已可下载。',
+    updateInstalling: '正在下载并验证更新…',
+    updateDownloading: '正在下载更新… {percent}%',
+    updateApplying: '签名验证通过，正在安装更新…',
+    updateInstallConfirm: '安装更新？安装时 ClickVideo 将关闭，已保存的项目会保留在这台电脑上。',
     retrySave: '重试保存',
     saveFailed: '保存失败，已完成的步骤仍在本地。请重试后继续。',
     recordingRecovered: '已恢复中断的录制，已保存的步骤可以继续编辑。',

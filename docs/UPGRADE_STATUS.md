@@ -8,7 +8,7 @@ Requested scope: complete P0 and P1 fixes, push each verified step to GitHub, th
 | P0: private project metadata | Complete | 82 JS tests; repository checks; URLs, nested credentials and all public text sanitized |
 | P0: atomic capture, visible storage failures and recovery | Complete | 86 JS tests; 22 Rust tests; browser recording/export regression; durable capture journal, metadata backup, retry and orphan cleanup |
 | P0: desktop CSP and command permissions | Complete | 88 JS tests; real desktop recording, OCR, transfer, CSP injection and HUD permission-denial checks |
-| P0: installer packaging and signed update flow | In progress | |
+| P0: installer packaging and signed update flow | Complete | 90 JS tests; 22 Rust tests; real desktop recording/transfer; NSIS installer, version-bound update signature, ZIP and SHA256 manifest built; Authenticode certificate remains external |
 | P1: bounded image caches and long project performance | Pending | |
 | P1: audio preflight and explicit export warnings | Pending | |
 | P1: production permissions and failure/long-project CI coverage | Pending | |

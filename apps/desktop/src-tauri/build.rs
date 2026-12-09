@@ -1,5 +1,7 @@
 const COMMANDS: &[&str] = &[
     "desktop_ping",
+    "desktop_check_update",
+    "desktop_install_update",
     "desktop_get_config",
     "desktop_set_config",
     "desktop_pick_workspace_dir",
