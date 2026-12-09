@@ -10,8 +10,8 @@
  * Node.js Agent CLI (`scripts/director.mjs`).
  */
 
-import { clamp, round } from './model.js';
-import { redactText } from './pii-redactor.js';
+import { clamp, isFrameAwaitingReview, round } from './model.js';
+import { detectPiiMatches, redactText } from './pii-redactor.js';
 
 export const DIRECTOR_SCHEMA_VERSION = 1;
 
@@ -754,5 +754,179 @@ export function applyDirectorPatch(session, patchOrText) {
       backdrop: next.director.backdrop.preset,
     },
     warnings,
+  };
+}
+
+/**
+ * Inspects a recorded session for unreviewed OCR frames, leaked PII text,
+ * form-input streaks, pacing outliers, oversized zooms, and missing metadata,
+ * returning structured findings plus a one-shot `suggestedPatch` compatible
+ * with `applyDirectorPatch()`.
+ */
+export function diagnoseDemoSession(session) {
+  const steps = Array.isArray(session?.steps) ? session.steps : [];
+  if (!session || !steps.length) {
+    return {
+      score: 0,
+      summary: { stepCount: 0, errorCount: 1, warningCount: 0, infoCount: 0 },
+      issues: [{ code: 'empty_session', severity: 'error', message: 'Session contains no steps.' }],
+      suggestedPatch: {},
+    };
+  }
+
+  const director = normalizeDirector(session.director, { stageStyle: session.stageStyle });
+  const issues = [];
+  const stepPatchMap = new Map();
+  const rootPatch = {};
+  const directorPatch = {};
+
+  const mergeStepPatch = (step, fields) => {
+    const existing = stepPatchMap.get(step.id) || { id: step.id };
+    Object.assign(existing, fields);
+    stepPatchMap.set(step.id, existing);
+  };
+
+  for (const field of ['title', 'description']) {
+    const raw = typeof session[field] === 'string' ? session[field] : '';
+    const matches = detectPiiMatches(raw);
+    if (matches.length) {
+      issues.push({
+        code: 'pii_in_text',
+        severity: 'error',
+        field,
+        piiTypes: [...new Set(matches.map((m) => m.type))],
+        message: `Detected unmasked PII in session ${field}.`,
+      });
+      rootPatch[field] = redactText(raw);
+    }
+  }
+
+  let currentInputStreak = 0;
+  let maxInputStreak = 0;
+  let inputCount = 0;
+
+  steps.forEach((step, idx) => {
+    const stepIndex = idx + 1;
+    const kind = step.kind || 'click';
+    if (kind === 'input') {
+      inputCount += 1;
+      currentInputStreak += 1;
+      maxInputStreak = Math.max(maxInputStreak, currentInputStreak);
+    } else {
+      currentInputStreak = 0;
+    }
+
+    if (isFrameAwaitingReview(step)) {
+      issues.push({
+        code: 'ocr_review',
+        severity: 'error',
+        stepIndex,
+        stepId: step.id,
+        message: `Step ${stepIndex} is awaiting desktop OCR PII review.`,
+      });
+    }
+
+    for (const field of ['label', 'note', 'calloutTitle', 'calloutBody']) {
+      const raw = typeof step[field] === 'string' ? step[field] : '';
+      const matches = detectPiiMatches(raw);
+      if (matches.length) {
+        issues.push({
+          code: 'pii_in_text',
+          severity: 'error',
+          stepIndex,
+          stepId: step.id,
+          field,
+          piiTypes: [...new Set(matches.map((m) => m.type))],
+          message: `Step ${stepIndex} "${field}" contains unmasked PII (${matches.map((m) => m.type).join(', ')}).`,
+        });
+        mergeStepPatch(step, { [field]: redactText(raw) });
+      }
+    }
+
+    const holdMs = Number(step.holdMs ?? 1400);
+    if (holdMs < 600) {
+      issues.push({
+        code: 'pacing_outlier',
+        severity: 'warning',
+        stepIndex,
+        stepId: step.id,
+        message: `Step ${stepIndex} holdMs (${holdMs}ms) is too brief to read; recommend 1100ms.`,
+      });
+      mergeStepPatch(step, { holdMs: 1100 });
+    } else if (holdMs > 5000 && !step.audio?.dataUrl) {
+      issues.push({
+        code: 'pacing_outlier',
+        severity: 'warning',
+        stepIndex,
+        stepId: step.id,
+        message: `Step ${stepIndex} holdMs (${holdMs}ms) lingers without voiceover; recommend 2400ms.`,
+      });
+      mergeStepPatch(step, { holdMs: 2400 });
+    }
+
+    if (kind !== 'result' && step.zoomEnabled !== false && Number(step.scale) > 2.2) {
+      issues.push({
+        code: 'oversized_zoom',
+        severity: 'warning',
+        stepIndex,
+        stepId: step.id,
+        message: `Step ${stepIndex} zoom scale (${step.scale}x) is aggressive; recommend 1.85x.`,
+      });
+      mergeStepPatch(step, { scale: 1.85 });
+    }
+
+    if (['click', 'right-click', 'double-click', 'input'].includes(kind) && !step.nRect) {
+      issues.push({
+        code: 'missing_target_rect',
+        severity: 'info',
+        stepIndex,
+        stepId: step.id,
+        message: `Step ${stepIndex} has no target bounding box (nRect); add via Studio Target Editor if needed.`,
+      });
+    }
+
+    if (!String(step.label || '').trim()) {
+      issues.push({
+        code: 'missing_caption',
+        severity: 'warning',
+        stepIndex,
+        stepId: step.id,
+        message: `Step ${stepIndex} is missing a step caption label.`,
+      });
+    }
+  });
+
+  const formHeavy = maxInputStreak >= 2 || (steps.length >= 3 && inputCount / steps.length >= 0.4);
+  if (formHeavy && (director.highlight.style !== 'brackets' || director.pacing.preset !== 'tutorial-calm')) {
+    issues.push({
+      code: 'form_input_streak',
+      severity: 'info',
+      message: 'Multiple form-input steps detected; recommend corner "brackets" highlight and "tutorial-calm" pacing.',
+    });
+    if (director.highlight.style !== 'brackets') directorPatch.highlight = { style: 'brackets' };
+    if (director.pacing.preset !== 'tutorial-calm') directorPatch.pacing = { preset: 'tutorial-calm' };
+  }
+
+  const suggestedPatch = {};
+  if (rootPatch.title !== undefined) suggestedPatch.title = rootPatch.title;
+  if (rootPatch.description !== undefined) suggestedPatch.description = rootPatch.description;
+  if (Object.keys(directorPatch).length) suggestedPatch.director = directorPatch;
+  if (stepPatchMap.size) suggestedPatch.steps = Array.from(stepPatchMap.values());
+
+  let errorCount = 0;
+  let warningCount = 0;
+  let infoCount = 0;
+  for (const item of issues) {
+    if (item.severity === 'error') errorCount += 1;
+    else if (item.severity === 'warning') warningCount += 1;
+    else infoCount += 1;
+  }
+
+  const score = clamp(100 - errorCount * 20 - warningCount * 8 - infoCount * 3, 0, 100);
+  return {
+    score,
+    summary: { stepCount: steps.length, errorCount, warningCount, infoCount },
+    issues,
+    suggestedPatch,
   };
 }

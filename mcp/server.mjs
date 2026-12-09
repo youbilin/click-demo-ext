@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   applyDirectorPatch,
+  ASPECT_RATIOS,
   BACKDROP_PRESETS,
   CALLOUT_PLACEMENTS,
   CALLOUT_STYLES,
@@ -23,10 +24,14 @@ import {
   CAPTION_ANIMATIONS,
   CAPTION_POSITIONS,
   CURSOR_PRESETS,
+  diagnoseDemoSession,
   extractCompactScript,
+  HIGHLIGHT_STYLES,
   MOTION_PRESETS,
   normalizeDirector,
+  resolveAspectViewport,
   resolveCursorStyle,
+  resolveHighlightStyle,
   resolveMotionPacing,
   RIPPLE_STYLES,
 } from '../packages/core/director.js';
@@ -293,6 +298,51 @@ export const TOOLS = [
         strokeColor: { type: 'string', description: 'Hex color e.g. #ffffff' },
         clickColor: { type: 'string', description: 'Hex color e.g. #38bdf8' },
         ripple: { type: 'string', enum: RIPPLE_STYLES },
+        springPhysics: { type: 'boolean', description: 'Enable damped spring cursor interpolation.' },
+        motionBlur: { type: 'boolean', description: 'Render velocity ghost trails during fast cursor moves.' },
+        hideIdle: { type: 'boolean', description: 'Fade out cursor while resting on a step.' },
+      },
+    },
+  },
+  {
+    name: 'set_highlight_style',
+    description: 'Configure target highlight box style (halo, brackets, lift, outline, none), color, stroke width, padding, corner radius, pulse animation, and spotlight dimming.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectPath'],
+      properties: {
+        projectPath: { type: 'string' },
+        style: { type: 'string', enum: HIGHLIGHT_STYLES },
+        color: { type: 'string', description: 'Hex accent color e.g. #3b82f6' },
+        strokeWidth: { type: 'number', minimum: 1, maximum: 5 },
+        padding: { type: 'integer', minimum: 0, maximum: 16 },
+        radius: { type: 'integer', minimum: 0, maximum: 24 },
+        pulse: { type: 'boolean' },
+        spotlightEnabled: { type: 'boolean' },
+        spotlightDimOpacity: { type: 'number', minimum: 0, maximum: 0.8 },
+      },
+    },
+  },
+  {
+    name: 'set_aspect_ratio',
+    description: 'Set output canvas framing ratio (auto, 16:9, 9:16, 1:1, 4:3) for horizontal, square, or vertical social players.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectPath', 'aspectRatio'],
+      properties: {
+        projectPath: { type: 'string' },
+        aspectRatio: { type: 'string', enum: ASPECT_RATIOS },
+      },
+    },
+  },
+  {
+    name: 'diagnose_demo',
+    description: 'Run AI Director diagnostics over a project to detect unreviewed OCR frames, unmasked PII text, form-input streaks, pacing outliers, and oversized zoom scales, returning structured issues and a ready-to-apply suggestedPatch.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectPath'],
+      properties: {
+        projectPath: { type: 'string' },
       },
     },
   },
@@ -396,8 +446,10 @@ export const TOOLS = [
         note: { type: 'string' },
         calloutTitle: { type: 'string' },
         calloutBody: { type: 'string' },
+        kind: { type: 'string', enum: ['click', 'right-click', 'double-click', 'input', 'shortcut', 'pan', 'result'] },
         scale: { type: 'number', minimum: 1, maximum: 2.6 },
         zoomEnabled: { type: 'boolean' },
+        highlightEnabled: { type: 'boolean' },
         durationMs: { type: 'integer', minimum: 200, maximum: 6000 },
         holdMs: { type: 'integer', minimum: 400, maximum: 12000 },
         spotlight: { type: 'boolean' },
@@ -463,6 +515,7 @@ export const TOOLS = [
         mode: { type: 'string', enum: ['full', 'embed'] },
         autoplay: { type: 'boolean' },
         showLabels: { type: 'boolean' },
+        guided: { type: 'boolean', description: 'Enable interactive click-to-advance Guided Tour mode.' },
         theme: { type: 'string', enum: ['auto', 'dark', 'light'] },
         hideFooter: { type: 'boolean' },
       },
@@ -628,9 +681,53 @@ export async function handleToolCall(name, args = {}) {
       if (args.strokeColor !== undefined) cur.strokeColor = args.strokeColor;
       if (args.clickColor !== undefined) cur.clickColor = args.clickColor;
       if (args.ripple !== undefined) cur.ripple = args.ripple;
+      if (args.springPhysics !== undefined) cur.springPhysics = Boolean(args.springPhysics);
+      if (args.motionBlur !== undefined) cur.motionBlur = Boolean(args.motionBlur);
+      if (args.hideIdle !== undefined) cur.hideIdle = Boolean(args.hideIdle);
       session.director = normalizeDirector({ ...session.director, cursor: cur }, { stageStyle: session.stageStyle });
       saveProject(project, session, frames);
       return textResult({ ok: true, cursor: session.director.cursor, resolved: resolveCursorStyle(session.director) });
+    }
+
+    case 'set_highlight_style': {
+      const project = loadProject(args.projectPath);
+      const { session, frames } = project;
+      const highlight = { ...session.director.highlight };
+      const spotlight = { ...session.director.spotlight };
+      for (const k of ['style', 'color', 'strokeWidth', 'padding', 'radius', 'pulse']) {
+        if (args[k] !== undefined) highlight[k] = args[k];
+      }
+      if (args.spotlightEnabled !== undefined) spotlight.enabled = args.spotlightEnabled;
+      if (args.spotlightDimOpacity !== undefined) spotlight.dimOpacity = args.spotlightDimOpacity;
+      session.director = normalizeDirector({ ...session.director, highlight, spotlight }, { stageStyle: session.stageStyle });
+      saveProject(project, session, frames);
+      return textResult({
+        ok: true,
+        highlight: session.director.highlight,
+        spotlight: session.director.spotlight,
+        resolved: resolveHighlightStyle(session.director),
+      });
+    }
+
+    case 'set_aspect_ratio': {
+      const project = loadProject(args.projectPath);
+      const { session, frames } = project;
+      if (!ASPECT_RATIOS.includes(args.aspectRatio)) {
+        throw new Error(`Unsupported aspect ratio "${args.aspectRatio}". Choose from: ${ASPECT_RATIOS.join(', ')}`);
+      }
+      session.director = normalizeDirector({ ...session.director, aspectRatio: args.aspectRatio }, { stageStyle: session.stageStyle });
+      saveProject(project, session, frames);
+      return textResult({
+        ok: true,
+        aspectRatio: session.director.aspectRatio,
+        viewport: resolveAspectViewport(session.director.aspectRatio, session.viewport, 1600),
+      });
+    }
+
+    case 'diagnose_demo': {
+      const { abs, session } = loadProject(args.projectPath);
+      const diagnosis = diagnoseDemoSession(session);
+      return textResult({ ok: true, projectPath: abs, ...diagnosis });
     }
 
     case 'set_motion_preset': {
@@ -703,7 +800,7 @@ export async function handleToolCall(name, args = {}) {
       const idx = findStepIndex(session, args);
       const step = session.steps[idx];
       const patch = {};
-      for (const k of ['label', 'note', 'calloutTitle', 'calloutBody', 'scale', 'zoomEnabled', 'durationMs', 'holdMs', 'spotlight', 'nx', 'ny']) {
+      for (const k of ['label', 'note', 'calloutTitle', 'calloutBody', 'kind', 'scale', 'zoomEnabled', 'highlightEnabled', 'durationMs', 'holdMs', 'spotlight', 'nx', 'ny']) {
         if (args[k] !== undefined) patch[k] = args[k];
       }
       const { session: next } = updateStep(session, step.id, patch);
@@ -772,6 +869,7 @@ export async function handleToolCall(name, args = {}) {
         mode: args.mode === 'embed' ? 'embed' : 'full',
         autoplay: Boolean(args.autoplay),
         showLabels: args.showLabels !== false,
+        guided: Boolean(args.guided),
         theme: args.theme || 'auto',
         watermark: args.hideFooter ? false : undefined,
       });

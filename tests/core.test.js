@@ -73,6 +73,7 @@ import {
   BACKDROP_PRESETS,
   buildAiDirectorPrompt,
   CURSOR_PRESETS,
+  diagnoseDemoSession,
   extractCompactScript,
   HIGHLIGHT_STYLES,
   MOTION_PRESETS,
@@ -1451,7 +1452,7 @@ test('MCP server (mcp/server.mjs) handles stdio JSON-RPC 2.0, multimodal vision,
     assert.equal(init.result.serverInfo.name, 'clickdemo-mcp');
 
     const listed = await rpc('tools/list');
-    assert.equal(listed.result.tools.length, 15);
+    assert.equal(listed.result.tools.length, 18);
 
     const projects = await rpc('tools/call', { name: 'list_projects', arguments: {} });
     const parsedProjects = JSON.parse(projects.result.content[0].text);
@@ -2475,4 +2476,109 @@ test('syncRegionsAcrossSteps propagates regions across steps with IoU deduplicat
   assert.equal(desktopSync.stepsUpdated, 1);
   assert.deepEqual(desktopSync.updatedStepIds, ['d2']);
   assert.equal(desktopSync.session.steps[2].regions.length, 0);
+});
+
+test('diagnoseDemoSession and upgraded MCP tools (highlight, aspect ratio, cursor physics, guided HTML, diagnose_demo)', async () => {
+  const sample = createSession({
+    title: 'Setup for alice@acme.dev',
+    viewport: { width: 1280, height: 800 },
+    steps: [
+      { id: 's1', kind: 'input', x: 300, y: 200, scale: 2.45, holdMs: 320, label: 'Enter alice@acme.dev', ocrStatus: 'pending' },
+      { id: 's2', kind: 'input', x: 300, y: 280, scale: 1.5, holdMs: 1200, label: 'Enter workspace name', ocrStatus: 'skipped' },
+      { id: 's3', kind: 'click', x: 640, y: 400, scale: 1.4, holdMs: 6200, label: 'Submit form', nRect: { x: 0.45, y: 0.48, w: 0.1, h: 0.05 }, ocrStatus: 'done' },
+    ],
+  });
+
+  const diag = diagnoseDemoSession(sample);
+  assert.ok(diag.score < 70, `expected degraded diagnostic score, got ${diag.score}`);
+  const codes = new Set(diag.issues.map((i) => i.code));
+  for (const expected of ['ocr_review', 'pii_in_text', 'form_input_streak', 'pacing_outlier', 'oversized_zoom', 'missing_target_rect']) {
+    assert.ok(codes.has(expected), `missing diagnostic code "${expected}"`);
+  }
+
+  const fixed = applyDirectorPatch(sample, diag.suggestedPatch);
+  assert.equal(fixed.ok, true);
+  assert.ok(!fixed.session.title.includes('alice@acme.dev'));
+  assert.ok(!fixed.session.steps[0].label.includes('alice@acme.dev'));
+  assert.equal(fixed.session.director.highlight.style, 'brackets');
+  assert.equal(fixed.session.director.pacing.preset, 'tutorial-calm');
+  assert.equal(fixed.session.steps[0].scale, 1.85);
+  assert.equal(fixed.session.steps[0].holdMs, 1100);
+  assert.equal(fixed.session.steps[2].holdMs, 2400);
+
+  // Clear OCR pending status after redaction review and re-diagnose to confirm higher score.
+  fixed.session.steps[0].ocrStatus = 'done';
+  const rediag = diagnoseDemoSession(fixed.session);
+  assert.ok(rediag.score > diag.score, `expected score improvement (${diag.score} -> ${rediag.score})`);
+
+  // Verify upgraded MCP server tools over stdio JSON-RPC 2.0.
+  const dir = resolve(tmpdir(), `clickdemo-mcp-p2-9-${Date.now()}`);
+  mkdirSync(dir, { recursive: true });
+  const bundlePath = resolve(dir, 'upgrade.clickdemo.json');
+  const outHtml = resolve(dir, 'guided-out.html');
+  const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const mcpSession = createSession({
+    title: 'MCP Upgrade Demo',
+    steps: [
+      { id: 'm1', kind: 'input', x: 240, y: 180, label: 'Type api@acme.dev', holdMs: 350, ocrStatus: 'done' },
+      { id: 'm2', kind: 'input', x: 240, y: 260, label: 'Confirm token', holdMs: 1400, ocrStatus: 'done' },
+    ],
+  });
+  writeFileSync(bundlePath, exportSessionJson(mcpSession, { frames: { m1: `data:image/png;base64,${tinyPngBase64}`, m2: `data:image/png;base64,${tinyPngBase64}` } }), 'utf8');
+
+  const serverPath = resolve(dirname(fileURLToPath(import.meta.url)), '../mcp/server.mjs');
+  const child = spawn(process.execPath, [serverPath, '--dir', dir], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let buf = '';
+  const pending = new Map();
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const r = pending.get(msg.id);
+      if (r) {
+        pending.delete(msg.id);
+        r(msg);
+      }
+    }
+  });
+  let rpcId = 1;
+  const rpc = (method, params = {}) => new Promise((resMsg, rejMsg) => {
+    const id = rpcId++;
+    const timer = setTimeout(() => rejMsg(new Error(`Timeout on ${method}`)), 5000);
+    pending.set(id, (msg) => {
+      clearTimeout(timer);
+      resMsg(msg);
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+
+  try {
+    await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } });
+
+    const diagRes = await rpc('tools/call', { name: 'diagnose_demo', arguments: { projectPath: 'upgrade.clickdemo.json' } });
+    const diagData = JSON.parse(diagRes.result.content[0].text);
+    assert.equal(diagData.ok, true);
+    assert.ok(diagData.issues.some((i) => i.code === 'form_input_streak'));
+    assert.ok(diagData.issues.some((i) => i.code === 'pacing_outlier'));
+
+    await rpc('tools/call', { name: 'set_highlight_style', arguments: { projectPath: 'upgrade.clickdemo.json', style: 'brackets', color: '#10b981', strokeWidth: 3 } });
+    await rpc('tools/call', { name: 'set_aspect_ratio', arguments: { projectPath: 'upgrade.clickdemo.json', aspectRatio: '9:16' } });
+    await rpc('tools/call', { name: 'set_cursor_style', arguments: { projectPath: 'upgrade.clickdemo.json', springPhysics: true, motionBlur: true, hideIdle: true } });
+
+    const htmlRes = await rpc('tools/call', { name: 'export_html', arguments: { projectPath: 'upgrade.clickdemo.json', outputPath: outHtml, guided: true, lang: 'en' } });
+    assert.equal(JSON.parse(htmlRes.result.content[0].text).ok, true);
+    const html = readFileSync(outHtml, 'utf8');
+    assert.ok(html.includes('--cd-aspect:0.5625'), 'aspect ratio 9:16 exported');
+    assert.ok(html.includes('data-cd="guided"'), 'guided tour controls exported');
+    assert.ok(html.includes('"style":"brackets"'), 'highlight style exported');
+    assert.ok(html.includes('"hideIdle":true'), 'cursor physics hideIdle flag exported');
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
 });
