@@ -25,6 +25,9 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      - name: Install local agent image renderer
+        run: npm ci --prefix mcp --no-audit --no-fund
+
       - name: Unit tests
         run: node scripts/test.mjs
 

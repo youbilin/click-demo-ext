@@ -1,0 +1,22 @@
+# ClickVideo production upgrade
+
+Requested scope: complete P0 and P1 fixes, push each verified step to GitHub, then improve onboarding, recording repair, project management, and the desktop/Studio interface.
+
+| Step | Status | Validation |
+| --- | --- | --- |
+| P0: shared pixel redaction for every export and agent screenshot | Complete | 79 JS tests, repository checks, 32 browser checks |
+| P0: private project metadata | Pending | |
+| P0: atomic capture, visible storage failures and recovery | Pending | |
+| P0: desktop CSP, command permissions and release packaging | Pending | |
+| P1: bounded image caches and long project performance | Pending | |
+| P1: audio preflight and explicit export warnings | Pending | |
+| P1: production permissions and failure/long-project CI coverage | Pending | |
+| Guided first use and workflow presets | Pending | |
+| Missing frame repair, retakes and continued recording | Pending | |
+| Project search, archive, backups and cleanup | Pending | |
+| Apple-inspired desktop, Studio and extension UI | Pending | |
+| Version upgrade, deliverables and final verification | Pending | |
+
+Design direction: a local creative workbench with a quiet translucent library sidebar, a generous canvas, compact editing controls, system typography, neutral light/dark surfaces, blue selection states, and purposeful motion. Controls remain keyboard accessible and respect reduced motion.
+
+The Node agent tools use a separately installed local raster renderer (`npm ci --prefix mcp`). The browser extension and desktop Studio have no npm runtime dependencies.

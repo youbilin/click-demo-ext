@@ -1,0 +1,9 @@
+{
+  "name": "clickvideo-local-tools",
+  "private": true,
+  "type": "module",
+  "description": "Local raster support for safe MCP and CLI screenshot exports",
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1"
+  }
+}

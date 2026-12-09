@@ -57,6 +57,7 @@ import {
 } from '../core/blog-exporter.js';
 import { renderMp4, drawTimelineFrame, fitFrameSize, videoViewport, MP4_PRESETS } from '../core/mp4-muxer.js';
 import { advanceProject, projectSaveBase } from '../core/project-versions.js';
+import { prepareExportFrames } from '../core/export-safety.js';
 import { createProjectController } from './projects.js';
 import { createDeliverablesController } from './deliverables.js';
 import { dataUrlToBytes } from '../core/storage.js';
@@ -2909,17 +2910,18 @@ function createFrameRenderer(sourceFrames, { verify = false } = {}) {
 async function buildExportFrames(session, sourceFrames, { verify = true } = {}) {
   session.steps.forEach(checkStepExport);
   const render = createFrameRenderer(sourceFrames, { verify });
-  const frames = {};
-  const stats = [];
-  for (const [index, step] of session.steps.entries()) {
-    const frame = await render(step);
-    if (!frame) continue;
-    frames[step.id] = frame.canvas.toDataURL('image/webp', 0.86);
-    stats.push({ step: index + 1, regions: step.regions?.length || 0, report: frame.report });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  checkExportCancelled();
-  return { frames, stats };
+  return prepareExportFrames(session, sourceFrames, {
+    transformAll: true,
+    checkCancelled: checkExportCancelled,
+    renderFrame: async (url, regions, { step }) => {
+      const frame = await render(step);
+      return { dataUrl: frame.canvas.toDataURL('image/webp', 0.86), report: frame.report };
+    },
+    onFrame: async (completed, total) => {
+      setProgress(0.55 * completed / total, tr('toastBaking') + ` ${completed}/${total}`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  });
 }
 
 /** Retain only the current and preceding frame for video transitions. */

@@ -1,10 +1,16 @@
 # ClickDemo MCP Server (Claude / Gemini / Cursor / Antigravity)
 
-`mcp/server.mjs` is a **zero-dependency**, 100% local **Model Context Protocol (MCP)** stdio server that gives AI models full 1:1 creative control over your ClickDemo recordings — including **multimodal screenshot vision**, custom cursor styles, motion choreography & speed templates, full subtitle position/size/color controls, floating callout styling, wallpaper/macOS window chrome, single-file HTML export, and Remotion/FFmpeg asset unpacking.
+`mcp/server.mjs` is a 100% local **Model Context Protocol (MCP)** stdio server that gives AI models full 1:1 creative control over your ClickDemo recordings — including **multimodal screenshot vision**, custom cursor styles, motion choreography & speed templates, full subtitle position/size/color controls, floating callout styling, wallpaper/macOS window chrome, single-file HTML export, and Remotion/FFmpeg asset unpacking.
 
-## Quick Setup (Zero `npm install` Required)
+## Quick Setup
 
-Requires only **Node.js 18+**.
+Requires **Node.js 20+**. Install the local image renderer once:
+
+```bash
+npm ci --prefix mcp
+```
+
+Manual redactions are baked into exported images and agent screenshots. The renderer accepts local PNG/JPEG/WebP bytes and never downloads images. The extension and desktop workbench retain zero npm runtime dependencies.
 
 ### Claude Desktop (`claude_desktop_config.json`) / Cursor / Antigravity
 

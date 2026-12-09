@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ClickDemo Agent CLI — zero-dependency AI post-production pipeline.
+ * ClickDemo Agent CLI — local AI post-production pipeline.
  *
  * Lets any Coding Agent (Antigravity, Claude Code, Cursor, Codex) or script:
  *   1. `inspect` a recorded `.clickdemo.json` bundle into a token-light script.
@@ -21,6 +21,8 @@ import { exportInteractiveHtml, exportSessionJson, estimateExportSize } from '..
 import { isFrameAwaitingReview } from '../packages/core/model.js';
 import { isVersionedBundle, sanitizeImportedSession } from '../packages/core/storage.js';
 import { advanceProject } from '../packages/core/project-versions.js';
+import { prepareExportFrames } from '../packages/core/export-safety.js';
+import { renderRedactedFrame } from '../mcp/raster.mjs';
 
 function parseArgs(argv) {
   const args = [];
@@ -59,7 +61,7 @@ function writeOut(filePath, content) {
 
 function printUsage() {
   console.log([
-    'ClickDemo AI Director CLI (zero dependencies, 100% local)',
+    'ClickDemo AI Director CLI (100% local)',
     '',
     'Commands:',
     '  inspect <bundle.json>',
@@ -117,13 +119,25 @@ if (cmd === 'apply') {
     console.error('Review frames awaiting desktop OCR before exporting');
     process.exit(1);
   }
+  let exportSession = res.session;
+  let exportFrames = frames;
+  if (typeof flags.out === 'string' || typeof flags.html === 'string') {
+    try {
+      const safe = await prepareExportFrames(res.session, frames, { renderFrame: renderRedactedFrame });
+      exportSession = safe.session;
+      exportFrames = safe.frames;
+    } catch (error) {
+      console.error(error.message);
+      process.exit(1);
+    }
+  }
   if (typeof flags.out === 'string') {
-    const output = versioned ? advanceProject(res.session, session) : res.session;
-    report.outPath = writeOut(flags.out, exportSessionJson(output, { frames, projectHistory: versioned }));
+    const output = versioned ? advanceProject(exportSession, session) : exportSession;
+    report.outPath = writeOut(flags.out, exportSessionJson(output, { frames: exportFrames, projectHistory: versioned }));
   }
   if (typeof flags.html === 'string') {
-    const html = exportInteractiveHtml(res.session, {
-      frames,
+    const html = exportInteractiveHtml(exportSession, {
+      frames: exportFrames,
       lang: flags.lang === 'en' ? 'en' : 'zh',
       mode: flags.embed ? 'embed' : 'full',
       autoplay: Boolean(flags.autoplay),

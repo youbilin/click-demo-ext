@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ClickDemo MCP Server — zero-dependency JSON-RPC 2.0 stdio server.
+ * ClickDemo MCP Server — local JSON-RPC 2.0 stdio server.
  *
  * Gives Claude Desktop, Claude Code, Gemini CLI, Cursor, Windsurf, and
  * Antigravity full 1:1 parity with ClickDemo Studio over local `.clickdemo.json`
@@ -8,7 +8,7 @@
  * atomic cursor/motion/caption/callout/backdrop/step editing, single-file HTML
  * export, and Remotion/FFmpeg asset unpacking.
  *
- * Zero npm dependencies. 100% local. Never writes non-JSON-RPC output to stdout.
+ * Local image renderer isolated in mcp/package.json. 100% local. Never writes non-JSON-RPC output to stdout.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -40,6 +40,8 @@ import { exportInteractiveHtml, exportSessionJson, estimateExportSize } from '..
 import { addRegion, isFrameAwaitingReview, moveStepTo, removeStep, updateStep } from '../packages/core/model.js';
 import { bytesToDataUrl, dataUrlToBytes, isVersionedBundle, sanitizeImportedSession } from '../packages/core/storage.js';
 import { advanceProject } from '../packages/core/project-versions.js';
+import { prepareExportFrames } from '../packages/core/export-safety.js';
+import { renderRedactedFrame } from './raster.mjs';
 
 const SERVER_INFO = { name: 'clickdemo-mcp', version: '1.0.0' };
 const PROTOCOL_VERSION = '2024-11-05';
@@ -638,7 +640,9 @@ export async function handleToolCall(name, args = {}) {
       const idx = findStepIndex(session, args);
       const step = session.steps[idx];
       if (isFrameAwaitingReview(step)) throw new Error('This frame is awaiting desktop redaction review');
-      const url = frameDataUrlForStep(session, frames, idx);
+      const originalUrl = frameDataUrlForStep(session, frames, idx);
+      const safe = await prepareExportFrames({ ...session, steps: [step] }, { [step.id]: originalUrl }, { renderFrame: renderRedactedFrame });
+      const url = safe.frames[step.id];
       const meta = {
         index: idx + 1,
         id: step.id,
@@ -861,8 +865,8 @@ export async function handleToolCall(name, args = {}) {
     }
 
     case 'export_html': {
-      const { session, frames } = loadProject(args.projectPath);
-      checkExportFrames(session);
+      const project = loadProject(args.projectPath);
+      const { session, frames } = await prepareExportFrames(project.session, project.frames, { renderFrame: renderRedactedFrame });
       const html = exportInteractiveHtml(session, {
         frames,
         lang: args.lang === 'en' ? 'en' : 'zh',
@@ -881,8 +885,8 @@ export async function handleToolCall(name, args = {}) {
     }
 
     case 'export_remotion_assets': {
-      const { session, frames } = loadProject(args.projectPath);
-      checkExportFrames(session);
+      const project = loadProject(args.projectPath);
+      const { session, frames } = await prepareExportFrames(project.session, project.frames, { renderFrame: renderRedactedFrame });
       const outDir = resolvePath(args.outputDir);
       const framesDir = join(outDir, 'frames');
       mkdirSync(framesDir, { recursive: true });
