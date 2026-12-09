@@ -35,6 +35,10 @@ Deleting a demo removes its session row **and** every frame belonging to it, in 
 single transaction (`deleteSession` → `deleteFrames`). Nothing is written to disk
 outside the extension's own origin.
 
+## Exported metadata
+
+Public project JSON, agent scripts and HTML scrub visible text as well as desktop window/control names, selectors, and keystroke captions. Metadata URLs lose user credentials, query parameters and fragments; sensitive text in URL paths is redacted. Stable project/revision IDs and embedded media are preserved so project transfers remain editable. Private credential fields are replaced with a redaction marker.
+
 ## Network
 
 The extension makes zero network requests:

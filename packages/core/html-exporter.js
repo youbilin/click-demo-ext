@@ -16,6 +16,7 @@ import { hexToRgba, normalizeDirector, resolveAspectViewport, resolveBackdrop, r
 import { redactText } from './pii-redactor.js';
 import { MAX_STEPS } from './model.js';
 import { t, pluralS } from './i18n.js';
+import { redactMetadata } from './privacy-metadata.js';
 
 const ICON_SOUND_OFF = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3.5L11 15.5V4.5L6.5 8H3z"/><path d="m14.5 7.5 3 5m0-5-3 5"/></svg>';
 const ICON_SOUND_ON = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3.5L11 15.5V4.5L6.5 8H3z"/><path d="M14 7.2a4.2 4.2 0 0 1 0 5.6m2.3-7.9a7.4 7.4 0 0 1 0 10.2"/></svg>';
@@ -1547,13 +1548,13 @@ function chipLabel(step, index) {
  * @param {string} options.watermark    optional short string shown in the footer
  */
 export function exportInteractiveHtml(session, options = {}) {
-  const steps = (session.steps || []).slice(0, MAX_STEPS);
-  const safeSession = { ...session, steps };
+  const safeSession = redactMetadata({ ...session, steps: (session.steps || []).slice(0, MAX_STEPS) });
+  const steps = safeSession.steps;
   const lang = options.lang === 'zh' ? 'zh' : 'en';
   const mode = options.mode === 'embed' ? 'embed' : 'full';
   const theme = options.theme || 'auto';
   const effectiveStageStyle = options.stageStyle ?? session.stageStyle ?? 'framed';
-  const director = normalizeDirector(options.director || session.director, { stageStyle: effectiveStageStyle });
+  const director = normalizeDirector(redactMetadata(options.director || safeSession.director), { stageStyle: effectiveStageStyle });
   const bd = resolveBackdrop(director, mode === 'embed' ? 'bleed' : effectiveStageStyle);
   const curStyle = resolveCursorStyle(director);
   const hlStyle = resolveHighlightStyle(director);
@@ -1833,6 +1834,8 @@ ${items}
  * re-imports with its redacted screenshots intact.
  */
 export function redactProjectText(session) {
+  const { frames: embeddedFrames, ...metadata } = session;
+  session = redactMetadata(metadata);
   const dir = session.director ? normalizeDirector(session.director, { stageStyle: session.stageStyle }) : null;
   if (dir) {
     dir.backdrop.windowTitle = redactText(dir.backdrop.windowTitle || '');

@@ -1,4 +1,5 @@
 import { isFrameAwaitingReview } from './model.js';
+import { redactMetadata } from './privacy-metadata.js';
 
 export function exportFrameUrl(step, index, source) {
   const read = (key) => source instanceof Map ? source.get(key) : source?.[key];
@@ -11,7 +12,7 @@ export async function prepareExportFrames(session, source, options = {}) {
   if (session.steps.some(isFrameAwaitingReview)) {
     throw new Error('Review frames awaiting desktop OCR before exporting.');
   }
-  const safeSession = structuredClone(session);
+  const safeSession = redactMetadata(structuredClone(session));
   const frames = {};
   const stats = [];
   for (const [index, step] of safeSession.steps.entries()) {

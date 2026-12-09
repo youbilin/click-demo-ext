@@ -5,7 +5,7 @@ Requested scope: complete P0 and P1 fixes, push each verified step to GitHub, th
 | Step | Status | Validation |
 | --- | --- | --- |
 | P0: shared pixel redaction for every export and agent screenshot | Complete | 79 JS tests, repository checks, 32 browser checks |
-| P0: private project metadata | Pending | |
+| P0: private project metadata | Complete | 82 JS tests; repository checks; URLs, nested credentials and all public text sanitized |
 | P0: atomic capture, visible storage failures and recovery | Pending | |
 | P0: desktop CSP, command permissions and release packaging | Pending | |
 | P1: bounded image caches and long project performance | Pending | |

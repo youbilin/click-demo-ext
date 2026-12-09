@@ -12,6 +12,7 @@
 
 import { clamp, isFrameAwaitingReview, round } from './model.js';
 import { detectPiiMatches, redactText } from './pii-redactor.js';
+import { redactMetadata } from './privacy-metadata.js';
 
 export const DIRECTOR_SCHEMA_VERSION = 1;
 
@@ -486,6 +487,7 @@ export function resolveBackdrop(director, stageStyle = 'framed') {
  * semantic script that any LLM or Coding Agent can inspect and edit cleanly.
  */
 export function extractCompactScript(session) {
+  session = redactMetadata(session);
   const director = normalizeDirector(session?.director, { stageStyle: session?.stageStyle });
   return {
     title: redactText(session?.title || 'Untitled Demo'),
