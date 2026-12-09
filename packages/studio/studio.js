@@ -37,6 +37,7 @@ import { applyI18n, detectLang, pluralS, t } from '../core/i18n.js';
 import { applyRedactions, redactText, redactionCoverage } from '../core/pii-redactor.js';
 import {
   hexToRgba,
+  HIGHLIGHT_STYLES,
   normalizeDirector,
   resolveBackdrop,
   resolveCursorStyle,
@@ -65,6 +66,7 @@ import { createBlogViewController } from './blog-view.js';
 import { createDesktopSettingsModalController } from './desktop-modal.js';
 import { createDirectorModalController } from './director-modal.js';
 import { createTargetEditorController } from './target-editor.js';
+import { createCommandPalette } from './command-palette.js';
 import { setIconButtonContent } from './icons.js';
 
 /* ------------------------------- element map ------------------------------ */
@@ -237,6 +239,11 @@ const el = {
   welcomeExtension: $('welcome-extension'),
   welcomeDesktop: $('welcome-desktop'),
   themeBtn: $('theme-btn'),
+  cmdPaletteBtn: $('cmd-palette-btn'),
+  cmdPalette: $('cmd-palette'),
+  cmdInput: $('cmd-input'),
+  cmdList: $('cmd-list'),
+  cmdEmpty: $('cmd-empty'),
   viewSwitcher: $('view-switcher'),
   blogView: $('blog-view'),
   annPreviewSvg: $('ann-preview-svg'),
@@ -358,6 +365,107 @@ function setCleanPreview(enabled) {
 }
 
 el.cleanPreviewBtn?.addEventListener('click', () => setCleanPreview(!state.cleanPreview));
+
+async function applyHighlightStyleQuick(style) {
+  if (!state.session || !HIGHLIGHT_STYLES.includes(style)) return;
+  pushUndo();
+  const base = normalizeDirector(state.session.director, { stageStyle: state.session.stageStyle });
+  state.session = {
+    ...state.session,
+    director: normalizeDirector({
+      ...base,
+      highlight: { ...base.highlight, style },
+    }, { stageStyle: state.session.stageStyle }),
+  };
+  markDirty();
+  syncStageShell();
+  directorModalCtrl?.sync();
+  await renderStage();
+  await persistSession();
+  const nameKey = `hl${style[0].toUpperCase()}${style.slice(1)}`;
+  toast(tr('toastHighlightStyle', { style: tr(nameKey) || style }));
+}
+
+const hlKeywords = {
+  halo: 'dual halo ring highlight glow style 1 双层光环 高光',
+  brackets: 'brackets corner frame viewfinder style 2 四角取景框 高光',
+  lift: 'lift shadow elevation style 3 聚光抬升 高光',
+  outline: 'outline clean border style 4 极简描边 高光',
+  none: 'none ripple only style 5 仅点击涟漪 无框',
+};
+
+function buildStudioCommands() {
+  const cmds = [];
+  if (state.session) {
+    cmds.push(
+      { group: tr('cmdGroupPlayback'), title: tr('cmdPlayToggle'), shortcut: 'Space', keywords: 'play pause 播放 暂停', run: () => { if (state.playing) stopPlayback(); else startPlayback(); } },
+      { group: tr('cmdGroupPlayback'), title: tr('cmdNextStep'), shortcut: 'J', keywords: 'next step forward 下一步', run: () => goTo(state.index + 1) },
+      { group: tr('cmdGroupPlayback'), title: tr('cmdPrevStep'), shortcut: 'K', keywords: 'prev step back 上一步', run: () => goTo(state.index - 1) },
+      { group: tr('cmdGroupPlayback'), title: tr('btnAddKeyframe'), shortcut: 'O', keywords: 'overview keyframe beat 全景停顿 关键帧', run: () => insertOverviewKeyframe() },
+      { group: tr('cmdGroupPlayback'), title: tr('btnDuplicateStep'), shortcut: 'D', keywords: 'duplicate clone copy 复制步骤', run: () => duplicateCurrentStep() },
+    );
+
+    HIGHLIGHT_STYLES.forEach((st, i) => {
+      const nameKey = `hl${st[0].toUpperCase()}${st.slice(1)}`;
+      cmds.push({
+        group: tr('cmdGroupHighlight'),
+        title: `${tr(nameKey)} (${st})`,
+        shortcut: String(i + 1),
+        keywords: hlKeywords[st] || st,
+        run: () => applyHighlightStyleQuick(st),
+      });
+    });
+
+    cmds.push(
+      { group: tr('cmdGroupTools'), title: tr('toolSelect'), shortcut: 'V', keywords: 'select view inspect 查看 选择', run: () => setTool('select') },
+      { group: tr('cmdGroupTools'), title: tr('toolHotspot'), shortcut: 'T', keywords: 'target hotspot pin 改落点 目标框', run: () => setTool('hotspot') },
+      { group: tr('cmdGroupTools'), title: tr('toolRedact'), shortcut: 'B', keywords: 'redact blur pixelate mask 打码 脱敏', run: () => beginDraw(state.drawMode) },
+      { group: tr('cmdGroupTools'), title: tr('toolAnnRect'), shortcut: 'R', keywords: 'rect box annotation 方框 标注', run: () => setTool('ann-rect') },
+      { group: tr('cmdGroupTools'), title: tr('toolAnnArrow'), shortcut: 'A', keywords: 'arrow pointer annotation 箭头', run: () => setTool('ann-arrow') },
+      { group: tr('cmdGroupTools'), title: tr('toolAnnBadge'), shortcut: 'N', keywords: 'badge number step 序号', run: () => setTool('ann-badge') },
+      { group: tr('cmdGroupTools'), title: tr('toolAnnHighlight'), shortcut: 'H', keywords: 'highlighter marker 荧光笔', run: () => setTool('ann-highlight') },
+      { group: tr('cmdGroupTools'), title: tr('toolAnnText'), shortcut: 'X', keywords: 'text label note 文字', run: () => setTool('ann-text') },
+      { group: tr('cmdGroupTools'), title: tr('btnCleanPreview'), shortcut: 'P', keywords: 'clean preview hide handles 纯净预览', run: () => setCleanPreview(!state.cleanPreview) },
+    );
+
+    cmds.push(
+      { group: tr('cmdGroupExport'), title: tr('btnExportHtml'), keywords: 'export html standalone 导出 html', run: () => exportHtml({ mode: 'full' }) },
+      { group: tr('cmdGroupExport'), title: tr('menuMp4'), keywords: 'export mp4 video webcodecs 导出视频', run: () => exportMp4() },
+      { group: tr('cmdGroupExport'), title: tr('menuGif'), keywords: 'export gif animation 导出动图', run: () => exportGif() },
+      { group: tr('cmdGroupExport'), title: tr('viewDemo'), keywords: 'demo editor view 交互演示视图', run: () => setViewMode('demo') },
+      { group: tr('cmdGroupExport'), title: tr('viewBlog'), keywords: 'blog article markdown 博客视图', run: () => setViewMode('blog') },
+      { group: tr('cmdGroupExport'), title: tr('btnAiDirector'), keywords: 'ai director mcp script 导演', run: () => directorModalCtrl?.openModal() },
+    );
+
+    (state.session.steps || []).forEach((s, idx) => {
+      cmds.push({
+        group: tr('cmdGroupJump'),
+        title: `${idx + 1}. ${redactText(s.label || `Step ${idx + 1}`)}`,
+        keywords: `step ${idx + 1} ${s.kind || ''} 步骤`,
+        run: () => {
+          if (state.viewMode !== 'demo') setViewMode('demo');
+          void goTo(idx);
+        },
+      });
+    });
+  }
+
+  cmds.push(
+    { group: tr('cmdGroupExport'), title: tr('cmdSwitchTheme'), keywords: 'theme dark light system 主题 深色 浅色', run: () => el.themeBtn?.click() },
+    { group: tr('cmdGroupExport'), title: tr('cmdToggleDrawer'), keywords: 'drawer sidebar demos project 演示库', run: () => setDrawerOpen(!state.drawerOpen) },
+  );
+  return cmds;
+}
+
+const cmdPaletteCtrl = createCommandPalette({
+  overlay: el.cmdPalette,
+  input: el.cmdInput,
+  list: el.cmdList,
+  emptyEl: el.cmdEmpty,
+  getCommands: buildStudioCommands,
+});
+
+el.cmdPaletteBtn?.addEventListener('click', () => cmdPaletteCtrl.open());
 
 function applyStudioTheme(mode = state.theme) {
   const valid = mode === 'light' || mode === 'dark' ? mode : 'system';
@@ -2362,6 +2470,11 @@ document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]')) return;
   if ((event.ctrlKey || event.metaKey) && !event.altKey) {
     const key = event.key.toLowerCase();
+    if (key === 'k') {
+      event.preventDefault();
+      cmdPaletteCtrl.toggle();
+      return;
+    }
     if (key === 'z' && !event.shiftKey) {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       event.preventDefault();
@@ -2375,14 +2488,25 @@ document.addEventListener('keydown', (event) => {
       return;
     }
   }
+  if (cmdPaletteCtrl.isOpen()) return;
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) return;
   if (!state.session) return;
-  if (event.key === 'ArrowRight') {
+  if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
+    event.preventDefault();
+    cmdPaletteCtrl.open();
+  } else if (event.key === 'ArrowRight' || event.key === 'j' || event.key === 'J') {
     event.preventDefault();
     goTo(state.index + 1);
-  } else if (event.key === 'ArrowLeft') {
+  } else if (event.key === 'ArrowLeft' || event.key === 'k' || event.key === 'K') {
     event.preventDefault();
     goTo(state.index - 1);
+  } else if (event.key >= '1' && event.key <= '5' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const st = HIGHLIGHT_STYLES[Number(event.key) - 1];
+    if (st) void applyHighlightStyleQuick(st);
+  } else if (event.key === 'o' || event.key === 'O') {
+    void insertOverviewKeyframe();
+  } else if (event.key === 'd' || event.key === 'D') {
+    void duplicateCurrentStep();
   } else if (event.key === ' ') {
     event.preventDefault();
     if (state.playing) stopPlayback();

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeExportPreset } from '../packages/core/export-presets.js';
+import { filterCommands } from '../packages/studio/command-palette.js';
 
 import {
   addAnnotation,
@@ -2234,4 +2235,17 @@ test('insertKeyframeStep supports overview and cursorless camera pan beats acros
 
   const html = exportInteractiveHtml(withPan, { guided: true, lang: 'en' });
   assert.ok(html.includes('"transition":"pan"'));
+});
+
+test('command palette filterCommands matches across title, group, keyword, and shortcut tokens', () => {
+  const sampleCmds = [
+    { group: 'Highlight Style', title: 'Corner Frame (brackets)', shortcut: '2', keywords: 'viewfinder 四角取景框' },
+    { group: 'Tools & Preview', title: 'Redact', shortcut: 'B', keywords: 'blur pixelate 打码' },
+    { group: 'Playback & Steps', title: 'Next step', shortcut: 'J', keywords: 'forward' },
+  ];
+  assert.equal(filterCommands(sampleCmds, '').length, 3);
+  assert.equal(filterCommands(sampleCmds, 'brackets').length, 1);
+  assert.equal(filterCommands(sampleCmds, 'highlight 2')[0].title, 'Corner Frame (brackets)');
+  assert.equal(filterCommands(sampleCmds, '打码 blur')[0].shortcut, 'B');
+  assert.equal(filterCommands(sampleCmds, 'nonexistent-xyz').length, 0);
 });
