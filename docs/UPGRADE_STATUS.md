@@ -12,7 +12,7 @@ Requested scope: complete P0 and P1 fixes, push each verified step to GitHub, th
 | P1: bounded image caches and long project performance | Complete | 92 JS tests; 33 browser checks including adjacent-step playback; source cache 96 MiB, preview canvas cache 64 MiB, 1920px previews and six-frame encoder backpressure; forty-step cap retained |
 | P1: audio preflight and explicit export warnings | Complete | 94 JS tests; 35 browser checks; damaged clips fail before video encoding, requested MP4 audio track verified, explicit silent exports supported, audio queue/cancellation bounded |
 | P1: production permissions and failure/long-project CI coverage | Complete | 94 JS tests; 35 browser checks; 7 actual shipped-manifest permission/restart/IndexedDB failure checks; native disk retry and physical monitor geometry at 150% scale; forty-step benchmark and CI coverage; Pages artifact visibility and collapsed-drawer test fixes |
-| Guided first use and workflow presets | Pending | |
+| Guided first use and workflow presets | Complete | 97 JS tests; 23 Rust tests; 38 browser checks; real desktop preset recording, OCR, undo and transfers; guide dismissal/reopening and content-preserving preset application |
 | Missing frame repair, retakes and continued recording | Pending | |
 | Project search, archive, backups and cleanup | Pending | |
 | Apple-inspired desktop, Studio and extension UI | Pending | |

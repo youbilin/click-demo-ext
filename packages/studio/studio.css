@@ -38,6 +38,22 @@
 
 * { box-sizing: border-box; }
 
+.welcome-workflows { margin-bottom: 28px; }
+.workflow-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.workflow-choice { padding: 16px; text-align: left; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); cursor: pointer; }
+.workflow-choice strong, .workflow-choice span { display: block; }
+.workflow-choice strong { font-size: 14px; margin-bottom: 6px; }
+.workflow-choice span { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.workflow-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.workflow-choice:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.workflow-default { font-size: 12px; }
+.welcome-guidance { display: flex; align-items: center; gap: 16px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.welcome-guidance p { flex: 1; color: var(--muted); }
+.guide-steps { padding-left: 24px; margin: 24px 0; }
+.guide-steps li { padding-left: 8px; margin-bottom: 18px; }
+.guide-steps p { color: var(--muted); margin: 5px 0; }
+@media (max-width: 560px) { .workflow-choices { grid-template-columns: 1fr; } }
+
 html, body { height: 100%; margin: 0; }
 
 body {

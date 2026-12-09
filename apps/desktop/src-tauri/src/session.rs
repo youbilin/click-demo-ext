@@ -292,6 +292,20 @@ fn read_auto_redact_enabled(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
+fn apply_recording_style(session: &mut Value, settings: &Value) {
+    let preset = settings["workflowPreset"].as_str().unwrap_or("product");
+    if !["product", "tutorial", "article"].contains(&preset) { return; }
+    session["workflowPreset"] = json!(preset);
+    let style = &settings["workflowStyle"];
+    if let Some(motion) = style["motion"].as_str().filter(|v| ["smooth", "spring", "glide", "snap", "linear"].contains(v)) {
+        session["motion"] = json!(motion);
+    }
+    if let Some(stage) = style["stageStyle"].as_str().filter(|v| ["framed", "bleed"].contains(v)) {
+        session["stageStyle"] = json!(stage);
+    }
+    if style["director"].is_object() { session["director"] = style["director"].clone(); }
+}
+
 /// Appends a captured step to the latest persisted session under the workspace lock so
 /// background OCR updates on earlier steps are never overwritten by a stale in-memory copy.
 fn persist_appended_step(
@@ -1131,7 +1145,7 @@ impl RecordingController {
         if let Ok(mut pending) = self.pending_save.lock() { *pending = None; }
         if let Ok(mut error) = self.storage_error.lock() { error.clear(); }
         let session_id = make_id("session", 1);
-        let initial_session = json!({
+        let mut initial_session = json!({
             "id": session_id,
             "schema": 3,
             "title": target.default_title(),
@@ -1153,6 +1167,8 @@ impl RecordingController {
         let ignored_shortcuts = {
             let state = app.state::<AppState>();
             let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+            let settings = ws.get_settings()?;
+            apply_recording_style(&mut initial_session, &settings);
             ws.save_session(initial_session.clone())?;
             let cfg = ws.config();
             vec![cfg.record_shortcut, cfg.capture_result_shortcut]
@@ -1329,6 +1345,19 @@ impl RecordingController {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recording_preferences_apply_only_supported_styles() {
+        let mut session = serde_json::json!({ "motion": "smooth", "stageStyle": "framed", "steps": [] });
+        super::apply_recording_style(&mut session, &serde_json::json!({
+            "workflowPreset": "article", "workflowStyle": { "motion": "invalid", "stageStyle": "bleed", "director": { "aspectRatio": "auto" } }
+        }));
+        assert_eq!(session["workflowPreset"], "article");
+        assert_eq!(session["motion"], "smooth");
+        assert_eq!(session["stageStyle"], "bleed");
+        assert!(session["director"].is_object());
+        assert_eq!(session["steps"], serde_json::json!([]));
+    }
+
     use super::*;
 
     #[test]

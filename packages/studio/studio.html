@@ -168,6 +168,9 @@
             <circle cx="9" cy="9" r="5"/><path d="m13 13 4 4"/>
           </svg>
         </button>
+        <button id="guide-btn" class="icon-btn" type="button" data-open-guide data-i18n-title="guideTitle" data-i18n-aria="guideTitle" title="Getting started">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M8 7.5a2 2 0 0 1 4 .5c0 1.4-2 1.4-2 3M10 13.7v.1"/></svg>
+        </button>
         <button id="theme-btn" class="btn small icon-label-btn" type="button" data-i18n-title="themeToggleTitle" title="Switch theme">Auto</button>
         <button id="lang-btn" class="btn small" type="button" data-i18n="langToggle" data-i18n-title="langToggleTitle">中文</button>
       </div>
@@ -201,6 +204,11 @@
     <div class="main-surface">
       <div id="welcome" class="welcome" hidden>
         <div class="welcome-inner">
+          <div class="welcome-workflows">
+            <h3 data-i18n="workflowChoose">What are you making?</h3>
+            <div class="workflow-choices" data-workflow-choices role="group" data-i18n-aria="workflowChoose"></div>
+            <p class="muted workflow-default" data-workflow-current></p>
+          </div>
           <div id="welcome-extension">
             <h2 data-i18n="welcomeTitle">Record your first demo</h2>
             <ol>
@@ -247,6 +255,11 @@
           <p class="muted" data-i18n="welcomeNote">Nothing is uploaded. Sessions live in this browser's IndexedDB only.</p>
           <div class="welcome-actions">
             <button id="load-sample-btn" class="btn primary" type="button" data-i18n="btnLoadSample">Load interactive sample</button>
+            <button class="btn" type="button" data-open-guide data-i18n="guideTitle">Getting started</button>
+          </div>
+          <div id="welcome-guidance" class="welcome-guidance">
+            <p data-i18n="guideWelcome">Start with the sample, explore the timeline, then make your own recording.</p>
+            <button id="welcome-guide-dismiss" class="btn small" type="button" data-i18n="guideDismiss">Got it</button>
           </div>
         </div>
       </div>
@@ -850,6 +863,28 @@
       </div>
     </div>
   </div>
+
+  <dialog id="onboarding-dialog" class="workbench-dialog onboarding-dialog" aria-labelledby="guide-title">
+    <h2 id="guide-title" data-i18n="guideTitle">Getting started</h2>
+    <p class="muted" data-i18n="guideIntro">Turn a short workflow into a clear demo. Everything stays on your computer.</p>
+    <ol class="guide-steps">
+      <li><strong data-i18n="guideRecord">Record a short flow</strong><p data-i18n="guideRecordDesc">Capture a few useful clicks. Stop when the result is visible.</p></li>
+      <li><strong data-i18n="guideEdit">Make each step clear</strong><p data-i18n="guideEditDesc">Check screenshots, adjust the target, add a caption, and review private information.</p></li>
+      <li><strong data-i18n="guideShare">Choose how to share</strong><p data-i18n="guideShareDesc">Export an interactive HTML demo, a video, or a guide with screenshots.</p></li>
+    </ol>
+    <h3 data-i18n="workflowChoose">What are you making?</h3>
+    <div class="workflow-choices" data-workflow-choices role="group" data-i18n-aria="workflowChoose"></div>
+    <p class="muted workflow-default" data-workflow-current></p>
+    <button id="workflow-apply-btn" class="btn" type="button" data-i18n="workflowApply">Apply style to this demo</button>
+    <p class="muted" data-i18n="workflowPreserve">Your captions, annotations, audio and custom step timing stay intact.</p>
+    <div class="workbench-dialog-footer">
+      <div>
+        <button id="guide-record-btn" class="btn primary" type="button" data-i18n="btnNewRecording">New recording</button>
+        <button id="guide-sample-btn" class="btn" type="button" data-i18n="guideTrySample">Try the sample</button>
+      </div>
+      <button id="guide-close-btn" class="btn" type="button" autofocus data-i18n="guideDismiss">Got it</button>
+    </div>
+  </dialog>
 
   <dialog id="project-dialog" class="workbench-dialog" aria-labelledby="project-dialog-title">
     <h2 id="project-dialog-title"></h2>

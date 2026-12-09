@@ -88,7 +88,7 @@ test('mixed recordings retain original geometry, and serialized playback fits th
 
 test('brand presets transfer reusable settings and leave each project’s text and timeline intact', () => {
   const preset = makeExportPreset(' Brand ', {
-    stageStyle: 'bleed', theme: 'light', quality: 'high', formats: ['markdown', 'html', 'invalid'],
+    stageStyle: 'bleed', theme: 'light', quality: 'high', includeAudio: false, formats: ['markdown', 'html', 'invalid'],
     director: {
       backdrop: { windowTitle: 'Source text', preset: 'ocean' },
       caption: { textColor: '#10b981' },
@@ -100,6 +100,7 @@ test('brand presets transfer reusable settings and leave each project’s text a
   assert.doesNotMatch(serialized, /Private|Source text/);
   const [loaded] = normalizeExportPresets(JSON.parse(serialized));
   assert.deepEqual(loaded.formats, ['html', 'markdown']);
+  assert.equal(loaded.includeAudio, false);
   const applied = applyExportPreset(createSession({
     director: { intro: { enabled: true, title: 'This project' }, backdrop: { windowTitle: 'Destination' } },
   }), loaded);

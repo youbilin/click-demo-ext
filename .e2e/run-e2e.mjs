@@ -306,6 +306,30 @@ await studio.waitForFunction(() => document.querySelector('#step-counter')?.text
 await studio.locator('#play-btn').click();
 check('Studio playback reaches the adjacent preloaded step', true);
 
+const workflowBefore = await studio.evaluate(async (id) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session, session.session.id);
+await studio.locator('#guide-btn').click();
+await studio.locator('#onboarding-dialog [data-workflow="tutorial"]').click();
+await pollPage(studio, async () => (await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' })).settings.workflowPreset === 'tutorial');
+await studio.locator('#workflow-apply-btn').click();
+await studio.locator('#onboarding-dialog').waitFor({ state: 'hidden' });
+const workflowAfter = await studio.evaluate(async (id) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session, session.session.id);
+check('guided workflow changes presentation while retaining step content, audio and timing',
+  workflowAfter.workflowPreset === 'tutorial' && workflowAfter.director.pacing.preset === 'tutorial-calm'
+  && JSON.stringify(workflowAfter.steps) === JSON.stringify(workflowBefore.steps));
+await studio.locator('#undo-btn').click();
+await pollPage(studio, async ({ id, preset }) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session.workflowPreset === preset,
+  { id: session.session.id, preset: workflowBefore.workflowPreset });
+check('workflow application can be undone', true);
+await studio.locator('#guide-btn').click();
+await studio.locator('#onboarding-dialog [data-workflow="product"]').click();
+await pollPage(studio, async () => (await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' })).settings.workflowPreset === 'product');
+await studio.locator('#guide-close-btn').click();
+await studio.reload({ waitUntil: 'load' });
+await studio.locator('#guide-btn').click();
+check('dismissed guide reopens with the saved recording workflow',
+  await studio.locator('#onboarding-dialog [data-workflow="product"]').getAttribute('aria-pressed') === 'true');
+await studio.locator('#guide-close-btn').click();
+
 const autosave = await studio.evaluate(async (id) => {
   const send = chrome.runtime.sendMessage.bind(chrome.runtime);
   const title = document.querySelector('#demo-title');

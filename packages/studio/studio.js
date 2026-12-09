@@ -62,6 +62,8 @@ import { createProjectController } from './projects.js';
 import { createDeliverablesController } from './deliverables.js';
 import { dataUrlToBytes } from '../core/storage.js';
 import { applyExportPreset } from '../core/export-presets.js';
+import { applyWorkflowPreset, getWorkflowPreset } from '../core/workflow-presets.js';
+import { createOnboardingController } from './onboarding.js';
 import { zipParts } from '../core/zip.js';
 import { GifEncoder, GIF_PRESETS } from '../core/gif-encoder.js';
 import { getPlatformAdapter } from './adapter.js';
@@ -565,6 +567,7 @@ function applyStudioLang(lang) {
   }
   setTool(state.tool, state.drawMode);
   updateTransport();
+  onboardingCtrl?.render();
 }
 
 el.langBtn?.addEventListener('click', async () => {
@@ -810,6 +813,12 @@ async function selectSession(id) {
   setDrawerOpen(false);
   if (el.exportMotion) el.exportMotion.value = state.session.motion || 'smooth';
   if (el.exportStageStyle) el.exportStageStyle.value = state.session.stageStyle || 'framed';
+  if (state.session.workflowPreset) {
+    syncPresetExportControls(getWorkflowPreset(state.session.workflowPreset));
+    el.exportMotion.value = state.session.motion;
+    el.exportStageStyle.value = state.session.stageStyle;
+  }
+  onboardingCtrl?.render();
   syncStageShell();
   directorModalCtrl?.sync();
   renderEditor();
@@ -3449,6 +3458,42 @@ const blogViewCtrl = createBlogViewController({
   toast,
 });
 
+function syncPresetExportControls(preset) {
+  el.exportMotion.value = preset.motion;
+  el.exportStageStyle.value = preset.stageStyle;
+  el.exportPreset.value = preset.quality;
+  el.exportTheme.value = preset.theme;
+  el.exportLabels.checked = preset.showLabels;
+  el.exportAutoplay.checked = preset.autoplay;
+  if (el.exportGuided) el.exportGuided.checked = preset.guided === true;
+  el.exportHideFooter.checked = preset.hideFooter;
+  el.exportVerify.checked = preset.verify;
+  if (el.exportAudio) el.exportAudio.checked = preset.includeAudio !== false;
+  state.blogCropMode = preset.crop;
+}
+
+async function applyStudioPreset(preset, { workflow = false } = {}) {
+  if (!state.session) return;
+  pushUndo();
+  state.session = workflow ? applyWorkflowPreset(state.session, preset.id) : applyExportPreset(state.session, preset);
+  syncPresetExportControls(preset);
+  markDirty();
+  syncStageShell();
+  directorModalCtrl?.sync();
+  renderTimeline();
+  renderInspector();
+  await renderStage();
+  if (state.viewMode === 'blog') await blogViewCtrl.render();
+  if (!(await persistSession())) throw new Error(tr('projectUnsaved'));
+}
+
+const onboardingCtrl = createOnboardingController({
+  api, tr, toast, hasProject: () => Boolean(state.session),
+  applyPreset: (preset) => applyStudioPreset(preset, { workflow: true }),
+  startRecording: () => startStudioRecording(),
+  loadSample: () => createSampleDemo(),
+});
+
 const deliverables = createDeliverablesController({
   api, tr, toast, download, runBatch: exportBatch,
   readExportSettings: () => ({
@@ -3459,28 +3504,7 @@ const deliverables = createDeliverablesController({
     verify: el.exportVerify?.checked,
     crop: state.blogCropMode,
   }),
-  async applyPreset(preset) {
-    if (!state.session) return;
-    pushUndo();
-    state.session = applyExportPreset(state.session, preset);
-    el.exportMotion.value = preset.motion;
-    el.exportStageStyle.value = preset.stageStyle;
-    el.exportPreset.value = preset.quality;
-    el.exportTheme.value = preset.theme;
-    el.exportLabels.checked = preset.showLabels;
-    el.exportAutoplay.checked = preset.autoplay;
-    if (el.exportGuided) el.exportGuided.checked = preset.guided === true;
-    el.exportHideFooter.checked = preset.hideFooter;
-    el.exportVerify.checked = preset.verify;
-    state.blogCropMode = preset.crop;
-    markDirty();
-    syncStageShell();
-    renderTimeline();
-    renderInspector();
-    await renderStage();
-    if (state.viewMode === 'blog') await blogViewCtrl.render();
-    if (!(await persistSession())) throw new Error(tr('projectUnsaved'));
-  },
+  applyPreset: applyStudioPreset,
 });
 
 el.exportMenu?.addEventListener('click', (event) => {
@@ -3724,8 +3748,9 @@ el.loadSample?.addEventListener('click', () => createSampleDemo());
 
 el.refresh?.addEventListener('click', loadSessionList);
 
-el.newDemo?.addEventListener('click', async () => {
-  const res = await getPlatformAdapter().startNewRecording({ mode: state.recordMode || 'window' });
+async function startStudioRecording(options = {}) {
+  if (state.session && (!(await persistSession()) || state.dirty)) return;
+  const res = await getPlatformAdapter().startNewRecording({ mode: state.recordMode || 'window', ...options });
   if (!res?.ok) {
     const duration = res?.status === 'needs_gesture' ? 5600 : 5200;
     const kind = res?.status === 'unsupported' ? 'error' : 'ok';
@@ -3733,7 +3758,10 @@ el.newDemo?.addEventListener('click', async () => {
     return;
   }
   if (res.message) toast(res.message);
-});
+  return res;
+}
+
+el.newDemo?.addEventListener('click', () => startStudioRecording());
 
 el.recordModeSelect?.addEventListener('change', async () => {
   const next = ['window', 'region', 'display'].includes(el.recordModeSelect.value)
@@ -3850,7 +3878,7 @@ async function boot() {
         state.recordMode = mode;
         if (el.recordModeSelect) el.recordModeSelect.value = mode;
         api.send('SET_SETTINGS', { patch: { recordMode: mode } }).catch(() => {});
-        const res = await adapter.startNewRecording({ mode });
+        const res = await startStudioRecording({ mode });
         if (!res?.ok && res?.message) toast(res.message, 'error', 4200);
       });
     });
@@ -3956,6 +3984,7 @@ async function boot() {
       toast(tr('toastShortcutConflict', { list: ping.shortcutWarnings.join(' · ') }), 'error', 6500);
     }
     const settingsRes = await api.send('GET_SETTINGS');
+    await onboardingCtrl.initialize(settingsRes?.settings || {});
     if (settingsRes?.ok && settingsRes.settings?.lang) {
       applyStudioLang(settingsRes.settings.lang);
     }

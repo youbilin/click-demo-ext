@@ -14,6 +14,7 @@ export const SESSION_SCHEMA_VERSION = 3;
 
 /** Hard cap that keeps exported single-file HTML inside a sane size budget. */
 export const MAX_STEPS = 40;
+export const WORKFLOW_PRESET_IDS = ['product', 'tutorial', 'article'];
 
 export function projectKey(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : null;
@@ -319,6 +320,7 @@ export function createSession(input = {}) {
     motion: typeof input.motion === 'string' && input.motion ? input.motion.slice(0, 24) : 'smooth',
     stageStyle: input.stageStyle === 'bleed' ? 'bleed' : 'framed',
     director: input.director && typeof input.director === 'object' ? JSON.parse(JSON.stringify(input.director)) : null,
+    workflowPreset: WORKFLOW_PRESET_IDS.includes(input.workflowPreset) ? input.workflowPreset : null,
     projectId: projectKey(input.projectId) || projectKey(id),
     revisionId: projectKey(input.revisionId),
     ancestors: Array.isArray(input.ancestors) ? [...new Set(input.ancestors.map(projectKey).filter(Boolean))].slice(-2048) : [],

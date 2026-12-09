@@ -25,6 +25,7 @@ export function makeExportPreset(name, settings, id = createId('preset')) {
     showLabels: settings.showLabels !== false,
     hideFooter: settings.hideFooter === true,
     verify: settings.verify !== false,
+    includeAudio: settings.includeAudio !== false,
     formats: Array.isArray(settings.formats) ? BATCH_FORMATS.filter((format) => settings.formats.includes(format)) : [...BATCH_FORMATS],
     crop: option(settings.crop, ['full', 'focus', 'loupe'], 'full'),
   };

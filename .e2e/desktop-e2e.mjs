@@ -110,6 +110,10 @@ try {
     return targets.windows.find((window) => window.title === 'ClickVideo E2E Capture');
   });
   const { x, y, width, height, hwnd, pid } = captureWindow;
+  await studio.locator('#guide-btn').click();
+  await studio.locator('#onboarding-dialog [data-workflow="tutorial"]').click();
+  await waitFor('desktop recording preset', async () => (await invoke('workspace_get_settings')).settings.workflowPreset === 'tutorial');
+  await studio.locator('#guide-close-btn').click();
   const result = await invoke('desktop_confirm_capture_target', {
     target: { mode: 'window', hwnd, pid, title: 'ClickVideo E2E Capture', appName: 'Fixture', rect: { x, y, width, height } },
   });
@@ -129,6 +133,9 @@ try {
   const stopped = await invoke('desktop_stop_recording');
   assert.equal(stopped.snapshot?.stepCount, 1, JSON.stringify(stopped));
   const id = stopped.snapshot.sessionId;
+  const styled = (await invoke('workspace_get_session', { id })).session;
+  assert.equal(styled.workflowPreset, 'tutorial');
+  assert.equal(styled.director.pacing.preset, 'tutorial-calm');
   const step = await waitFor('desktop OCR', async () => {
     const current = (await invoke('workspace_get_session', { id })).session?.steps[0];
     return current?.ocrStatus !== 'pending' ? current : null;

@@ -18,6 +18,7 @@
  */
 
 import { addStep, createSession, guessTitle, MAX_STEPS, reconcileStepToFrame } from '../core/model.js';
+import { applyWorkflowPreset } from '../core/workflow-presets.js';
 import {
   commitProject,
   listProjectVersions,
@@ -138,6 +139,7 @@ const DEFAULT_SETTINGS = {
   defaultScale: 1.55,
   motion: 'smooth',
   embedAutoplay: false,
+  workflowPreset: 'product',
 };
 
 /* --------------------------------- state --------------------------------- */
@@ -225,13 +227,13 @@ async function startRecording(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return { ok: false, reason: 'missing_tab' };
 
-  const session = createSession({
+  const session = createSession(applyWorkflowPreset({
     title: guessTitle({ pageTitle: tab?.title, siteUrl: tab?.url }),
     siteUrl: tab?.url || '',
     motion: settings.motion || 'smooth',
     viewport: { width: tab?.width || 1280, height: tab?.height || 800 },
     recordingState: 'recording',
-  });
+  }, settings.workflowPreset));
   await saveSession(session);
   await setState({ recording: true, sessionId: session.id, stepCount: 0, tabId, startedAt: Date.now(), settings, storageError: '', pendingSave: false });
   volatilePendingSave = null;
