@@ -88,6 +88,7 @@ html, body {
 
 .hud-btn:hover { background: rgba(51, 65, 85, 0.95); }
 .hud-btn:active { transform: translateY(1px); }
+.hud-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .hud-btn.stop {
   background: #f43f5e;

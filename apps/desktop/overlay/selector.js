@@ -1,4 +1,6 @@
 const invoke = window.__TAURI__?.core?.invoke;
+const listen = window.__TAURI__?.event?.listen;
+const emit = window.__TAURI__?.event?.emit;
 
 const el = {
   backdrop: document.getElementById('backdrop'),
@@ -16,10 +18,13 @@ const el = {
 
 const params = new URLSearchParams(location.search);
 const initialMode = window.__CLICKVIDEO_INITIAL_MODE__ || params.get('mode');
+const ownMonitor = window.__CLICKVIDEO_MONITOR__ || null;
 let mode = ['window', 'region', 'display'].includes(initialMode) ? initialMode : 'window';
 let targets = {
-  virtualScreen: { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
-  monitors: [],
+  virtualScreen: ownMonitor
+    ? { x: ownMonitor.x, y: ownMonitor.y, width: ownMonitor.width, height: ownMonitor.height }
+    : { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
+  monitors: ownMonitor ? [ownMonitor] : [],
   windows: [],
 };
 let hoveredWindow = null;
@@ -27,15 +32,22 @@ let dragState = null;
 let selectedRegion = null;
 let submitting = false;
 
+function activeBounds() {
+  if (ownMonitor && ownMonitor.width > 0 && ownMonitor.height > 0) {
+    return ownMonitor;
+  }
+  return targets.virtualScreen;
+}
+
 function scaleMetrics() {
-  const vs = targets.virtualScreen;
+  const b = activeBounds();
   const cssW = Math.max(1, window.innerWidth);
   const cssH = Math.max(1, window.innerHeight);
   return {
-    originX: vs.x,
-    originY: vs.y,
-    scaleX: vs.width / cssW,
-    scaleY: vs.height / cssH,
+    originX: b.x,
+    originY: b.y,
+    scaleX: b.width / cssW,
+    scaleY: b.height / cssH,
   };
 }
 
@@ -58,6 +70,12 @@ function physRectToCss(rect) {
 }
 
 function positionToolbarOnPrimaryMonitor() {
+  if (ownMonitor) {
+    el.toolbar.hidden = !ownMonitor.isPrimary;
+    el.toolbar.style.left = `${Math.round(window.innerWidth / 2)}px`;
+    el.toolbar.style.top = '22px';
+    return;
+  }
   const primary = targets.monitors.find((m) => m.isPrimary) || targets.monitors[0];
   if (!primary) return;
   const css = physRectToCss(primary);
@@ -85,7 +103,8 @@ function setHighlight(physRect, badgeHtml = '') {
 
 function renderDisplayCards() {
   el.displayLayer.innerHTML = '';
-  for (const mon of targets.monitors) {
+  const mons = ownMonitor ? [ownMonitor] : targets.monitors;
+  for (const mon of mons) {
     const css = physRectToCss(mon);
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -194,7 +213,10 @@ async function confirmTarget(target) {
 
 el.toolbar.addEventListener('click', (event) => {
   const btn = event.target.closest('.mode-btn');
-  if (btn?.dataset.mode) setMode(btn.dataset.mode);
+  if (btn?.dataset.mode) {
+    setMode(btn.dataset.mode);
+    emit?.('clickdemo://selector-mode', { mode: btn.dataset.mode }).catch?.(() => {});
+  }
 });
 el.cancelBtn.addEventListener('click', () => cancelSelector());
 el.regionReset.addEventListener('click', () => {
@@ -319,6 +341,12 @@ async function boot() {
   }
   positionToolbarOnPrimaryMonitor();
   setMode(mode);
+  listen?.('clickdemo://selector-mode', (event) => {
+    const next = event?.payload?.mode;
+    if (['window', 'region', 'display'].includes(next) && next !== mode) {
+      setMode(next);
+    }
+  });
 }
 
 boot();

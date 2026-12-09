@@ -1,6 +1,6 @@
 {
   "identifier": "default",
   "description": "Default capability for ClickVideo windows (main Studio, selector overlay, recording HUD)",
-  "windows": ["main", "selector", "hud"],
+  "windows": ["main", "selector", "selector-*", "hud"],
   "permissions": ["core:default"]
 }

@@ -393,6 +393,14 @@ fn desktop_capture_result_step(state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command]
+fn desktop_undo_last_step(state: State<'_, AppState>) -> Value {
+    match state.recording.undo_last_step() {
+        Ok(()) => json!({ "ok": true }),
+        Err(err) => json!({ "ok": false, "message": err }),
+    }
+}
+
+#[tauri::command]
 fn desktop_start_hud_drag(window: WebviewWindow) -> Value {
     match window.start_dragging() {
         Ok(()) => json!({ "ok": true }),
@@ -739,6 +747,7 @@ pub fn run() {
             desktop_pause_recording,
             desktop_resume_recording,
             desktop_capture_result_step,
+            desktop_undo_last_step,
             desktop_start_hud_drag,
             desktop_get_recording_status,
             desktop_quit_app,

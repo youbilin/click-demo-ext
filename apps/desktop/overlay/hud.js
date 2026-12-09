@@ -6,6 +6,7 @@ const el = {
   dragGrip: document.getElementById('drag-grip'),
   stepBadge: document.getElementById('step-badge'),
   snapBtn: document.getElementById('snap-btn'),
+  undoBtn: document.getElementById('undo-btn'),
   pauseBtn: document.getElementById('pause-btn'),
   stopBtn: document.getElementById('stop-btn'),
 };
@@ -18,6 +19,7 @@ function render() {
   el.stepBadge.textContent = `${stepCount} 步`;
   el.capsule.classList.toggle('is-paused', paused);
   el.pauseBtn.textContent = paused ? '▶ 继续' : '⏸ 暂停';
+  if (el.undoBtn) el.undoBtn.disabled = stepCount <= 0;
 }
 
 function flashCapture() {
@@ -33,6 +35,11 @@ el.dragGrip.addEventListener('mousedown', (event) => {
 
 el.snapBtn.addEventListener('click', () => {
   invoke?.('desktop_capture_result_step').catch(() => {});
+});
+
+el.undoBtn?.addEventListener('click', () => {
+  if (stepCount <= 0) return;
+  invoke?.('desktop_undo_last_step').catch(() => {});
 });
 
 el.pauseBtn.addEventListener('click', async () => {

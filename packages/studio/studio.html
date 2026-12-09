@@ -19,7 +19,14 @@
       <button id="desktop-settings-btn" class="btn small" type="button" hidden data-i18n="btnDesktopSettings">Workspace</button>
       <button id="theme-btn" class="btn small" type="button" data-i18n-title="themeToggleTitle" title="Switch theme">☀/☾ Auto</button>
       <button id="lang-btn" class="btn small" type="button" data-i18n="langToggle" data-i18n-title="langToggleTitle">中文</button>
-      <button id="new-demo-btn" class="btn" type="button" data-i18n="btnNewRecording">New recording</button>
+      <div class="record-split">
+        <button id="new-demo-btn" class="btn" type="button" data-i18n="btnNewRecording">New recording</button>
+        <select id="record-mode-select" class="mode-select-compact" hidden aria-label="Recording mode">
+          <option value="window" data-i18n="modeOptWindow">🪟 Window</option>
+          <option value="region" data-i18n="modeOptRegion">✂️ Region</option>
+          <option value="display" data-i18n="modeOptDisplay">🖥️ Display</option>
+        </select>
+      </div>
       <button id="import-btn" class="btn" type="button" data-i18n="btnImportJson">Import JSON</button>
       <input id="import-input" type="file" accept="application/json,.json" hidden />
       <span id="storage-pill" class="pill"></span>

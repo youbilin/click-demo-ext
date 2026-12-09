@@ -1287,3 +1287,21 @@ kbd {
   background: #fff1f2;
   border-color: #fda4af;
 }
+
+.record-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mode-select-compact {
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--fg);
+  border-radius: 9px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mode-select-compact:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

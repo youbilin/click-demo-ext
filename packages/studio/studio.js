@@ -75,6 +75,7 @@ const el = {
   langBtn: $('lang-btn'),
   refresh: $('refresh-btn'),
   newDemo: $('new-demo-btn'),
+  recordModeSelect: $('record-mode-select'),
   importBtn: $('import-btn'),
   importInput: $('import-input'),
   undoBtn: $('undo-btn'),
@@ -221,6 +222,7 @@ const state = {
   index: 0,
   lang: detectLang(),
   theme: 'system', // 'system' | 'light' | 'dark'
+  recordMode: 'window', // 'window' | 'region' | 'display'
   viewMode: 'demo', // 'demo' | 'blog'
   lastUsage: null,
   playing: false,
@@ -2833,14 +2835,22 @@ el.loadSample?.addEventListener('click', () => createSampleDemo());
 el.refresh?.addEventListener('click', loadSessionList);
 
 el.newDemo?.addEventListener('click', async () => {
-  const res = await getPlatformAdapter().startNewRecording();
+  const res = await getPlatformAdapter().startNewRecording({ mode: state.recordMode || 'window' });
   if (!res?.ok) {
     const duration = res?.status === 'needs_gesture' ? 5600 : 5200;
     const kind = res?.status === 'unsupported' ? 'error' : 'ok';
     toast(res?.message || 'Could not start recording.', kind, duration);
     return;
   }
-  toast(res.message || 'Recording started.');
+  if (res.message) toast(res.message);
+});
+
+el.recordModeSelect?.addEventListener('change', async () => {
+  const next = ['window', 'region', 'display'].includes(el.recordModeSelect.value)
+    ? el.recordModeSelect.value
+    : 'window';
+  state.recordMode = next;
+  await api.send('SET_SETTINGS', { patch: { recordMode: next } });
 });
 
 el.deleteBtn?.addEventListener('click', async () => {
@@ -3007,11 +3017,15 @@ async function boot() {
       el.newDemo.classList.add('record-btn');
       el.newDemo.setAttribute('data-i18n', 'btnRecordDesktop');
     }
+    if (el.recordModeSelect) el.recordModeSelect.hidden = false;
     if (el.welcomeExtension) el.welcomeExtension.hidden = true;
     if (el.welcomeDesktop) el.welcomeDesktop.hidden = false;
     document.querySelectorAll('[data-record-mode]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const mode = btn.getAttribute('data-record-mode') || 'window';
+        state.recordMode = mode;
+        if (el.recordModeSelect) el.recordModeSelect.value = mode;
+        api.send('SET_SETTINGS', { patch: { recordMode: mode } }).catch(() => {});
         const res = await adapter.startNewRecording({ mode });
         if (!res?.ok && res?.message) toast(res.message, 'error', 4200);
       });
@@ -3092,6 +3106,10 @@ async function boot() {
     }
     if (settingsRes?.ok && settingsRes.settings?.theme) {
       applyStudioTheme(settingsRes.settings.theme);
+    }
+    if (settingsRes?.ok && ['window', 'region', 'display'].includes(settingsRes.settings?.recordMode)) {
+      state.recordMode = settingsRes.settings.recordMode;
+      if (el.recordModeSelect) el.recordModeSelect.value = state.recordMode;
     }
   }
 

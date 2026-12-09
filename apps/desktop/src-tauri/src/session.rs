@@ -132,6 +132,7 @@ impl Default for RecordingSnapshot {
 enum WorkerMsg {
     Input(RawInputEvent),
     CaptureResult,
+    UndoLast,
     Stop,
 }
 
@@ -150,6 +151,29 @@ struct LastClick {
     y: i32,
     timestamp_ms: u64,
     step_index: usize,
+    fingerprint: u64,
+}
+
+/// Fast 64-bit sampled frame fingerprint used to skip duplicate rapid clicks on unchanged frames.
+pub fn frame_fingerprint(rgba: &[u8], width: u32, height: u32) -> u64 {
+    let total_px = (width as usize).saturating_mul(height as usize);
+    if total_px == 0 || rgba.len() < total_px * 4 {
+        return 0;
+    }
+    let step = (total_px / 256).max(1);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut idx = 0usize;
+    while idx < total_px {
+        let base = idx * 4;
+        // Quantize to upper 5 bits per channel to tolerate sub-pixel cursor/antialiasing noise.
+        let q = (((rgba[base] >> 3) as u64) << 10)
+            | (((rgba[base + 1] >> 3) as u64) << 5)
+            | ((rgba[base + 2] >> 3) as u64);
+        hash ^= q;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        idx += step;
+    }
+    hash
 }
 
 pub struct RecordingController {
@@ -338,6 +362,40 @@ fn persist_double_click_merge(
     }
 }
 
+fn persist_undo_last_step(
+    app: &AppHandle,
+    session_id: &str,
+    fallback_session: &mut Value,
+) -> Option<usize> {
+    let state = app.state::<AppState>();
+    let Ok(ws) = state.workspace.lock() else {
+        return None;
+    };
+    let mut latest = ws
+        .get_session(session_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| fallback_session.clone());
+    let popped = latest
+        .get_mut("steps")
+        .and_then(Value::as_array_mut)
+        .and_then(|steps| steps.pop().map(|removed| (removed, steps.len())));
+    let Some((removed_step, new_count)) = popped else {
+        return None;
+    };
+    if let Some(step_id) = removed_step.get("id").and_then(Value::as_str) {
+        let frame_id = removed_step
+            .get("frameId")
+            .and_then(Value::as_str)
+            .unwrap_or(step_id);
+        let _ = ws.delete_frame(frame_id, Some(session_id), Some(step_id));
+    }
+    latest["updatedAt"] = json!(now_millis());
+    let _ = ws.save_session(latest.clone());
+    *fallback_session = latest;
+    Some(new_count)
+}
+
 fn is_double_click(prev: &LastClick, x: i32, y: i32, ts: u64) -> bool {
     ts.saturating_sub(prev.timestamp_ms) <= DOUBLE_CLICK_MS
         && (x - prev.x).abs() <= DOUBLE_CLICK_RADIUS_PX
@@ -359,6 +417,21 @@ fn run_capture_worker(
     while let Ok(msg) = rx.recv() {
         match msg {
             WorkerMsg::Stop => break,
+            WorkerMsg::UndoLast => {
+                if let Some(new_count) = persist_undo_last_step(&app, &session_id, &mut session) {
+                    step_count_atomic.store(new_count, Ordering::SeqCst);
+                    last_click = None;
+                    let _ = app.emit(
+                        "clickdemo://step-captured",
+                        json!({
+                            "sessionId": session_id,
+                            "stepCount": new_count,
+                            "maxSteps": MAX_STEPS,
+                            "undone": true,
+                        }),
+                    );
+                }
+            }
             WorkerMsg::CaptureResult => {
                 if step_count_atomic.load(Ordering::SeqCst) >= MAX_STEPS {
                     continue;
@@ -542,6 +615,18 @@ fn run_capture_worker(
                         else {
                             continue;
                         };
+                        let fp = frame_fingerprint(&rgba, out_w, out_h);
+
+                        // Skip near-identical accidental rapid clicks on an unchanged screen.
+                        if let Some(ref prev) = last_click {
+                            if timestamp_ms.saturating_sub(prev.timestamp_ms) <= 450
+                                && (x - prev.x).abs() <= 14
+                                && (y - prev.y).abs() <= 14
+                                && prev.fingerprint == fp
+                            {
+                                continue;
+                            }
+                        }
 
                         // Query Windows UI Automation on dedicated STA thread (80ms timeout fallback).
                         let uia_info = query_element_at_point(x, y);
@@ -699,6 +784,7 @@ fn run_capture_worker(
                                     y,
                                     timestamp_ms,
                                     step_index,
+                                    fingerprint: fp,
                                 });
                             } else {
                                 last_click = None;
@@ -1132,6 +1218,16 @@ impl RecordingController {
             .map_err(|e| format!("Failed to queue manual capture: {e}"))
     }
 
+    pub fn undo_last_step(&self) -> Result<(), String> {
+        let guard = self.active.lock().map_err(|e| e.to_string())?;
+        let Some(act) = guard.as_ref() else {
+            return Err("No active recording".to_string());
+        };
+        act.worker_tx
+            .try_send(WorkerMsg::UndoLast)
+            .map_err(|e| format!("Failed to queue undo: {e}"))
+    }
+
     pub fn stop_recording(&self, app: &AppHandle) -> RecordingSnapshot {
         let taken = self
             .active
@@ -1189,5 +1285,24 @@ impl RecordingController {
             }),
         );
         snap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_fingerprint_matches_identical_frames_and_differs_on_ui_change() {
+        let mut a = vec![24u8; 64 * 64 * 4];
+        let b = a.clone();
+        assert_eq!(frame_fingerprint(&a, 64, 64), frame_fingerprint(&b, 64, 64));
+        // Simulate a popup/button change across a visible block.
+        for i in (0..64 * 16 * 4).step_by(4) {
+            a[i] = 240;
+            a[i + 1] = 240;
+            a[i + 2] = 240;
+        }
+        assert_ne!(frame_fingerprint(&a, 64, 64), frame_fingerprint(&b, 64, 64));
     }
 }
