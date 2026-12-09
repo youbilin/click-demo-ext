@@ -13,6 +13,7 @@
 import { sampleTimelineState, sceneAtTime } from './motion-engine.js';
 import { hexToRgba, normalizeDirector, resolveBackdrop, resolveCursorStyle, resolveHighlightStyle } from './director.js';
 import { drawStepAnnotations, drawKeystrokeBadge } from './blog-exporter.js';
+import { drainEncoderQueue } from './preview-cache.js';
 
 const TIMESCALE = 1_000_000; // microseconds, matches WebCodecs timestamps
 
@@ -536,7 +537,8 @@ export async function renderMp4(timeline, options = {}) {
         frame.close();
       }
 
-      if (encoder.encodeQueueSize > 6 || f % 8 === 0) {
+      await drainEncoderQueue(encoder);
+      if (f % 8 === 0) {
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       options.onProgress?.((f + 1) / totalFrames * 0.9);

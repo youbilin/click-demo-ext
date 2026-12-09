@@ -72,6 +72,7 @@ import { createDirectorModalController } from './director-modal.js';
 import { createTargetEditorController } from './target-editor.js';
 import { createCommandPalette } from './command-palette.js';
 import { setIconButtonContent } from './icons.js';
+import { PreviewCache, previewDimensions } from '../core/preview-cache.js';
 
 /* ------------------------------- element map ------------------------------ */
 
@@ -285,8 +286,8 @@ const state = {
   sessions: [],
   session: null,
   frames: {},
-  images: new Map(), // stepId -> HTMLImageElement
-  redactedCache: new Map(), // stepId -> {key, canvas}
+  images: new PreviewCache({ measure: (img) => img.naturalWidth * img.naturalHeight * 4 }),
+  redactedCache: new PreviewCache({ maxBytes: 64 * 1024 * 1024, measure: ({ canvas }) => canvas.width * canvas.height * 4 }),
   index: 0,
   lang: detectLang(),
   theme: 'system', // 'system' | 'light' | 'dark'
@@ -663,6 +664,7 @@ async function imageForStep(step) {
   if (!url) return null;
   try {
     const img = await loadImage(url);
+    if (state.frames[step.id] !== url) return null;
     state.images.set(step.id, img);
     return img;
   } catch {
@@ -686,12 +688,15 @@ function regionsKey(step) {
  * Cached per (step, regions) so scrubbing stays smooth.
  */
 async function redactedCanvasFor(step) {
-  const img = await imageForStep(step);
+  if (!step) return null;
+  const sourceUrl = state.frames[step.id];
   const key = regionsKey(step);
   const cached = state.redactedCache.get(step.id);
-  if (cached && cached.key === key) return cached.canvas;
-
-  const { width, height } = frameSize(step);
+  if (cached && cached.key === key && cached.sourceUrl === sourceUrl) return cached.canvas;
+  const img = await imageForStep(step);
+  if (state.frames[step.id] !== sourceUrl) return null;
+  const size = frameSize(step);
+  const { width, height } = previewDimensions(size.width, size.height);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -707,7 +712,7 @@ async function redactedCanvasFor(step) {
     ctx.putImageData(image, 0, 0);
   }
 
-  state.redactedCache.set(step.id, { key, canvas });
+  state.redactedCache.set(step.id, { key, canvas, sourceUrl });
   return canvas;
 }
 
@@ -845,6 +850,7 @@ async function applySnapshot(snap) {
   state.session = snap.session;
   state.frames = { ...snap.frames };
   state.index = clamp(snap.index, 0, Math.max(0, (snap.session.steps?.length || 1) - 1));
+  state.images.clear();
   state.redactedCache.clear();
   markDirty();
   // Re-save any frame restored by undo if it was deleted from IndexedDB.
@@ -1193,7 +1199,7 @@ function drawStage(step, camera, prevStep = null, fadeAlpha = 1) {
 
   const canvas = state.redactedCache.get(step.id)?.canvas;
   const img = state.images.get(step.id);
-  const prevCanvas = prevStep ? (state.redactedCache.get(prevStep.id)?.canvas || state.images.get(prevStep.id)) : null;
+  const prevCanvas = prevStep ? state.redactedCache.get(prevStep.id)?.canvas : null;
 
   const proj = projectStepForStage(step);
   const fit = stageFrameFit(step);
@@ -1210,7 +1216,7 @@ function drawStage(step, camera, prevStep = null, fadeAlpha = 1) {
   }
   stageCtx.globalAlpha = prevCanvas ? fadeAlpha : 1;
   if (canvas) stageCtx.drawImage(canvas, dx, dy, dw, dh);
-  else if (img) stageCtx.drawImage(img, dx, dy, dw, dh);
+  else if (img && !step.regions?.some((region) => !region.baked)) stageCtx.drawImage(img, dx, dy, dw, dh);
   if (Array.isArray(proj.annotations) && proj.annotations.length) {
     drawStepAnnotations(stageCtx, proj.annotations, width, height);
   }
@@ -2637,11 +2643,12 @@ async function startPlayback() {
   el.stage?.classList.add('is-playing');
   if (el.play) setIconButtonContent(el.play, 'pause', tr('btnPause'), 13);
 
-  // Pre-bake redacted canvases for every step so continuous 60fps playback never stutters.
-  for (const s of state.session.steps) {
-    await redactedCanvasFor(s);
-  }
-  if (!state.playing || !state.session) return;
+  const session = state.session;
+  const playbackId = ++playbackRevision;
+  const first = state.index >= session.steps.length - 1 ? 0 : state.index;
+  await redactedCanvasFor(session.steps[first]);
+  void redactedCanvasFor(session.steps[first + 1]).catch(() => {});
+  if (!state.playing || !state.session || playbackId !== playbackRevision) return;
 
   const timeline = buildTimeline(state.session, {
     stageStyle: state.session.stageStyle || el.exportStageStyle?.value || 'framed',
@@ -2656,12 +2663,13 @@ async function startPlayback() {
 
   const startIndex = state.index >= state.session.steps.length - 1 ? 0 : state.index;
   const startOffsetMs = timeline.scenes[startIndex]?.startMs || 0;
-  const wallStart = performance.now();
+  let wallStart = performance.now();
   let lastSceneIdx = -1;
   let lastRippleScene = -1;
 
-  const tick = (now) => {
-    if (!state.playing || !state.session) return;
+  const tick = async (now) => {
+    if (!state.playing || playbackId !== playbackRevision) return;
+    if (state.session !== session) { stopPlayback(); return; }
     const playheadMs = startOffsetMs + (now - wallStart);
     if (playheadMs >= timeline.totalMs) {
       const lastIdx = state.session.steps.length - 1;
@@ -2679,6 +2687,12 @@ async function startPlayback() {
       const proj = projectStepForStage(step);
       const prevStep = st.prevIndex >= 0 ? state.session.steps[st.prevIndex] : null;
       if (st.sceneIndex !== lastSceneIdx) {
+        const started = performance.now();
+        await redactedCanvasFor(step);
+        if (prevStep) await redactedCanvasFor(prevStep);
+        if (!state.playing || state.session !== session || playbackId !== playbackRevision) return;
+        wallStart += performance.now() - started;
+        void redactedCanvasFor(session.steps[st.sceneIndex + 1]).catch(() => {});
         lastSceneIdx = st.sceneIndex;
         state.index = st.sceneIndex;
         syncCanvasSize();
@@ -2717,7 +2731,9 @@ async function startPlayback() {
   state.animHandle = requestAnimationFrame(tick);
 }
 
+let playbackRevision = 0;
 function stopPlayback() {
+  playbackRevision++;
   state.playing = false;
   stopVoicePreview();
   el.stage?.classList.remove('is-playing');
@@ -3413,7 +3429,7 @@ const blogViewCtrl = createBlogViewController({
   },
   getRedactedCanvasFor: async (step) => {
     const cached = await redactedCanvasFor(step);
-    return cached?.canvas || (await imageForStep(step));
+    return cached || (await imageForStep(step));
   },
   checkStepExport,
   pushUndo,

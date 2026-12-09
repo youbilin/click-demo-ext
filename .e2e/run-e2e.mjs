@@ -300,6 +300,10 @@ await studio.reload({ waitUntil: 'load' });
 await studio.waitForTimeout(2800);
 const editorReady = await studio.evaluate(() => !document.getElementById('editor')?.hidden);
 check('studio opens the recorded session', editorReady);
+await studio.locator('#play-btn').click();
+await studio.waitForFunction(() => document.querySelector('#step-counter')?.textContent.startsWith('2 /'), { timeout: 10000 });
+await studio.locator('#play-btn').click();
+check('Studio playback reaches the adjacent preloaded step', true);
 
 const autosave = await studio.evaluate(async (id) => {
   const send = chrome.runtime.sendMessage.bind(chrome.runtime);
