@@ -50,7 +50,7 @@ export function createProjectController({ api, getCurrent, ensureSaved, onChange
     if (versions.some((row) => row.revisionId === session.revisionId)) return [];
     const { frames } = await withFrames(session);
     const version = session.revisionId ? session : advanceProject(session);
-    return [copyProjectFrames({ ...version, historyOf: session.id }, frames)];
+    return [copyProjectFrames({ ...version, historyOf: session.id }, frames, undefined, { allowMissing: true })];
   }
 
   async function saveCheckpoint(session) {
@@ -259,5 +259,5 @@ export function createProjectController({ api, getCurrent, ensureSaved, onChange
   bind('project-history-btn', showHistory);
   bind('project-append-btn', showAppend);
 
-  return { previewImport, saveCheckpoint, ensureVersion: () => ensureSaved({ versioned: true }) };
+  return { previewImport, saveCheckpoint, checkpointEntries: async (session) => checkpointEntry(session, await getVersions(session.id)), ensureVersion: () => ensureSaved({ versioned: true }) };
 }

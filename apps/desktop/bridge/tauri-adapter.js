@@ -127,11 +127,13 @@ export function createTauriStorageBackend({ invoke } = {}) {
     async framesForSession(sessionId) {
       const res = await call('workspace_get_session_frames', { id: sessionId });
       if (!res?.ok || !res.frames) return [];
+      const detail = await call('workspace_get_session', { id: sessionId });
+      const ids = new Map((detail?.session?.steps || []).map((step) => [step.id, step.frameId || step.id]));
       return Object.entries(res.frames).map(([stepId, dataUrl]) => {
         const mime = mimeFromDataUrl(dataUrl);
         const bytes = dataUrlToBytes(dataUrl);
         return {
-          id: stepId,
+          id: ids.get(stepId) || stepId,
           sessionId,
           stepId,
           mime,

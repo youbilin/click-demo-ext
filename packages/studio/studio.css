@@ -580,11 +580,18 @@ kbd {
 
 .stage-empty {
   position: absolute; inset: 0;
-  display: grid; place-items: center;
-  color: rgba(241, 243, 247, 0.5);
+  display: grid; place-items: center; align-content: center; gap: 16px;
+  z-index: 24;
+  color: var(--fg);
   font-size: 12.5px;
-  background: linear-gradient(160deg, #171920 0%, #101217 100%);
+  background: var(--panel-2);
 }
+
+.repair-row { display: grid; gap: 6px; width: 100%; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); text-align: left; cursor: pointer; margin-bottom: 8px; }
+.repair-row span { color: var(--muted); }
+.repair-row:hover { border-color: var(--accent); }
+.repair-row:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.repair-status { color: var(--danger); }
 
 /* --------------------- Spotlight & 5-Style Highlight Box ------------------ */
 

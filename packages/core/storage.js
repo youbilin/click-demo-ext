@@ -464,9 +464,14 @@ export async function loadFrame(frameId) {
 }
 
 export async function loadSessionFrames(sessionId) {
-  const frames = await getBackend().framesForSession(sessionId);
+  const [session, frames] = await Promise.all([loadSession(sessionId), getBackend().framesForSession(sessionId)]);
   const map = new Map();
-  for (const frame of frames) map.set(frame.stepId, { ...frame, dataUrl: bytesToDataUrl(frame.bytes, frame.mime) });
+  const byId = new Map(frames.map((frame) => [frame.id, frame]));
+  const legacy = new Map([...frames].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map((frame) => [frame.stepId, frame]));
+  for (const step of session?.steps || []) {
+    const frame = step.frameId ? byId.get(step.frameId) : step.captureStatus !== 'missing' ? legacy.get(step.id) : null;
+    if (frame) map.set(step.id, { ...frame, dataUrl: bytesToDataUrl(frame.bytes, frame.mime) });
+  }
   return map;
 }
 

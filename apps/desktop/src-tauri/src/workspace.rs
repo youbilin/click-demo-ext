@@ -752,10 +752,12 @@ impl WorkspaceStore {
                 for step in steps {
                     let step_id = step.get("id").and_then(Value::as_str).ok_or("Step missing id")?;
                     if let Some(data_url) = entry.frames.get(step_id) {
-                        if updating && self.get_frame_raw_bytes(&id, step_id)?.is_some() {
-                            return Err("A screenshot already uses this step ID.".into());
-                        }
-                        let frame = self.save_frame(&id, step_id, data_url, None)?;
+                        // Replacements get a fresh file. Until metadata commits, readers still
+                        // resolve the old file; failed writes and process crashes preserve it.
+                        let frame_stem = if updating && self.get_frame_raw_bytes(&id, step_id)?.is_some() {
+                            format!("frame_{:x}", SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos())
+                        } else { step_id.to_string() };
+                        let frame = self.save_frame(&id, &frame_stem, data_url, None)?;
                         if updating {
                             staged.push((id.clone(), frame.clone()));
                         }
@@ -887,7 +889,17 @@ impl WorkspaceStore {
                 format!("data:{mime};base64,{}", BASE64.encode(bytes)),
             );
         }
-        Ok(out)
+        let session = self.get_session(session_id)?.ok_or("Project metadata is missing")?;
+        let mut mapped = HashMap::new();
+        if let Some(steps) = session["steps"].as_array() {
+            for step in steps {
+                let Some(step_id) = step["id"].as_str() else { continue };
+                let frame_id = step["frameId"].as_str().unwrap_or(step_id);
+                if step["captureStatus"].as_str() == Some("missing") && step["frameId"].is_null() { continue; }
+                if let Some(image) = out.get(frame_id) { mapped.insert(step_id.to_string(), image.clone()); }
+            }
+        }
+        Ok(mapped)
     }
 
     /// Returns lightweight custom-protocol frame URLs (`http://clickvideo.localhost/frame/<sid>/<step>?v=<mtime>`)
@@ -928,7 +940,17 @@ impl WorkspaceStore {
                 format!("http://clickvideo.localhost/frame/{clean_sid}/{stem}?v={ver}"),
             );
         }
-        Ok(out)
+        let session = self.get_session(&clean_sid)?.ok_or("Project metadata is missing")?;
+        let mut mapped = std::collections::BTreeMap::new();
+        if let Some(steps) = session["steps"].as_array() {
+            for step in steps {
+                let Some(step_id) = step["id"].as_str() else { continue };
+                let frame_id = step["frameId"].as_str().unwrap_or(step_id);
+                if step["captureStatus"].as_str() == Some("missing") && step["frameId"].is_null() { continue; }
+                if let Some(url) = out.get(frame_id) { mapped.insert(step_id.to_string(), url.clone()); }
+            }
+        }
+        Ok(mapped)
     }
 
     /// Reads raw binary image bytes and MIME type for a specific `(session_id, step_id)` frame.
@@ -938,7 +960,13 @@ impl WorkspaceStore {
         step_id: &str,
     ) -> Result<Option<(String, Vec<u8>)>, String> {
         let clean_sid = sanitize_id_segment(session_id)?;
-        let clean_step = sanitize_id_segment(step_id)?;
+        let mut clean_step = sanitize_id_segment(step_id)?;
+        if let Some(session) = self.get_session(&clean_sid)? {
+            if let Some(step) = session["steps"].as_array().and_then(|steps| steps.iter().find(|step| step["id"].as_str() == Some(step_id))) {
+                if step["captureStatus"].as_str() == Some("missing") && step["frameId"].is_null() { return Ok(None); }
+                if let Some(frame_id) = step["frameId"].as_str() { clean_step = sanitize_id_segment(frame_id)?; }
+            }
+        }
         let Some(project_dir) = self.find_project_dir_by_session_id(&clean_sid)? else {
             return Ok(None);
         };
@@ -1207,6 +1235,31 @@ mod tests {
     }
 
     #[test]
+    fn replacing_a_frame_preserves_old_pixels_and_resolves_new_metadata_after_restart() {
+        let root = make_temp_root("frame_replace");
+        let config = root.join("config.json");
+        let workspace = root.join("projects");
+        let store = WorkspaceStore::new_with_paths(config.clone(), workspace.clone()).unwrap();
+        let original = json!({ "id": "replace", "revisionId": "first", "updatedAt": 1, "steps": [{ "id": "step", "frameId": "step", "captureStatus": "ready", "label": "Keep this" }] });
+        store.save_session(original.clone()).unwrap();
+        store.save_frame("replace", "step", TINY_PNG_DATA_URL, None).unwrap();
+        let replacement = "data:image/webp;base64,UklGRg==";
+        let next = json!({ "id": "replace", "revisionId": "second", "updatedAt": 2, "steps": [{ "id": "step", "label": "Keep this", "captureStatus": "ready" }] });
+        let saved = store.commit_project(Some(ProjectGuard { id: "replace".into(), base: json!({ "revisionId": "first", "updatedAt": 1, "exact": true }) }), vec![ProjectEntry {
+            session: next, frames: HashMap::from([("step".into(), replacement.into())]), replace_frames: false,
+        }]).unwrap();
+        assert_eq!(saved["steps"][0]["id"], "step");
+        assert_ne!(saved["steps"][0]["frameId"], "step");
+        assert_eq!(store.get_session_frames("replace").unwrap()["step"], replacement);
+        let dir = store.find_project_dir_by_session_id("replace").unwrap().unwrap();
+        assert!(dir.join("frames/step.png").is_file());
+        let reopened = WorkspaceStore::new_with_paths(config, workspace).unwrap();
+        assert_eq!(reopened.get_session_frames("replace").unwrap()["step"], replacement);
+        assert!(reopened.get_session_frame_urls("replace").unwrap()["step"].contains("/frame_"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn stale_studio_save_keeps_completed_ocr_and_user_edits() {
         let root = make_temp_root("ocr_merge");
         let store = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
@@ -1295,7 +1348,9 @@ mod tests {
         let result = store.cleanup_orphans().unwrap();
         assert_eq!(result["removed"], 1);
         let frames = store.get_session_frames("cleanup").unwrap();
-        assert!(frames.contains_key("old") && frames.contains_key("current") && !frames.contains_key("orphan"));
+        assert!(frames.contains_key("current") && !frames.contains_key("orphan"));
+        assert!(store.get_frame("old").unwrap().is_some(), "metadata backup pixels must remain on disk");
+        assert!(store.get_frame("orphan").unwrap().is_none());
         let _ = fs::remove_dir_all(root);
     }
 

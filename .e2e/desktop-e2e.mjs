@@ -144,6 +144,21 @@ try {
   assert.ok(step.regions.some((region) => region.baked && region.piiTypes.includes('ip')), JSON.stringify(step.piiTypes));
   assert.equal(Object.keys((await invoke('workspace_get_session_frames', { id })).frames).length, 1);
 
+  const beforeRepair = (await invoke('workspace_get_session_frames', { id })).frames[step.id];
+  const repairImage = await studio.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 400;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#f5f5f7'; ctx.fillRect(0, 0, 640, 400);
+    ctx.fillStyle = '#0066cc'; ctx.fillRect(100, 100, 300, 120);
+    return canvas.toDataURL('image/png');
+  });
+  await studio.locator('#frame-upload-input').setInputFiles({ name: 'Replacement.png', mimeType: 'image/png', buffer: Buffer.from(repairImage.split(',')[1], 'base64') });
+  await waitFor('atomic native screenshot replacement', async () => (await invoke('workspace_get_session_frames', { id })).frames[step.id] !== beforeRepair);
+  const repairedStep = (await invoke('workspace_get_session', { id })).session.steps[0];
+  assert.equal(repairedStep.id, step.id);
+  assert.equal(repairedStep.captureStatus, 'ready');
+  await studio.locator('#undo-btn').click();
+  await waitFor('native replacement undo restores pixels', async () => (await invoke('workspace_get_session_frames', { id })).frames[step.id] === beforeRepair);
+
   // Exercise the real export controller while replacing the native save dialog.
   await studio.evaluate(() => {
     const adapter = globalThis.__CLICKDEMO_ADAPTER__;

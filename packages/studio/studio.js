@@ -75,6 +75,7 @@ import { createTargetEditorController } from './target-editor.js';
 import { createCommandPalette } from './command-palette.js';
 import { setIconButtonContent } from './icons.js';
 import { PreviewCache, previewDimensions } from '../core/preview-cache.js';
+import { frameIssues, replaceStepCapture } from '../core/recording-repair.js';
 
 /* ------------------------------- element map ------------------------------ */
 
@@ -311,6 +312,8 @@ const state = {
   dirty: false,
   undoStack: [],
   redoStack: [],
+  projectBusy: false,
+  frameDecodeFailures: new Set(),
   dragStepIndex: -1,
 };
 
@@ -669,8 +672,10 @@ async function imageForStep(step) {
     const img = await loadImage(url);
     if (state.frames[step.id] !== url) return null;
     state.images.set(step.id, img);
+    state.frameDecodeFailures.delete(step.id);
     return img;
   } catch {
+    state.frameDecodeFailures.add(step.id);
     return null;
   }
 }
@@ -783,6 +788,7 @@ function renderSessionList() {
 let selectionRevision = 0;
 
 async function selectSession(id) {
+  if (state.projectBusy) return;
   const request = ++selectionRevision;
   if (state.session && state.dirty && (!(await persistSession()) || state.dirty)) return;
   const res = await api.send('GET_SESSION', { id });
@@ -798,6 +804,7 @@ async function selectSession(id) {
   state.frames = framesRes.ok ? framesRes.frames : {};
   state.images.clear();
   state.redactedCache.clear();
+  state.frameDecodeFailures.clear();
   state.undoStack = [];
   state.redoStack = [];
   state.index = 0;
@@ -854,52 +861,78 @@ function syncHistoryButtons() {
   if (el.redoBtn) el.redoBtn.disabled = state.redoStack.length === 0;
 }
 
-async function applySnapshot(snap) {
-  if (!snap) return;
-  state.session = snap.session;
-  state.frames = { ...snap.frames };
-  state.index = clamp(snap.index, 0, Math.max(0, (snap.session.steps?.length || 1) - 1));
-  state.images.clear();
-  state.redactedCache.clear();
-  markDirty();
-  // Re-save any frame restored by undo if it was deleted from IndexedDB.
-  for (const step of state.session.steps || []) {
-    if (typeof state.frames[step.id] === 'string' && state.frames[step.id].startsWith('data:') && !step.frameId) {
-      const saved = await api.send('SAVE_FRAME', {
-        sessionId: state.session.id,
-        stepId: step.id,
-        dataUrl: state.frames[step.id],
-        width: step.viewport?.width || 1280,
-        height: step.viewport?.height || 800,
-      });
-      if (saved.ok) step.frameId = saved.frameId;
-    }
-  }
-  await persistSession();
+async function refreshProjectView() {
   renderEditor();
   await renderStage();
   renderTimeline();
   renderInspector();
   if (state.viewMode === 'blog') blogViewCtrl.render().catch(() => {});
   updateTransport();
+  await loadSessionList();
   syncHistoryButtons();
+}
+
+async function withProjectOperation(operation) {
+  if (state.projectBusy) return false;
+  state.projectBusy = true;
+  const surfaces = [el.editor, el.topbarDoc, el.editorTopControls, el.sidebar];
+  surfaces.forEach((node) => { if (node) node.inert = true; });
+  try {
+    if (!(await persistSession()) || state.dirty) throw new Error(tr('projectUnsaved'));
+    await operation();
+    return true;
+  } catch (error) {
+    toast(`${tr('projectError')} ${error.message}`, 'error', 6500);
+    return false;
+  } finally {
+    state.projectBusy = false;
+    surfaces.forEach((node) => { if (node) node.inert = false; });
+  }
+}
+
+async function applySnapshot(snap) {
+  if (!snap) return false;
+  return withProjectOperation(async () => {
+    const base = state.savedProject;
+    const next = advanceProject({ ...structuredClone(snap.session), updatedAt: Date.now() }, base);
+    const frames = Object.fromEntries(Object.entries(snap.frames).filter(([, url]) => typeof url === 'string' && url.startsWith('data:')));
+    const res = await api.send('COMMIT_PROJECT', {
+      guard: { id: base.id, base: { ...projectSaveBase(base), exact: true } },
+      entries: [{ session: next, frames }],
+    });
+    if (!res?.ok) throw new Error(res?.message || res?.reason || tr('toastSaveFailed'));
+    state.session = createSession(res.session);
+    state.savedProject = structuredClone(state.session);
+    state.frames = { ...snap.frames };
+    state.index = clamp(snap.index, 0, Math.max(0, (snap.session.steps?.length || 1) - 1));
+    state.images.clear();
+    state.redactedCache.clear();
+    state.frameDecodeFailures.clear();
+    state.dirty = false;
+    setSavePill('saved');
+    await refreshProjectView();
+  });
 }
 
 async function undo() {
   if (!state.undoStack.length) return;
   const current = snapshotState();
+  const prev = state.undoStack.at(-1);
+  if (!(await applySnapshot(prev))) return;
+  state.undoStack.pop();
   if (current) state.redoStack.push(current);
-  const prev = state.undoStack.pop();
-  await applySnapshot(prev);
+  syncHistoryButtons();
   toast(tr('toastUndid'));
 }
 
 async function redo() {
   if (!state.redoStack.length) return;
   const current = snapshotState();
+  const next = state.redoStack.at(-1);
+  if (!(await applySnapshot(next))) return;
+  state.redoStack.pop();
   if (current) state.undoStack.push(current);
-  const next = state.redoStack.pop();
-  await applySnapshot(next);
+  syncHistoryButtons();
   toast(tr('toastRedid'));
 }
 
@@ -1170,6 +1203,7 @@ async function renderStage() {
 
   const img = await imageForStep(step);
   el.stageEmpty.hidden = Boolean(img);
+  renderRepairStatus();
   await redactedCanvasFor(step);
   syncCanvasSize();
 
@@ -2080,7 +2114,7 @@ async function replaceCurrentFrame(file) {
     toast(tr('toastOcrPending'), 'error');
     return;
   }
-  try {
+  await withProjectOperation(async () => {
     const url = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
@@ -2089,40 +2123,88 @@ async function replaceCurrentFrame(file) {
     });
     const img = await loadImage(url);
     const canvas = document.createElement('canvas');
-    const ratio = Math.min(1, 1920 / Math.max(1, img.naturalWidth));
+    const ratio = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
     canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
     const ctx = canvas.getContext('2d');
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const webp = canvas.toDataURL('image/webp', 0.85);
 
-    pushUndo();
-    const saved = await api.send('SAVE_FRAME', {
-      sessionId: state.session.id,
-      stepId: step.id,
-      dataUrl: webp,
-      width: canvas.width,
-      height: canvas.height,
-      mime: 'image/webp',
-      previousFrameId: step.frameId,
-    });
-    if (!saved.ok) throw new Error(saved.reason || 'save failed');
-    step.frameId = saved.frameId;
-    step.ocrStatus = 'skipped';
-    step.regions = step.regions.map((region) => ({ ...region, baked: false }));
-    step.viewport = { width: canvas.width, height: canvas.height };
-    state.frames[step.id] = webp;
-    state.images.delete(step.id);
-    state.redactedCache.delete(step.id);
-    markDirty();
-    await persistSession();
-    await renderStage();
-    renderTimeline();
+    await commitCaptureReplacement(step.id, webp, { width: canvas.width, height: canvas.height });
     toast(tr('toastFrameReplaced'));
-  } catch (error) {
-    toast(`Could not replace frame: ${error?.message || error}`, 'error');
-  }
+  });
 }
+
+/** Called under the project operation lock by uploads and partial retakes. */
+async function commitCaptureReplacement(stepId, dataUrl, options) {
+  const base = await projects.ensureVersion();
+  const step = base.steps.find((item) => item.id === stepId);
+  if (!step) throw new Error(tr('projectChanged'));
+  const snapshot = snapshotState();
+  const frameRes = await api.send(getPlatformAdapter().kind === 'desktop' ? 'GET_PROJECT_FRAMES' : 'GET_SESSION_FRAMES', { id: base.id });
+  if (!frameRes?.ok) throw new Error(frameRes?.message || tr('projectChanged'));
+  // A protocol URL is not a snapshot of its bytes. Freeze the old image for undo.
+  if (frameRes.frames[stepId]) snapshot.frames[stepId] = frameRes.frames[stepId];
+  const entries = await projects.checkpointEntries(base);
+  const replacement = replaceStepCapture(step, options);
+  const next = advanceProject({ ...base, steps: base.steps.map((row) => row.id === stepId ? replacement : row), updatedAt: Date.now() }, base);
+  const res = await api.send('COMMIT_PROJECT', {
+    guard: { id: base.id, base: { ...projectSaveBase(base), exact: true } },
+    entries: [...entries, { session: next, frames: { [stepId]: dataUrl } }],
+  });
+  if (!res?.ok) throw new Error(res?.message || res?.reason || tr('toastSaveFailed'));
+  state.undoStack.push(snapshot);
+  if (state.undoStack.length > MAX_HISTORY) state.undoStack.shift();
+  state.redoStack = [];
+  state.session = createSession(res.session);
+  state.savedProject = structuredClone(state.session);
+  state.frames[stepId] = dataUrl;
+  state.images.delete(stepId);
+  state.redactedCache.delete(stepId);
+  state.frameDecodeFailures.delete(stepId);
+  state.dirty = false;
+  setSavePill('saved');
+  await refreshProjectView();
+}
+
+function renderRepairStatus() {
+  const issues = frameIssues(state.session, state.frames, state.frameDecodeFailures);
+  const button = $('repair-issues-btn');
+  if (!button) return;
+  button.hidden = !issues.length;
+  button.textContent = tr('repairCount', { n: issues.length });
+}
+
+function showRepairIssues() {
+  const dialog = $('repair-dialog');
+  const body = $('repair-dialog-body');
+  body.replaceChildren();
+  const issues = frameIssues(state.session, state.frames, state.frameDecodeFailures);
+  for (const issue of issues) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'repair-row';
+    button.dataset.repairStep = issue.stepId;
+    const title = document.createElement('strong');
+    title.textContent = `${issue.index + 1}. ${state.session.steps[issue.index].label || tr('repairStep')}`;
+    const reason = document.createElement('span');
+    reason.textContent = tr('repair_' + issue.reason);
+    button.append(title, reason);
+    button.addEventListener('click', () => {
+      dialog.close();
+      setViewMode('demo');
+      setInspectorTab('step');
+      void goTo(issue.index);
+    });
+    body.append(button);
+  }
+  if (!issues.length) body.textContent = tr('repairAllReady');
+  dialog.showModal();
+}
+
+$('repair-issues-btn')?.addEventListener('click', showRepairIssues);
+$('stage-repair-btn')?.addEventListener('click', () => el.frameUploadInput?.click());
+$('repair-dialog-close')?.addEventListener('click', () => $('repair-dialog').close());
 
 /* -------------------------------- inspector -------------------------------- */
 
@@ -2136,6 +2218,7 @@ el.confirmRedaction?.addEventListener('click', async () => {
 });
 
 function renderInspector() {
+  renderRepairStatus();
   const step = currentStep();
   if (el.confirmRedaction) el.confirmRedaction.hidden = step?.ocrStatus !== 'failed';
   const disabled = !step;
@@ -3749,6 +3832,7 @@ el.loadSample?.addEventListener('click', () => createSampleDemo());
 el.refresh?.addEventListener('click', loadSessionList);
 
 async function startStudioRecording(options = {}) {
+  if (state.projectBusy) return;
   if (state.session && (!(await persistSession()) || state.dirty)) return;
   const res = await getPlatformAdapter().startNewRecording({ mode: state.recordMode || 'window', ...options });
   if (!res?.ok) {

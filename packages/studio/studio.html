@@ -277,7 +277,10 @@
                     </div>
                     <div id="stage" class="stage">
                       <canvas id="stage-canvas" class="stage-frame"></canvas>
-                      <div id="stage-empty" class="stage-empty" hidden data-i18n="stageEmpty">No frame for this step.</div>
+                      <div id="stage-empty" class="stage-empty" hidden>
+                        <span data-i18n="stageEmpty">No frame for this step.</span>
+                        <button id="stage-repair-btn" class="btn primary" type="button" data-i18n="btnReplaceFrame">Replace frame…</button>
+                      </div>
                       <div id="stage-spotlight" class="stage-spotlight" aria-hidden="true"></div>
                       <div id="target-glow" class="target-glow" data-hl-style="halo">
                         <i class="hl-corner" data-c="tl" aria-hidden="true"></i>
@@ -500,6 +503,7 @@
                   </div>
 
                   <div class="insp-project-bar">
+                    <button id="repair-issues-btn" class="btn small repair-status" type="button" aria-haspopup="dialog" hidden></button>
                     <button id="project-history-btn" class="btn tiny" type="button" aria-haspopup="dialog" data-i18n="projectHistory">Versions</button>
                     <button id="project-append-btn" class="btn tiny" type="button" aria-haspopup="dialog" data-i18n="projectAppend">Append recording</button>
                     <button id="delete-btn" class="btn tiny danger-ghost" type="button" data-i18n="btnDelete">Delete</button>
@@ -863,6 +867,13 @@
       </div>
     </div>
   </div>
+
+  <dialog id="repair-dialog" class="workbench-dialog" aria-labelledby="repair-dialog-title">
+    <h2 id="repair-dialog-title" data-i18n="repairTitle">Screenshot review</h2>
+    <p class="muted" data-i18n="repairHint">Open a step to replace its screenshot or finish its privacy review.</p>
+    <div id="repair-dialog-body" class="workbench-dialog-body"></div>
+    <div class="workbench-dialog-footer"><button id="repair-dialog-close" class="btn" type="button" autofocus data-i18n="aiCloseBtn">Close</button></div>
+  </dialog>
 
   <dialog id="onboarding-dialog" class="workbench-dialog onboarding-dialog" aria-labelledby="guide-title">
     <h2 id="guide-title" data-i18n="guideTitle">Getting started</h2>

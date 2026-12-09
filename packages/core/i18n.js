@@ -13,6 +13,15 @@ export function detectLang(preferred) {
 
 export const MESSAGES = {
   en: {
+    repairTitle: 'Screenshot review',
+    repairStep: 'Step',
+    repairCount: '{n} to review',
+    repairHint: 'Open a step to replace its screenshot or finish its privacy review.',
+    repair_missing: 'Screenshot missing. Replace it or retake this step.',
+    repair_unreadable: 'Screenshot cannot be read. Replace it or retake this step.',
+    repair_review: 'Automatic privacy review failed. Review this screenshot.',
+    repair_pending: 'Automatic privacy review is still running.',
+    repairAllReady: 'Every screenshot is ready.',
     guideTitle: 'Getting started',
     guideIntro: 'Turn a short workflow into a clear demo. Everything stays on your computer.',
     guideRecord: 'Record a short flow',
@@ -553,6 +562,15 @@ export const MESSAGES = {
   },
 
   zh: {
+    repairTitle: '画面检查',
+    repairStep: '步骤',
+    repairCount: '{n} 步待检查',
+    repairHint: '打开对应步骤，补回截图或完成隐私检查。',
+    repair_missing: '截图缺失，请替换画面或重录这一步。',
+    repair_unreadable: '截图无法读取，请替换画面或重录这一步。',
+    repair_review: '自动隐私检查失败，请手动检查画面。',
+    repair_pending: '正在进行自动隐私检查。',
+    repairAllReady: '所有画面已就绪。',
     guideTitle: '使用引导',
     guideIntro: '把一段操作流程变成清晰的演示。所有内容都保存在本机。',
     guideRecord: '录下简短流程',

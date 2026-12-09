@@ -13,3 +13,11 @@ The guide can be dismissed and reopened from the toolbar. It includes recording,
 On Windows, choose a window, a region or a display. In the extension, start on the page to record with the toolbar icon or Alt+Shift+R. The extension keeps its existing activeTab permission model.
 
 Brand presets include the audio-export choice, so a deliberately silent export stays silent when its preset is reapplied.
+
+## Screenshot repair
+
+The inspector shows the number of screenshots needing attention. Open **Screenshot review** to jump to missing, unreadable or unfinished screenshots. **Replace frame** accepts PNG, JPEG or WebP and resizes the replacement to a maximum edge of 1920 pixels.
+
+Replacement commits the image and metadata together, clears the missing-frame state and preserves captions, annotations, audio and step timing. Existing privacy regions are applied to the replacement. Review those regions against the new image before sharing it.
+
+The prior project is saved as a version. Undo restores the previous screenshot bytes, including on Windows; redo restores the replacement. A failed or conflicting save keeps the prior project intact. Windows replacements use fresh image filenames, so interrupted writes cannot overwrite the last committed screenshot.

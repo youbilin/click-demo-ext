@@ -34,14 +34,14 @@ export function matchesProjectBase(session, base) {
     && ((base.revisionId && !base.exact) || (session.updatedAt || 0) === base.updatedAt));
 }
 
-export function copyProjectFrames(session, sourceFrames, id = createId('session')) {
+export function copyProjectFrames(session, sourceFrames, id = createId('session'), { allowMissing = false } = {}) {
   const frames = {};
   const steps = session.steps.map((step) => {
     const stepId = createId('step');
     const frame = sourceFrames[step.id];
-    if (!frame && step.frameId) throw new Error('A project screenshot is missing.');
+    if (!frame && step.frameId && !allowMissing) throw new Error('A project screenshot is missing.');
     if (frame) frames[stepId] = frame;
-    return createStep({ ...step, id: stepId, frameId: null });
+    return createStep({ ...step, id: stepId, frameId: null, ...(!frame && step.frameId ? { captureStatus: 'missing' } : {}) });
   });
   return { session: { ...session, id, steps }, frames };
 }

@@ -383,6 +383,53 @@ async function downloadVia(clicker, filename) {
   return path;
 }
 
+const repairFixture = await studio.evaluate(async (originalId) => {
+  const { session } = await chrome.runtime.sendMessage({ type: 'GET_SESSION', id: originalId });
+  return chrome.runtime.sendMessage({ type: 'IMPORT_BUNDLE', bundle: { format: 'clickdemo-bundle', version: 1,
+    session: { title: 'Missing screenshot fixture', steps: [{ ...session.steps[0], frameId: null, captureStatus: 'missing', captureError: 'Unavailable' }] }, frames: {} } });
+}, session.session.id);
+await studio.goto(`chrome-extension://${extId}/src/studio/studio.html?session=${repairFixture.session.id}`, { waitUntil: 'load' });
+await studio.locator('#repair-issues-btn').waitFor({ state: 'visible' });
+await studio.locator('#repair-issues-btn').click();
+check('missing screenshots appear in the repair list', await studio.locator('[data-repair-step]').count() === 1);
+await studio.locator('[data-repair-step]').click();
+const replacementImage = await studio.evaluate(() => {
+  const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 400;
+  const ctx = canvas.getContext('2d'); ctx.fillStyle = '#f5f5f7'; ctx.fillRect(0, 0, 640, 400);
+  ctx.fillStyle = '#0066cc'; ctx.fillRect(100, 100, 300, 120);
+  return canvas.toDataURL('image/png');
+});
+const replacementFile = { name: 'Replacement.png', mimeType: 'image/png', buffer: Buffer.from(replacementImage.split(',')[1], 'base64') };
+await studio.locator('#frame-upload-input').setInputFiles(replacementFile);
+const repaired = await pollPage(studio, async (id) => {
+  const { session } = await chrome.runtime.sendMessage({ type: 'GET_SESSION', id });
+  return session?.steps[0].captureStatus === 'ready' && session.steps[0].frameId && session;
+}, repairFixture.session.id);
+check('uploaded repair clears missing status and preserves text, audio and timing',
+  repaired.steps[0].captureError === '' && repaired.steps[0].label === repairFixture.session.steps[0].label
+  && repaired.steps[0].durationMs === repairFixture.session.steps[0].durationMs
+  && JSON.stringify(repaired.steps[0].audio) === JSON.stringify(repairFixture.session.steps[0].audio));
+const repairedPath = await downloadVia(() => studio.click('#export-html-btn'), 'repaired.html');
+check('a repaired project exports with its replacement screenshot', readFileSync(repairedPath, 'utf8').includes('data:image/webp'));
+await studio.locator('#undo-btn').click();
+await pollPage(studio, async (id) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session.steps[0].captureStatus === 'missing', repairFixture.session.id);
+await studio.locator('#redo-btn').click();
+await pollPage(studio, async (id) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session.steps[0].captureStatus === 'ready', repairFixture.session.id);
+await studio.reload({ waitUntil: 'load' });
+await studio.locator('#stage-empty').waitFor({ state: 'hidden' });
+check('repair undo, redo and reload retain the correct screenshot', true);
+await studio.goto(`chrome-extension://${extId}/src/studio/studio.html?session=${session.session.id}`, { waitUntil: 'load' });
+await studio.locator('#editor').waitFor({ state: 'visible' });
+await studio.locator('.step-item').first().click();
+const oldPixels = await studio.evaluate(async (id) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION_FRAMES', id })).frames, session.session.id);
+await studio.locator('#frame-upload-input').setInputFiles(replacementFile);
+await pollPage(studio, async ({ id, stepId, old }) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION_FRAMES', id })).frames[stepId] !== old,
+  { id: session.session.id, stepId: session.session.steps[0].id, old: oldPixels[session.session.steps[0].id] });
+await studio.locator('#undo-btn').click();
+await pollPage(studio, async ({ id, stepId, old }) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION_FRAMES', id })).frames[stepId] === old,
+  { id: session.session.id, stepId: session.session.steps[0].id, old: oldPixels[session.session.steps[0].id] });
+check('replacement undo restores the original image bytes', true);
+
 const htmlPath = await downloadVia(() => studio.click('#export-html-btn'), 'demo.html');
 const html = readFileSync(htmlPath, 'utf8');
 check('HTML export inlines its frames', html.includes('data:image/webp'));
