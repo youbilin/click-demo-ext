@@ -713,7 +713,8 @@ kbd {
 .stage-callout {
   position: absolute;
   z-index: 6;
-  max-width: min(var(--callout-maxw, 300px), 76%);
+  width: max-content;
+  max-width: min(var(--callout-maxw, 300px), 84%);
   padding: 9px 12px;
   border-radius: 11px;
   background: var(--callout-bg, rgba(20, 22, 28, 0.94));

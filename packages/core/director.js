@@ -68,6 +68,7 @@ export const CAPTION_POSITIONS = ['bottom-center', 'top-center', 'bottom-left', 
 export const CAPTION_ANIMATIONS = ['fade-up', 'pop', 'none'];
 export const RIPPLE_STYLES = ['double', 'pulse', 'none'];
 export const SOUND_STYLES = ['crisp', 'soft', 'pop'];
+export const ASPECT_RATIOS = ['auto', '16:9', '9:16', '1:1', '4:3'];
 const SAFE_URL_RE = /^https?:\/\//i;
 const SAFE_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
@@ -159,6 +160,7 @@ export const MOTION_PRESETS = {
 
 export const DEFAULT_DIRECTOR = Object.freeze({
   version: DIRECTOR_SCHEMA_VERSION,
+  aspectRatio: 'auto',
   backdrop: Object.freeze({
     preset: 'aurora',
     padding: 24,
@@ -290,6 +292,35 @@ export function resolveMotionPacing(director) {
   };
 }
 
+export function resolveAspectViewport(aspectRatio = 'auto', sourceViewport = null, maxSide = 1920) {
+  const srcW = Math.max(2, Math.round(Number(sourceViewport?.width) || 1280));
+  const srcH = Math.max(2, Math.round(Number(sourceViewport?.height) || 800));
+  const map = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3 };
+  const id = ASPECT_RATIOS.includes(aspectRatio) ? aspectRatio : 'auto';
+  const ratio = id === 'auto' ? srcW / srcH : map[id];
+  if (id === 'auto') {
+    const w = srcW - (srcW % 2);
+    const h = srcH - (srcH % 2);
+    return { id, ratio, width: Math.max(2, w), height: Math.max(2, h) };
+  }
+  const base = Math.max(240, Math.round(maxSide));
+  let width;
+  let height;
+  if (ratio >= 1) {
+    width = base;
+    height = Math.round(base / ratio);
+  } else {
+    height = base;
+    width = Math.round(base * ratio);
+  }
+  return {
+    id,
+    ratio,
+    width: Math.max(2, width - (width % 2)),
+    height: Math.max(2, height - (height % 2)),
+  };
+}
+
 export function resolveHighlightStyle(director) {
   const dir = normalizeDirector(director);
   const hl = dir.highlight || DEFAULT_DIRECTOR.highlight;
@@ -350,6 +381,7 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
 
   return {
     version: DIRECTOR_SCHEMA_VERSION,
+    aspectRatio: ASPECT_RATIOS.includes(src.aspectRatio) ? src.aspectRatio : DEFAULT_DIRECTOR.aspectRatio,
     backdrop: {
       preset,
       padding: Math.round(clamp(b.padding ?? DEFAULT_DIRECTOR.backdrop.padding, 0, 64)),
@@ -452,6 +484,7 @@ export function extractCompactScript(session) {
     siteUrl: session?.siteUrl || '',
     motion: session?.motion || 'smooth',
     director: {
+      aspectRatio: director.aspectRatio,
       backdrop: director.backdrop,
       spotlight: director.spotlight,
       highlight: director.highlight,
@@ -513,7 +546,7 @@ export function buildAiDirectorPrompt(session, { lang = 'zh', goal = '' } = {}) 
       '要求：',
       '1. 只输出一个合法的 JSON 对象（可用 ```json 包裹），不要删减或改写步骤 `id`。',
       '2. 字幕 `label` 要短促有力（8~18字），悬浮气泡 `calloutTitle` 突出价值点，`calloutBody` 一句话说清好处（15~36字）。',
-      '3. `director.backdrop.preset` 可选：' + presetList + '；`director.highlight.style` 可选：halo | brackets | lift | outline | none；`director.callout.style` 可选：floating | bar | both | none。',
+      '3. `director.backdrop.preset` 可选：' + presetList + '；`director.aspectRatio` 可选：auto | 16:9 | 9:16 | 1:1 | 4:3；`director.highlight.style` 可选：halo | brackets | lift | outline | none；`director.callout.style` 可选：floating | bar | both | none。',
       '4. 可开启 `director.intro`（片头标题卡）与 `director.outro`（片尾行动号召卡），按重点微调每步 `scale`（1.0~2.2）与 `holdMs`（1000~2800）。',
       '',
       '返回 JSON 结构示例：',
@@ -554,7 +587,7 @@ export function buildAiDirectorPrompt(session, { lang = 'zh', goal = '' } = {}) 
     'Rules:',
     '1. Return ONLY one valid JSON object (optionally wrapped in ```json fences). Keep step `id` values intact.',
     '2. Keep `label` concise (4–8 words), `calloutTitle` benefit-driven, and `calloutBody` a single crisp sentence.',
-    `3. Valid \`director.backdrop.preset\` values: ${presetList}. Valid \`director.highlight.style\` values: halo | brackets | lift | outline | none. Valid \`director.callout.style\` values: floating | bar | both | none.`,
+    `3. Valid \`director.backdrop.preset\` values: ${presetList}. Valid \`director.aspectRatio\` values: auto | 16:9 | 9:16 | 1:1 | 4:3. Valid \`director.highlight.style\` values: halo | brackets | lift | outline | none. Valid \`director.callout.style\` values: floating | bar | both | none.`,
     '4. Enable `director.intro` and `director.outro` cards as appropriate, and tune `scale` (1.0–2.2) and `holdMs` (1000–2800).',
     '',
     'Recorded timeline (input):',
@@ -624,6 +657,7 @@ export function applyDirectorPatch(session, patchOrText) {
   if (patch.director && typeof patch.director === 'object') {
     const d = patch.director;
     const merged = {
+      aspectRatio: ASPECT_RATIOS.includes(d.aspectRatio) ? d.aspectRatio : currentDirector.aspectRatio,
       backdrop: { ...currentDirector.backdrop, ...(d.backdrop || {}) },
       spotlight: { ...currentDirector.spotlight, ...(d.spotlight || {}) },
       highlight: { ...currentDirector.highlight, ...(d.highlight || {}) },

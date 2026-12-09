@@ -67,6 +67,7 @@ import {
 } from '../packages/core/blog-exporter.js';
 import {
   applyDirectorPatch,
+  ASPECT_RATIOS,
   BACKDROP_PRESETS,
   buildAiDirectorPrompt,
   CURSOR_PRESETS,
@@ -74,6 +75,7 @@ import {
   HIGHLIGHT_STYLES,
   MOTION_PRESETS,
   normalizeDirector,
+  resolveAspectViewport,
   resolveCursorStyle,
   resolveHighlightStyle,
   resolveMotionPacing,
@@ -2318,4 +2320,35 @@ test('audio voiceover extends hold, synthesizes PCM SFX, and muxes valid dual-tr
   const html = exportInteractiveHtml(session, { lang: 'zh' });
   assert.ok(html.includes('"audio":{"a0":"data:audio/wav;base64,UklGRg=="}'));
   assert.ok(html.includes('"audioId":"a0"'));
+});
+
+test('multi-aspect ratio presets adapt viewport, boost portrait zoom, and preserve in presets & HTML', () => {
+  assert.deepEqual(ASPECT_RATIOS, ['auto', '16:9', '9:16', '1:1', '4:3']);
+  const vVertical = resolveAspectViewport('9:16', { width: 1280, height: 800 }, 1600);
+  assert.equal(vVertical.width, 900);
+  assert.equal(vVertical.height, 1600);
+  const vSquare = resolveAspectViewport('1:1', { width: 1280, height: 800 }, 1080);
+  assert.equal(vSquare.width, 1080);
+  assert.equal(vSquare.height, 1080);
+
+  const session = createSession({
+    title: 'Portrait Demo',
+    viewport: { width: 1280, height: 800 },
+    steps: [
+      { id: 'p1', kind: 'click', x: 640, y: 400, scale: 1.25, rect: { left: 560, top: 380, width: 160, height: 42 }, label: 'Click CTA' },
+    ],
+  });
+  const patched = applyDirectorPatch(session, JSON.stringify({ director: { aspectRatio: '9:16' } }));
+  assert.equal(patched.ok, true);
+  assert.equal(patched.session.director.aspectRatio, '9:16');
+
+  const tl = buildTimeline(patched.session, { fitViewport: vVertical });
+  assert.ok(tl.scenes[0].frameFit.h < 0.45);
+  assert.ok(tl.scenes[0].camera.scale > 1.5, 'vertical portrait boosts focus scale');
+
+  const preset = makeExportPreset('Reels Vertical', { director: patched.session.director });
+  assert.equal(preset.director.aspectRatio, '9:16');
+
+  const html = exportInteractiveHtml(patched.session, { lang: 'en' });
+  assert.ok(html.includes('--cd-aspect:0.5625'));
 });

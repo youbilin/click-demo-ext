@@ -282,7 +282,10 @@ export function buildTimeline(session, options = {}) {
     const rawScale = zoomEnabled
       ? (step.scale ?? suggestScaleForStep(step, step.viewport ?? session?.viewport))
       : 1;
-    const scale = clamp(rawScale, motion.minScale, motion.maxScale);
+    const minFitScale = zoomEnabled && frameFit && Math.min(frameFit.w, frameFit.h) < 0.72
+      ? clamp(0.92 / Math.max(0.45, Math.min(frameFit.w, frameFit.h)), 1, 2.15)
+      : 1;
+    const scale = clamp(Math.max(rawScale, minFitScale), motion.minScale, motion.maxScale);
     const camera = computeCamera(point.x, point.y, scale, motion);
 
     // Clear, predictable transition label:

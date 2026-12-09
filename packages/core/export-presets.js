@@ -10,12 +10,12 @@ function option(value, allowed, fallback) {
 
 export function makeExportPreset(name, settings, id = createId('preset')) {
   const stageStyle = option(settings.stageStyle, ['framed', 'bleed'], 'framed');
-  const { backdrop, cursor, pacing, caption, spotlight, highlight, callout } = normalizeDirector(settings.director, { stageStyle });
+  const { aspectRatio, backdrop, cursor, pacing, caption, spotlight, highlight, callout } = normalizeDirector(settings.director, { stageStyle });
   const { windowTitle, ...background } = backdrop;
   return {
     id: projectKey(id) || createId('preset'),
     name: String(name || '').trim().slice(0, 60),
-    director: { backdrop: background, cursor, pacing, caption, spotlight, highlight, callout },
+    director: { aspectRatio, backdrop: background, cursor, pacing, caption, spotlight, highlight, callout },
     stageStyle,
     motion: option(settings.motion, ['smooth', 'spring', 'glide', 'snap', 'linear'], 'smooth'),
     quality: option(settings.quality, ['compact', 'balanced', 'high'], 'balanced'),

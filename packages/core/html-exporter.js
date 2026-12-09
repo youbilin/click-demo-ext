@@ -12,7 +12,7 @@
  */
 
 import { buildTimeline, DEFAULT_MOTION } from './motion-engine.js';
-import { hexToRgba, normalizeDirector, resolveBackdrop, resolveCursorStyle, resolveHighlightStyle, resolveMotionPacing } from './director.js';
+import { hexToRgba, normalizeDirector, resolveAspectViewport, resolveBackdrop, resolveCursorStyle, resolveHighlightStyle, resolveMotionPacing } from './director.js';
 import { redactText } from './pii-redactor.js';
 import { MAX_STEPS } from './model.js';
 import { t, pluralS } from './i18n.js';
@@ -200,7 +200,7 @@ body:not(.is-embed) .cd-stage-shell {
 }
 .cd-guide-input-go:hover { filter: brightness(1.1); }
 .cd-callout {
-  position: absolute; z-index: 8; max-width: min(var(--cd-callout-maxw, 320px), 78%); padding: 10px 13px; border-radius: 12px;
+  position: absolute; z-index: 8; width: max-content; max-width: min(var(--cd-callout-maxw, 320px), 84%); padding: 10px 13px; border-radius: 12px;
   background: var(--cd-callout-bg, rgba(20,22,28,0.94)); backdrop-filter: blur(12px);
   border: 1px solid var(--cd-callout-border, rgba(255,255,255,0.14)); color: var(--cd-callout-fg, #f8fafc);
   box-shadow: 0 18px 42px -14px rgba(0,0,0,0.7);
@@ -797,7 +797,8 @@ export function playerRuntime() {
     var rh = r.h * cam.scale;
     var targetCx = rx + rw / 2;
     var targetCy = ry + rh / 2;
-    var cx = clamp(targetCx, 0.22, 0.78);
+    var narrowStage = (stage ? stage.clientWidth < stage.clientHeight : false);
+    var cx = narrowStage ? clamp(targetCx, 0.44, 0.56) : clamp(targetCx, 0.24, 0.76);
     var cy = clamp(targetCy, 0.16, 0.84);
     var gap = 0.032;
     var belowY = ry + rh + gap;
@@ -1499,21 +1500,31 @@ function chipLabel(step, index) {
 export function exportInteractiveHtml(session, options = {}) {
   const steps = (session.steps || []).slice(0, MAX_STEPS);
   const safeSession = { ...session, steps };
+  const lang = options.lang === 'zh' ? 'zh' : 'en';
+  const mode = options.mode === 'embed' ? 'embed' : 'full';
+  const theme = options.theme || 'auto';
+  const effectiveStageStyle = options.stageStyle ?? session.stageStyle ?? 'framed';
+  const director = normalizeDirector(options.director || session.director, { stageStyle: effectiveStageStyle });
+  const bd = resolveBackdrop(director, mode === 'embed' ? 'bleed' : effectiveStageStyle);
+  const curStyle = resolveCursorStyle(director);
+  const hlStyle = resolveHighlightStyle(director);
+  const pacing = resolveMotionPacing(director);
+
   const viewport = safeSession.viewport?.width && safeSession.viewport?.height
     ? safeSession.viewport : { width: 1280, height: 800 };
+  const targetViewport = resolveAspectViewport(director.aspectRatio, viewport, 1600);
   const timeline = buildTimeline(safeSession, {
-    fitViewport: viewport,
+    fitViewport: targetViewport,
+    stageStyle: effectiveStageStyle,
+    director,
     motion: { ...DEFAULT_MOTION, ...(options.motion || {}) },
     finalHoldMs: options.finalHoldMs,
   });
 
-  const lang = options.lang === 'zh' ? 'zh' : 'en';
-  const mode = options.mode === 'embed' ? 'embed' : 'full';
-  const theme = options.theme || 'auto';
   const title = escapeHtml(redactText(session.title || (lang === 'zh' ? '交互式产品演示' : 'Interactive Product Demo')));
   const frames = resolveFrames(safeSession, options.frames);
   const audio = {};
-  const aspect = viewport.width / viewport.height;
+  const aspect = targetViewport.width / targetViewport.height;
 
   const scenes = timeline.scenes.map((scene) => {
     let audioId = null;
@@ -1546,13 +1557,6 @@ export function exportInteractiveHtml(session, options = {}) {
       frameId: scene.frameId,
     };
   });
-
-  const effectiveStageStyle = options.stageStyle ?? session.stageStyle ?? 'framed';
-  const director = normalizeDirector(options.director || session.director, { stageStyle: effectiveStageStyle });
-  const bd = resolveBackdrop(director, mode === 'embed' ? 'bleed' : effectiveStageStyle);
-  const curStyle = resolveCursorStyle(director);
-  const hlStyle = resolveHighlightStyle(director);
-  const pacing = resolveMotionPacing(director);
 
   const payload = {
     title: redactText(session.title || ''),

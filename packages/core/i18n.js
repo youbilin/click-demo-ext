@@ -496,6 +496,12 @@ export const MESSAGES = {
     toastVoiceSaved: 'Attached voiceover ({sec}s) and synced step hold.',
     toastVoiceCleared: 'Removed voiceover from step.',
     toastMicDenied: 'Microphone permission denied or unavailable.',
+    labelAspectRatio: 'Aspect ratio',
+    aspectAuto: 'Original',
+    aspect16_9: '16:9',
+    aspect9_16: '9:16',
+    aspect1_1: '1:1',
+    aspect4_3: '4:3',
   },
 
   zh: {
@@ -982,6 +988,12 @@ export const MESSAGES = {
     toastVoiceSaved: '已添加旁白音频（{sec}秒）并自动对齐停留时长。',
     toastVoiceCleared: '已移除本步旁白音频。',
     toastMicDenied: '麦克风不可用或未授予权限。',
+    labelAspectRatio: '输出画幅比例',
+    aspectAuto: '原始比例',
+    aspect16_9: '16:9 横屏',
+    aspect9_16: '9:16 竖屏',
+    aspect1_1: '1:1 方形',
+    aspect4_3: '4:3 幻灯',
   },
 };
 

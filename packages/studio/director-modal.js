@@ -8,6 +8,7 @@
 
 import {
   applyDirectorPatch,
+  ASPECT_RATIOS,
   buildAiDirectorPrompt,
   CURSOR_PRESETS,
   HIGHLIGHT_STYLES,
@@ -60,6 +61,9 @@ export function createDirectorModalController({
     if (el.dirSpotDim) el.dirSpotDim.value = String(dir.spotlight.dimOpacity);
     if (el.dirSpotDimVal) el.dirSpotDimVal.textContent = `${Math.round(dir.spotlight.dimOpacity * 100)}%`;
 
+    el.aspectPresets?.querySelectorAll('[data-aspect-ratio]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.aspectRatio === (dir.aspectRatio || 'auto'));
+    });
     el.wallpaperSwatches?.querySelectorAll('[data-backdrop]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.backdrop === dir.backdrop.preset);
     });
@@ -176,7 +180,14 @@ export function createDirectorModalController({
   });
   bindContinuous(el.dirSpotDim, (dir) => { dir.spotlight.dimOpacity = Number(el.dirSpotDim.value); });
 
-  // Backdrop & chrome
+  // Backdrop, aspect ratio & chrome
+  el.aspectPresets?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-aspect-ratio]');
+    if (!btn) return;
+    const ratio = btn.dataset.aspectRatio;
+    if (!ASPECT_RATIOS.includes(ratio)) return;
+    void patchDirector((dir) => { dir.aspectRatio = ratio; });
+  });
   el.wallpaperSwatches?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-backdrop]');
     if (!btn) return;
@@ -317,5 +328,10 @@ export function createDirectorModalController({
     toast(tr('toastAiApplied', { steps: result.summary.stepsUpdated, backdrop: result.summary.backdrop }), 'ok', 4800);
   });
 
-  return { open, close, sync };
+  function updateAspect(ratio) {
+    if (!ASPECT_RATIOS.includes(ratio)) return Promise.resolve();
+    return patchDirector((dir) => { dir.aspectRatio = ratio; });
+  }
+
+  return { open, close, sync, updateAspect };
 }

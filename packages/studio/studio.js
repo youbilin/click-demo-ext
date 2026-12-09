@@ -39,10 +39,12 @@ import {
   hexToRgba,
   HIGHLIGHT_STYLES,
   normalizeDirector,
+  resolveAspectViewport,
   resolveBackdrop,
   resolveCursorStyle,
   resolveHighlightStyle,
 } from '../core/director.js';
+import { containFrame, fitStepToFrame } from '../core/frame-fit.js';
 import { exportInteractiveHtml, exportSessionJson, estimateExportSize, redactProjectText } from '../core/html-exporter.js';
 import {
   buildMarkdownBlogPackage,
@@ -199,6 +201,7 @@ const el = {
   dirHlPulse: $('dir-hl-pulse'),
   dirSpotDim: $('dir-spot-dim'),
   dirSpotDimVal: $('dir-spot-dim-val'),
+  aspectPresets: $('aspect-presets'),
   wallpaperSwatches: $('wallpaper-swatches'),
   dirWindowChrome: $('dir-window-chrome'),
   dirSpotlight: $('dir-spotlight'),
@@ -442,6 +445,14 @@ function buildStudioCommands() {
       { group: tr('cmdGroupExport'), title: tr('viewDemo'), keywords: 'demo editor view 交互演示视图', run: () => setViewMode('demo') },
       { group: tr('cmdGroupExport'), title: tr('viewBlog'), keywords: 'blog article markdown 博客视图', run: () => setViewMode('blog') },
       { group: tr('cmdGroupExport'), title: tr('btnAiDirector'), keywords: 'ai director mcp script 导演', run: () => directorModalCtrl?.openModal() },
+    );
+
+    cmds.push(
+      { group: tr('tabStage'), title: `${tr('labelAspectRatio')}: ${tr('aspectAuto')}`, keywords: 'aspect ratio original auto 画幅 原始', run: () => directorModalCtrl?.updateAspect?.('auto') },
+      { group: tr('tabStage'), title: `${tr('labelAspectRatio')}: 16:9`, keywords: 'aspect ratio 16:9 widescreen landscape 画幅 横屏', run: () => directorModalCtrl?.updateAspect?.('16:9') },
+      { group: tr('tabStage'), title: `${tr('labelAspectRatio')}: 9:16`, keywords: 'aspect ratio 9:16 vertical portrait shorts reels 画幅 竖屏', run: () => directorModalCtrl?.updateAspect?.('9:16') },
+      { group: tr('tabStage'), title: `${tr('labelAspectRatio')}: 1:1`, keywords: 'aspect ratio 1:1 square 画幅 方形', run: () => directorModalCtrl?.updateAspect?.('1:1') },
+      { group: tr('tabStage'), title: `${tr('labelAspectRatio')}: 4:3`, keywords: 'aspect ratio 4:3 画幅', run: () => directorModalCtrl?.updateAspect?.('4:3') },
     );
 
     (state.session.steps || []).forEach((s, idx) => {
@@ -1051,11 +1062,37 @@ function syncStageShell() {
   }
 }
 
+function stageFrameFit(step) {
+  const dir = activeDirector();
+  if (!dir.aspectRatio || dir.aspectRatio === 'auto') return null;
+  const frame = frameSize(step);
+  const targetVp = resolveAspectViewport(dir.aspectRatio, frame, 1600);
+  return containFrame(frame, targetVp);
+}
+
+function projectStepForStage(step) {
+  if (!step) return step;
+  const fit = stageFrameFit(step);
+  if (!fit) return step;
+  const fitted = fitStepToFrame(step, fit);
+  return {
+    ...fitted,
+    regions: (step.regions || []).map((r) => ({
+      ...r,
+      x: fit.x + r.x * fit.w,
+      y: fit.y + r.y * fit.h,
+      w: r.w * fit.w,
+      h: r.h * fit.h,
+    })),
+  };
+}
+
 function syncCanvasSize() {
   const step = currentStep();
   const frame = frameSize(step);
-  const aspect = frame.height ? frame.width / frame.height : 1.6;
   const dir = activeDirector();
+  const targetVp = resolveAspectViewport(dir.aspectRatio, frame, 1600);
+  const aspect = targetVp.height ? targetVp.width / targetVp.height : 1.6;
   const framed = (state.session?.stageStyle || el.exportStageStyle?.value || 'framed') !== 'bleed';
   const hasChrome = framed && dir.backdrop?.windowChrome !== false;
   const shellPad = framed ? 30 : 0;
@@ -1106,14 +1143,20 @@ async function renderStage() {
   await redactedCanvasFor(step);
   syncCanvasSize();
 
-  const effectiveScale = step.zoomEnabled === false || step.kind === 'result' ? 1 : (step.scale ?? DEFAULT_MOTION.defaultScale);
-  const camera = computeCamera(step.nx, step.ny, effectiveScale);
+  const proj = projectStepForStage(step);
+  const fit = stageFrameFit(step);
+  const rawScale = step.zoomEnabled === false || step.kind === 'result' ? 1 : (step.scale ?? DEFAULT_MOTION.defaultScale);
+  const minFitScale = step.zoomEnabled !== false && step.kind !== 'result' && fit && Math.min(fit.w, fit.h) < 0.72
+    ? clamp(0.92 / Math.max(0.45, Math.min(fit.w, fit.h)), 1, 2.15)
+    : 1;
+  const effectiveScale = clamp(Math.max(rawScale, minFitScale), 1, 2.6);
+  const camera = computeCamera(proj.nx, proj.ny, effectiveScale);
   drawStage(step, camera);
 
-  placeMarkers(step, camera);
-  placeTargetGlow(step, camera, step.kind === 'result' ? 0 : 0.92);
-  targetEditorCtrl.syncOverlay(step, camera, !state.playing && !state.cleanPreview);
-  renderRegionBoxes(step, camera);
+  placeMarkers(proj, camera);
+  placeTargetGlow(proj, camera, step.kind === 'result' ? 0 : 0.92);
+  targetEditorCtrl.syncOverlay(proj, camera, !state.playing && !state.cleanPreview);
+  renderRegionBoxes(proj, camera);
   annotationsCtrl.renderSelection(camera);
 
   const dir = activeDirector();
@@ -1137,17 +1180,24 @@ function drawStage(step, camera, prevStep = null, fadeAlpha = 1) {
   const img = state.images.get(step.id);
   const prevCanvas = prevStep ? (state.redactedCache.get(prevStep.id)?.canvas || state.images.get(prevStep.id)) : null;
 
+  const proj = projectStepForStage(step);
+  const fit = stageFrameFit(step);
+  const dx = fit ? fit.x * width : 0;
+  const dy = fit ? fit.y * height : 0;
+  const dw = fit ? fit.w * width : width;
+  const dh = fit ? fit.h * height : height;
+
   stageCtx.translate(camera.tx * width, camera.ty * height);
   stageCtx.scale(camera.scale, camera.scale);
   if (prevCanvas && fadeAlpha < 1) {
     stageCtx.globalAlpha = 1;
-    stageCtx.drawImage(prevCanvas, 0, 0, width, height);
+    stageCtx.drawImage(prevCanvas, dx, dy, dw, dh);
   }
   stageCtx.globalAlpha = prevCanvas ? fadeAlpha : 1;
-  if (canvas) stageCtx.drawImage(canvas, 0, 0, width, height);
-  else if (img) stageCtx.drawImage(img, 0, 0, width, height);
-  if (Array.isArray(step.annotations) && step.annotations.length) {
-    drawStepAnnotations(stageCtx, step.annotations, width, height);
+  if (canvas) stageCtx.drawImage(canvas, dx, dy, dw, dh);
+  else if (img) stageCtx.drawImage(img, dx, dy, dw, dh);
+  if (Array.isArray(proj.annotations) && proj.annotations.length) {
+    drawStepAnnotations(stageCtx, proj.annotations, width, height);
   }
   stageCtx.globalAlpha = 1;
   stageCtx.restore();
@@ -1181,7 +1231,8 @@ function placeStageCallout(step, camera, visible) {
   const rh = r.h * camera.scale;
   const targetCx = rx + rw / 2;
   const targetCy = ry + rh / 2;
-  const cx = clamp(targetCx, 0.22, 0.78);
+  const narrowStage = (el.stage?.clientWidth || 800) < (el.stage?.clientHeight || 600);
+  const cx = narrowStage ? clamp(targetCx, 0.44, 0.56) : clamp(targetCx, 0.24, 0.76);
   const cy = clamp(targetCy, 0.16, 0.84);
   const gap = 0.044;
   const belowY = ry + rh + gap;
@@ -1518,17 +1569,32 @@ function stagePointFromEvent(event) {
  * wrong part of the screenshot.
  */
 function stageToImage(point, camera) {
+  const fx = (point.x - camera.tx) / camera.scale;
+  const fy = (point.y - camera.ty) / camera.scale;
+  const fit = stageFrameFit(currentStep());
+  if (fit) {
+    return {
+      x: clamp((fx - fit.x) / Math.max(0.001, fit.w), 0, 1),
+      y: clamp((fy - fit.y) / Math.max(0.001, fit.h), 0, 1),
+    };
+  }
   return {
-    x: clamp((point.x - camera.tx) / camera.scale, 0, 1),
-    y: clamp((point.y - camera.ty) / camera.scale, 0, 1),
+    x: clamp(fx, 0, 1),
+    y: clamp(fy, 0, 1),
   };
 }
 
 function activeCamera() {
   const step = currentStep();
   if (!step) return computeCamera(0.5, 0.5, 1);
-  const s = step.zoomEnabled === false || step.kind === 'result' ? 1 : (step.scale ?? DEFAULT_MOTION.defaultScale);
-  return computeCamera(step.nx, step.ny, s);
+  const proj = projectStepForStage(step);
+  const fit = stageFrameFit(step);
+  const rawScale = step.zoomEnabled === false || step.kind === 'result' ? 1 : (step.scale ?? DEFAULT_MOTION.defaultScale);
+  const minFitScale = step.zoomEnabled !== false && step.kind !== 'result' && fit && Math.min(fit.w, fit.h) < 0.72
+    ? clamp(0.92 / Math.max(0.45, Math.min(fit.w, fit.h)), 1, 2.15)
+    : 1;
+  const s = clamp(Math.max(rawScale, minFitScale), 1, 2.6);
+  return computeCamera(proj.nx, proj.ny, s);
 }
 
 el.stage?.addEventListener('pointerdown', async (event) => {
@@ -2448,11 +2514,15 @@ async function goTo(index) {
   syncCanvasSize();
 
   const timeline = buildTimeline(state.session, {
+    stageStyle: state.session.stageStyle || el.exportStageStyle?.value || 'framed',
+    director: activeDirector(),
+    fitViewport: resolveAspectViewport(activeDirector().aspectRatio, frameSize(step), 1600),
     motion: { easing: state.session.motion || el.exportMotion?.value || 'smooth' },
   });
   const scene = timeline.scenes[next];
+  const proj = projectStepForStage(step);
   const initial = sampleTimelineState(timeline, scene.startMs);
-  renderRegionBoxes(step, initial ? initial.camera : scene.camera);
+  renderRegionBoxes(proj, initial ? initial.camera : scene.camera);
 
   cancelAnimationFrame(state.animHandle);
   const start = performance.now();
@@ -2463,14 +2533,14 @@ async function goTo(index) {
     const st = sampleTimelineState(timeline, scene.startMs + elapsed);
     if (st) {
       drawStage(step, st.camera, prevStep, st.fadeAlpha);
-      placeMarkers(step, st.camera, {
+      placeMarkers(proj, st.camera, {
         cursorStage: st.cursorStage,
         cursorGesture: st.cursorGesture,
         cursorScale: st.cursorScale,
         cursorTiltDeg: st.cursorTiltDeg,
       });
-      placeTargetGlow(step, st.camera, st.targetHighlightAlpha);
-      positionRegionBoxes(step, st.camera);
+      placeTargetGlow(proj, st.camera, st.targetHighlightAlpha);
+      positionRegionBoxes(proj, st.camera);
       if (st.showCursor && st.t >= 0.82 && !rippleFired) {
         rippleFired = true;
         fireStageRipples(st.targetStage);
@@ -2479,9 +2549,9 @@ async function goTo(index) {
     if (elapsed < duration) state.animHandle = requestAnimationFrame(tick);
     else {
       drawStage(step, scene.camera);
-      placeMarkers(step, scene.camera);
-      placeTargetGlow(step, scene.camera, step.kind === 'result' ? 0 : 0.72);
-      positionRegionBoxes(step, scene.camera);
+      placeMarkers(proj, scene.camera);
+      placeTargetGlow(proj, scene.camera, step.kind === 'result' ? 0 : 0.72);
+      positionRegionBoxes(proj, scene.camera);
     }
   };
   state.animHandle = requestAnimationFrame(tick);
@@ -2526,6 +2596,9 @@ async function startPlayback() {
   if (!state.playing || !state.session) return;
 
   const timeline = buildTimeline(state.session, {
+    stageStyle: state.session.stageStyle || el.exportStageStyle?.value || 'framed',
+    director: activeDirector(),
+    fitViewport: resolveAspectViewport(activeDirector().aspectRatio, state.session.viewport, 1600),
     motion: { easing: state.session.motion || el.exportMotion?.value || 'smooth' },
   });
   if (!timeline.scenes.length) {
@@ -2555,12 +2628,13 @@ async function startPlayback() {
     const st = sampleTimelineState(timeline, playheadMs);
     if (st) {
       const step = state.session.steps[st.sceneIndex];
+      const proj = projectStepForStage(step);
       const prevStep = st.prevIndex >= 0 ? state.session.steps[st.prevIndex] : null;
       if (st.sceneIndex !== lastSceneIdx) {
         lastSceneIdx = st.sceneIndex;
         state.index = st.sceneIndex;
         syncCanvasSize();
-        renderRegionBoxes(step, st.camera);
+        renderRegionBoxes(proj, st.camera);
         renderTimeline();
         renderInspector();
         el.captionBadge.textContent = String(st.sceneIndex + 1);
@@ -2575,14 +2649,14 @@ async function startPlayback() {
       el.scrubFill.style.width = `${clamp((playheadMs / Math.max(1, timeline.totalMs)) * 100, 0, 100)}%`;
 
       drawStage(step, st.camera, prevStep, st.fadeAlpha);
-      placeMarkers(step, st.camera, {
+      placeMarkers(proj, st.camera, {
         cursorStage: st.cursorStage,
         cursorGesture: st.cursorGesture,
         cursorScale: st.cursorScale,
         cursorTiltDeg: st.cursorTiltDeg,
       });
-      placeTargetGlow(step, st.camera, st.targetHighlightAlpha);
-      positionRegionBoxes(step, st.camera);
+      placeTargetGlow(proj, st.camera, st.targetHighlightAlpha);
+      positionRegionBoxes(proj, st.camera);
 
       if (st.showCursor && st.t >= 0.82 && lastRippleScene !== st.sceneIndex) {
         lastRippleScene = st.sceneIndex;
@@ -2879,9 +2953,8 @@ async function exportGif() {
     const preset = GIF_PRESETS[presetKey] || GIF_PRESETS.balanced;
     const { stageStyle, showLabels, motion } = exportOptions();
     const director = session.director || activeDirector();
-    const { width: gifW, height: gifH } = fitFrameSize(
-      preset.width, Math.round(preset.width * session.viewport.height / session.viewport.width), preset.width,
-    );
+    const targetVp = resolveAspectViewport(director.aspectRatio, session.viewport, preset.width);
+    const { width: gifW, height: gifH } = fitFrameSize(targetVp.width, targetVp.height, preset.width);
     const timeline = buildTimeline(session, {
       stageStyle, director, motion,
       fitViewport: videoViewport(gifW, gifH, stageStyle, director),
@@ -2962,9 +3035,10 @@ async function exportMp4() {
 function renderProjectMp4(session, frames, options, presetKey, { baked = false, start = 0, span = 1 } = {}) {
   if (!session.steps.length) throw new Error(tr('projectNoSteps'));
   const preset = MP4_PRESETS[presetKey] || MP4_PRESETS.balanced;
-  const { width, height } = fitFrameSize(session.viewport.width, session.viewport.height, preset.maxWidth);
-  const { stageStyle, motion, showLabels } = options;
   const director = session.director || options.director;
+  const targetVp = resolveAspectViewport(director?.aspectRatio, session.viewport, preset.maxWidth);
+  const { width, height } = fitFrameSize(targetVp.width, targetVp.height, preset.maxWidth);
+  const { stageStyle, motion, showLabels } = options;
   return renderMp4((outW, outH) => buildTimeline(session, {
     stageStyle, director, motion, fitViewport: videoViewport(outW, outH, stageStyle, director),
   }), {
