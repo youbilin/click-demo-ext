@@ -27,6 +27,7 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildExtension } from '../scripts/build-ext.mjs';
+import { pollPage } from './poll.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WORK = resolve(ROOT, '.e2e');
@@ -301,7 +302,7 @@ await studio.waitForTimeout(2800);
 const editorReady = await studio.evaluate(() => !document.getElementById('editor')?.hidden);
 check('studio opens the recorded session', editorReady);
 await studio.locator('#play-btn').click();
-await studio.waitForFunction(() => document.querySelector('#step-counter')?.textContent.startsWith('2 /'), { timeout: 10000 });
+await studio.waitForFunction(() => document.querySelector('#step-counter')?.textContent.startsWith('2 /'), null, { timeout: 10000 });
 await studio.locator('#play-btn').click();
 check('Studio playback reaches the adjacent preloaded step', true);
 
@@ -415,10 +416,10 @@ if (!process.env.CLICKVIDEO_E2E_IMPORT) {
 } else {
   await studio.locator('[data-project-action="import"]').click();
 }
-const importedId = await studio.waitForFunction(async ({ originalId, title }) => {
+const importedId = await pollPage(studio, async ({ originalId, title }) => {
   const result = await chrome.runtime.sendMessage({ type: 'LIST_SESSIONS' });
   return result.sessions.find((row) => row.id !== originalId && row.title === title)?.id;
-}, { originalId: bundle.session.id, title: incoming.session.title }).then((handle) => handle.jsonValue());
+}, { originalId: bundle.session.id, title: incoming.session.title });
 const imported = await studio.evaluate(async (id) => {
   const [detail, frames] = await Promise.all([
     chrome.runtime.sendMessage({ type: 'GET_SESSION', id }),
@@ -437,10 +438,11 @@ await studio.locator('.session-item[aria-current="true"]').first().waitFor();
 if (process.env.CLICKVIDEO_E2E_IMPORT) {
   check('Windows steps retain their source in Chromium', imported.session.steps.some((step) => step.source === 'desktop'));
   const original = studio.locator('.session-item').filter({ hasText: bundle.session.title }).first();
+  if (await studio.locator('#sidebar').evaluate((sidebar) => sidebar.classList.contains('is-collapsed'))) await studio.locator('#drawer-toggle-btn').click();
   await original.click();
   await studio.locator('#project-append-btn').click();
   await studio.locator('[data-project-action="append-local"]').click();
-  await studio.waitForFunction(async ({ id, n }) => {
+  await pollPage(studio, async ({ id, n }) => {
     const { session } = await chrome.runtime.sendMessage({ type: 'GET_SESSION', id });
     return session?.steps.length === n && session.steps.at(-1).source === 'desktop';
   }, { id: bundle.session.id, n: bundle.session.steps.length + incoming.session.steps.length });

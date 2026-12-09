@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir, rename, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -180,11 +180,12 @@ try {
 
   if (process.argv[2]) {
     await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
+    if (await studio.locator('#sidebar').evaluate((sidebar) => sidebar.classList.contains('is-collapsed'))) await studio.locator('#drawer-toggle-btn').click();
     await studio.locator('.session-item').filter({ hasText: expected.session.title }).click();
     const history = async () => (await invoke('workspace_list_project_versions', { id: browserId })).versions;
     const project = async () => (await invoke('workspace_get_session', { id: browserId })).session;
     const initialId = (await project()).steps[0].originId;
-    await studio.locator('.step-item[data-index="0"] button[title="Move down"]').click();
+    await studio.locator('.step-item[data-index="0"] button[title="Move later"]').click();
     const desktopBranch = await waitFor('desktop reorder', async () => {
       const session = await project();
       return session.steps[1]?.originId === initialId ? session : null;
@@ -220,7 +221,7 @@ try {
     assert.equal(merged.steps.at(-1).viewport.width, bundle.session.steps[0].viewport.width);
     assert.equal(merged.steps.at(-1).viewport.height, bundle.session.steps[0].viewport.height);
     await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
-    await studio.locator(`.step-item[data-index="${merged.steps.length - 1}"] button[title="Move up"]`).click();
+    await studio.locator(`.step-item[data-index="${merged.steps.length - 1}"] button[title="Move earlier"]`).click();
     await waitFor('browser → desktop → browser timeline', async () => {
       const sources = (await project()).steps.map((step) => step.source);
       return sources.join(',') === 'browser,desktop,browser';
@@ -247,6 +248,54 @@ try {
     for (const suffix of ['.html', '.mp4', '.md']) assert.ok(zip.names.some((entry) => entry.endsWith(suffix)), zip.names.join(', '));
     assert.ok(zip.names.some((entry) => entry.startsWith('assets/')));
   }
+  // Exercise real disk failure inside this test's isolated workspace only.
+  const startedForFailure = await invoke('desktop_confirm_capture_target', {
+    target: { mode: 'window', hwnd, pid, title: 'Storage failure fixture', appName: 'Fixture', rect: { x, y, width, height } },
+  });
+  assert.equal(startedForFailure.ok, true);
+  const failedId = startedForFailure.snapshot.sessionId;
+  const workspaceDir = (await invoke('desktop_get_config')).config.workspaceDir;
+  assert.ok(resolve(workspaceDir).toLowerCase().startsWith((resolve(dir) + sep).toLowerCase()));
+  const folders = await readdir(workspaceDir);
+  let framesPath;
+  for (const folder of folders) {
+    const current = await readFile(join(workspaceDir, folder, 'session.json'), 'utf8').catch(() => null);
+    if (current && JSON.parse(current).id === failedId) framesPath = join(workspaceDir, folder, 'frames');
+  }
+  assert.ok(framesPath);
+  const previousFrames = `${framesPath}.e2e-backup`;
+  await rename(framesPath, previousFrames);
+  await writeFile(framesPath, 'Test fixture preventing directory writes');
+  try {
+    assert.equal((await invoke('desktop_capture_result_step')).ok, true);
+    await waitFor('visible native disk failure', async () => (await snapshot()).canRetry);
+    assert.equal((await snapshot()).stepCount, 0);
+  } finally {
+    await unlink(framesPath);
+    await rename(previousFrames, framesPath);
+  }
+  assert.equal((await invoke('desktop_resume_recording')).ok, true);
+  await waitFor('native save retry', async () => {
+    const current = await snapshot();
+    return current.stepCount === 1 && !current.canRetry;
+  });
+  assert.equal((await invoke('desktop_stop_recording')).snapshot.stepCount, 1);
+
+  const inventory = (await invoke('desktop_list_capture_targets')).targets;
+  for (const monitor of inventory.monitors) {
+    const region = { x: monitor.x + 40, y: monitor.y + 40, width: 120, height: 80 };
+    const start = await invoke('desktop_confirm_capture_target', { target: { mode: 'region', monitorId: monitor.id, rect: region } });
+    assert.equal(start.ok, true, JSON.stringify(start));
+    await invoke('desktop_capture_result_step');
+    await waitFor(`physical capture on ${monitor.name}`, async () => (await snapshot()).stepCount === 1);
+    const final = await invoke('desktop_stop_recording');
+    const captured = (await invoke('workspace_get_session', { id: final.snapshot.sessionId })).session.steps[0];
+    assert.equal(captured.viewport.width, region.width);
+    assert.equal(captured.viewport.height, region.height);
+    assert.equal(captured.nx, 0.5);
+    assert.equal(captured.ny, 0.5);
+  }
+  console.log(`Native disk recovery and ${inventory.monitors.length} monitor geometry checks passed. Scale factors: ${inventory.monitors.map((monitor) => monitor.scaleFactor).join(', ')}`);
   assert.deepEqual(errors, []);
   console.log(`Desktop recording, undo, OCR, project transfer, and requested version workflows passed. Export: ${outputPath}`);
 } finally {

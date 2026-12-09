@@ -66,7 +66,16 @@ jobs:
 
       - name: Run the extension in a real browser
         working-directory: .e2e
+        env:
+          CLICKVIDEO_E2E_LONG_EXPORT: '1'
         run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node run-e2e.mjs
+
+      - name: Verify shipped activeTab permissions and failure recovery
+        working-directory: .e2e
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xdotool
+          xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node permissions-e2e.mjs
 
       - name: Upload browser artifacts
         if: always()
@@ -127,8 +136,8 @@ jobs:
           name: click-demo-ext-zip
           path: dist/*.zip
 
-  pages:
-    name: Deploy demo site
+  pages-build:
+    name: Build demo site
     runs-on: ubuntu-latest
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -136,9 +145,6 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -157,6 +163,27 @@ jobs:
         with:
           path: dist
 
+  pages:
+    name: Deploy demo site
+    runs-on: ubuntu-latest
+    needs: pages-build
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Wait for the uploaded artifact to become visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/wait-pages-artifact.mjs
       - id: deploy
         uses: actions/deploy-pages@v4
 

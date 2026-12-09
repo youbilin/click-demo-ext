@@ -790,7 +790,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         }
       }
       await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/recorder.js'] });
-    } catch {
+    } catch (error) {
+      console.warn('[ClickVideo] Recorder reinjection failed:', error?.message || error);
       await stopRecording({ reason: 'cross_origin' });
     }
   });
