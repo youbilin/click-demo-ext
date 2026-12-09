@@ -241,6 +241,7 @@ export function createProjectController({ api, getCurrent, ensureSaved, onChange
     for (const row of others) {
       const item = document.createElement('div');
       item.className = 'project-row';
+      item.dataset.sessionId = row.id;
       paragraph(tr('projectVersionRow', { title: row.title, n: row.stepCount, date: formatDate(row.updatedAt) }), item);
       const tooLarge = row.stepCount + target.steps.length > MAX_STEPS;
       action(tooLarge ? 'projectAppendLimit' : 'projectAppendSteps',

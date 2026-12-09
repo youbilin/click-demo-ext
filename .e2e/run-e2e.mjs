@@ -568,11 +568,11 @@ await studio.locator('#project-dialog').waitFor({ state: 'hidden' });
 await studio.locator('.session-item[aria-current="true"]').first().waitFor();
 if (process.env.CLICKVIDEO_E2E_IMPORT) {
   check('Windows steps retain their source in Chromium', imported.session.steps.some((step) => step.source === 'desktop'));
-  const original = studio.locator('.session-item').filter({ hasText: bundle.session.title }).first();
+  const original = studio.locator(`.session-item[data-session-id="${bundle.session.id}"]`);
   if (await studio.locator('#sidebar').evaluate((sidebar) => sidebar.classList.contains('is-collapsed'))) await studio.locator('#drawer-toggle-btn').click();
   await original.click();
   await studio.locator('#project-append-btn').click();
-  await studio.locator('[data-project-action="append-local"]').click();
+  await studio.locator(`.project-row[data-session-id="${importedId}"] [data-project-action="append-local"]`).click();
   await pollPage(studio, async ({ id, n }) => {
     const { session } = await chrome.runtime.sendMessage({ type: 'GET_SESSION', id });
     return session?.steps.length === n && session.steps.at(-1).source === 'desktop';

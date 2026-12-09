@@ -47,6 +47,10 @@ try {
   if (await page.locator('#sidebar').evaluate((node) => node.classList.contains('is-collapsed'))) await page.locator('#drawer-toggle-btn').click();
   await page.locator('#refresh-btn').click();
   await page.locator('#project-search').fill('LIBRARY tutorial');
+  await pollPage(page, (id) => {
+    const rows = document.querySelectorAll('#session-list .session-item');
+    return rows.length === 1 && rows[0].dataset.sessionId === id;
+  }, libraryFixture.session.id);
   assert.equal(await page.locator('#session-list .session-item').count(), 1);
   await page.locator('#session-list .session-item').click();
   await page.locator('#archive-project-btn').click();
