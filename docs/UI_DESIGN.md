@@ -18,7 +18,7 @@ Studio and the extension popup resolve the saved theme or system preference. Nat
 
 Menus and dialogs have short entrance transitions. The project drawer uses a 240 ms easing curve. The system's reduced-motion preference disables nonessential CSS transitions and animation. All surfaces retain visible keyboard focus and readable primary-action contrast.
 
-Workspace settings describe storage, startup behavior and recording shortcuts in plain language. Unavailable shortcuts show their names and a suggested action; registration diagnostics remain in logs. During a failed save, the native HUD prioritizes Retry save and Stop within its existing window.
+Workspace settings describe storage, startup behavior and recording shortcuts in plain language. Unavailable shortcuts show their names and a suggested action; registration diagnostics remain in logs. The native HUD fits its 424×56 window in English and Chinese with system or Arial fallback fonts. During a failed save, it prioritizes Retry save and Stop.
 
 ## Verification and images
 

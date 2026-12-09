@@ -249,12 +249,15 @@ try {
       for (const state of ['recording', 'paused', 'failed']) {
         await hud.goto(`http://127.0.0.1:${server.address().port}/apps/desktop/dist-web/overlay/hud.html?theme=${theme}&lang=${lang}&state=${state}`);
         await pollPage(hud, (theme) => document.documentElement.dataset.theme === theme, theme);
-        const bounds = await hud.locator('#capsule').evaluate((node) => {
-          const r = node.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight };
-        });
         await hud.screenshot({ path: resolve(output, `hud-${theme}-${lang}-${state}.png`), animations: 'disabled' });
-        assert.ok(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= bounds.width && bounds.bottom <= bounds.height,
-          `${lang} ${state} controls must fit the native window: ${JSON.stringify(bounds)}`);
+        for (const font of ['system', 'Arial, sans-serif']) {
+          if (font !== 'system') await hud.locator('html').evaluate((node, family) => node.style.setProperty('--font-ui', family), font);
+          const bounds = await hud.locator('#capsule').evaluate((node) => {
+            const r = node.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight };
+          });
+          assert.ok(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= bounds.width && bounds.bottom <= bounds.height,
+            `${lang} ${state} controls must fit the native window with ${font}: ${JSON.stringify(bounds)}`);
+        }
       }
     }
     await selector.goto(`http://127.0.0.1:${server.address().port}/apps/desktop/dist-web/overlay/selector.html?theme=${theme}`);

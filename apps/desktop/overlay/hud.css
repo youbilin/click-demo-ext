@@ -2,7 +2,7 @@
 
 * { box-sizing: border-box; user-select: none; }
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; display: grid; place-items: center; font: 12px/1.4 var(--font-ui); color: var(--fg); -webkit-font-smoothing: antialiased; }
-.capsule { display: flex; align-items: center; gap: 6px; padding: 7px 9px 7px 12px; border-radius: 16px; background: var(--glass); backdrop-filter: blur(20px); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
+.capsule { display: flex; align-items: center; gap: 4px; padding: 7px 9px 7px 12px; border-radius: 16px; background: var(--glass); backdrop-filter: blur(20px); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
 .capsule.is-flash { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-float); }
 .capsule.is-save-failed { border-color: var(--danger); }
 .capsule.is-save-failed #snap-btn, .capsule.is-save-failed #undo-btn { display: none; }
@@ -15,7 +15,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 .step-badge { font-weight: 620; font-variant-numeric: tabular-nums; min-width: 42px; color: var(--fg); }
 .divider { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
-.hud-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; background: transparent; color: var(--fg); border-radius: 8px; padding: 7px 10px; min-height: 32px; font: inherit; font-size: 11.5px; font-weight: 580; cursor: pointer; white-space: nowrap; transition: background var(--motion-fast), transform 80ms; }
+.hud-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; background: transparent; color: var(--fg); border-radius: 8px; padding: 7px 8px; min-height: 32px; font: inherit; font-size: 11.5px; font-weight: 580; cursor: pointer; white-space: nowrap; transition: background var(--motion-fast), transform 80ms; }
 .hud-btn:hover { background: var(--panel-2); }
 .hud-btn:active { transform: translateY(1px); }
 .hud-btn:disabled { opacity: 0.4; cursor: not-allowed; }
