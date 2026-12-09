@@ -116,6 +116,7 @@ fn desktop_set_config(
 
     if updated.workspace_dir != prev.workspace_dir {
         let _ = app.emit("clickdemo://workspace-changed", &updated);
+        ocr::resume_pending_jobs(app.clone());
     }
 
     json!({ "ok": true, "config": updated })
@@ -156,6 +157,7 @@ async fn desktop_pick_workspace_dir(
         })?;
 
     let _ = app.emit("clickdemo://workspace-changed", &updated);
+    ocr::resume_pending_jobs(app.clone());
     Ok(json!({ "ok": true, "config": updated }))
 }
 
@@ -517,7 +519,7 @@ fn workspace_save_session(state: State<'_, AppState>, session: Value) -> Value {
     match state
         .workspace
         .lock()
-        .and_then(|ws| Ok(ws.save_session(session)))
+        .and_then(|ws| Ok(ws.save_studio_session(session)))
     {
         Ok(Ok(saved)) => json!({ "ok": true, "session": saved }),
         Ok(Err(err)) => json!({ "ok": false, "reason": "fs_error", "message": err }),
@@ -688,6 +690,7 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle();
+            ocr::resume_pending_jobs(handle.clone());
             let tray_handles = setup_tray(handle, &initial_config)?;
             if let Ok(mut guard) = app.state::<AppState>().tray_items.lock() {
                 *guard = Some(tray_handles);

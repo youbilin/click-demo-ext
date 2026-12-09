@@ -441,8 +441,12 @@ fn run_capture_worker(
                 if !rect.is_valid() {
                     continue;
                 }
+                let hwnd = match &target {
+                    CaptureTarget::Window { hwnd, .. } => Some(*hwnd),
+                    _ => None,
+                };
                 let Ok((rgba, out_w, out_h)) =
-                    capture_rect_rgba_scaled(rect, DEFAULT_MAX_CAPTURE_WIDTH)
+                    capture_window_or_rect_rgba_scaled(hwnd, rect, DEFAULT_MAX_CAPTURE_WIDTH, true)
                 else {
                     continue;
                 };

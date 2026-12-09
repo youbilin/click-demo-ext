@@ -66,7 +66,11 @@ export function denormalizePoint(nx, ny, viewport) {
 export const REGION_MODES = ['pixelate', 'blur', 'solid'];
 export const ANNOTATION_TYPES = ['rect', 'arrow', 'badge', 'highlight', 'text'];
 export const CAPTURE_MODES = ['window', 'region', 'display'];
-export const OCR_STATUSES = ['pending', 'done', 'skipped'];
+export const OCR_STATUSES = ['pending', 'done', 'failed', 'skipped'];
+
+export function isFrameAwaitingReview(step) {
+  return step?.ocrStatus === 'pending' || step?.ocrStatus === 'failed';
+}
 
 const SAFE_HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 

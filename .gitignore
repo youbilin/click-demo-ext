@@ -12,6 +12,8 @@ dist/
 .e2e/profile/
 .e2e/profile-*/
 .e2e/artifacts/
+.e2e/browser-artifacts/
+.e2e/desktop.clickdemo.json
 
 # Monorepo build outputs
 apps/extension/dist-unpacked/

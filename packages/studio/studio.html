@@ -27,7 +27,7 @@
           <option value="display" data-i18n="modeOptDisplay">🖥️ Display</option>
         </select>
       </div>
-      <button id="import-btn" class="btn" type="button" data-i18n="btnImportJson">Import JSON</button>
+      <button id="import-btn" class="btn" type="button" data-i18n="btnImportJson">Import project</button>
       <input id="import-input" type="file" accept="application/json,.json" hidden />
       <span id="storage-pill" class="pill"></span>
     </div>
@@ -112,7 +112,7 @@
               <button type="button" data-export="html-embed" data-i18n="menuEmbedHtml">Embeddable card (HTML)</button>
               <button type="button" data-export="gif" data-i18n="menuGif">Animated GIF</button>
               <button type="button" data-export="mp4" data-i18n="menuMp4">MP4 (WebCodecs)</button>
-              <button type="button" data-export="bundle" data-i18n="menuBundle">Project bundle (JSON + frames)</button>
+              <button type="button" data-export="bundle" data-i18n="menuBundle">Transfer project (.clickdemo.json)</button>
               <button type="button" data-export="json" data-i18n="menuJson">Session metadata (JSON)</button>
               <hr />
               <button type="button" data-export="copy-embed" data-i18n="menuCopyEmbed">Copy &lt;iframe&gt; embed code</button>
@@ -256,6 +256,7 @@
             <h3 data-i18n="panelDetails">Step details</h3>
           </div>
           <div id="inspector" class="inspector">
+            <button id="confirm-redaction-btn" type="button" class="btn" hidden data-i18n="btnConfirmRedaction">Confirm frame reviewed</button>
             <label class="field">
               <span data-i18n="fieldCaption">Caption</span>
               <input id="step-label" type="text" maxlength="240" />

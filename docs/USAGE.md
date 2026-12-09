@@ -1,20 +1,24 @@
 # Using ClickDemo
 
-Five minutes from install to a demo embedded in your README.
+The browser extension and Windows desktop app each record, edit, and export independently. Both open the same portable project format.
 
 ## 1. Install
 
 ```bash
 git clone https://github.com/youbilin/click-demo-ext.git
+cd click-demo-ext
+node scripts/build-ext.mjs
 ```
 
 1. Open `chrome://extensions/`
 2. Turn on **Developer mode** (top right)
-3. **Load unpacked** → pick the cloned `click-demo-ext` folder
+3. **Load unpacked** → pick `apps/extension/dist-unpacked/`
 4. Pin the ClickDemo icon to the toolbar
 
 Requirements: Chrome / Edge 116+ (Manifest V3, `OffscreenCanvas` in service
 workers, WebCodecs for MP4).
+
+For the Windows app, follow the [desktop quick start](../apps/desktop/README.md).
 
 ## 2. Record
 
@@ -75,10 +79,15 @@ The preview already shows the redacted result, so what you see is what ships.
 | More → **Embeddable card (HTML)** | `*-embed.html` | `<iframe>` inside a docs site or README |
 | More → **Animated GIF** | `*.gif` | Drag straight into a GitHub README |
 | More → **MP4 (WebCodecs)** | `*.mp4` | Twitter/X, YouTube, a landing page |
-| More → **Session JSON** | `*.json` | Version control, bug reports, re-import |
+| More → **Session JSON** | `*.json` | Metadata for version control and bug reports |
+| More → **Transfer project** | `*.clickdemo.json` | Move an editable copy between the extension and Desktop |
 
 Export options in the **More** menu: theme (auto/dark/light), autoplay, captions,
 and "verify pixel redaction" (adds the coverage check to the toast).
+
+### Move a project between clients
+
+Choose **More → Transfer project** in the source Studio and **Import project** in the destination Studio. Each import creates an editable copy with the step order, redacted screenshots, annotations, and settings. Either client can export the edited copy for the return trip.
 
 ### Embedding the card
 

@@ -32,7 +32,7 @@ import {
 } from '../packages/core/director.js';
 import { buildTimeline } from '../packages/core/motion-engine.js';
 import { exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../packages/core/html-exporter.js';
-import { addRegion, moveStepTo, removeStep, updateStep } from '../packages/core/model.js';
+import { addRegion, isFrameAwaitingReview, moveStepTo, removeStep, updateStep } from '../packages/core/model.js';
 import { bytesToDataUrl, dataUrlToBytes, sanitizeImportedSession } from '../packages/core/storage.js';
 
 const SERVER_INFO = { name: 'clickdemo-mcp', version: '1.0.0' };
@@ -228,6 +228,12 @@ function frameDataUrlForStep(session, frames, idx) {
   const step = session.steps[idx];
   if (!step) return null;
   return frames[step.id] || frames[`f${idx}`] || frames[String(idx)] || null;
+}
+
+function checkExportFrames(session) {
+  if (session.steps.some(isFrameAwaitingReview)) {
+    throw new Error('Review frames awaiting desktop OCR before exporting');
+  }
 }
 
 function textResult(obj) {
@@ -574,6 +580,7 @@ export async function handleToolCall(name, args = {}) {
       const { session, frames } = loadProject(args.projectPath);
       const idx = findStepIndex(session, args);
       const step = session.steps[idx];
+      if (isFrameAwaitingReview(step)) throw new Error('This frame is awaiting desktop redaction review');
       const url = frameDataUrlForStep(session, frames, idx);
       const meta = {
         index: idx + 1,
@@ -754,6 +761,7 @@ export async function handleToolCall(name, args = {}) {
 
     case 'export_html': {
       const { session, frames } = loadProject(args.projectPath);
+      checkExportFrames(session);
       const html = exportInteractiveHtml(session, {
         frames,
         lang: args.lang === 'en' ? 'en' : 'zh',
@@ -772,6 +780,7 @@ export async function handleToolCall(name, args = {}) {
 
     case 'export_remotion_assets': {
       const { session, frames } = loadProject(args.projectPath);
+      checkExportFrames(session);
       const outDir = resolvePath(args.outputDir);
       const framesDir = join(outDir, 'frames');
       mkdirSync(framesDir, { recursive: true });

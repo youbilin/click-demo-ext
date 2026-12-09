@@ -229,30 +229,29 @@ export function createTauriAdapter({ invoke, listen } = {}) {
             const created = await call('workspace_save_session', { session });
             if (!created?.ok) return created || { ok: false, reason: 'save_failed' };
             const persistedSession = created.session || session;
-            let frameCount = 0;
-            for (const step of persistedSession.steps || []) {
-              const dataUrl = frames[step.id];
-              if (!dataUrl) continue;
-              const saved = await call('workspace_save_frame', {
-                sessionId: persistedSession.id,
-                stepId: step.id,
-                dataUrl,
-                width: step.viewport?.width || persistedSession.viewport?.width || 1280,
-                height: step.viewport?.height || persistedSession.viewport?.height || 800,
-                mime: mimeFromDataUrl(dataUrl),
-                previousFrameId: null,
-              });
-              if (saved?.ok) {
+            try {
+              for (const step of persistedSession.steps || []) {
+                const dataUrl = frames[step.id];
+                if (!dataUrl) continue;
+                const saved = await call('workspace_save_frame', {
+                  sessionId: persistedSession.id,
+                  stepId: step.id,
+                  dataUrl,
+                  width: step.viewport?.width || persistedSession.viewport?.width || 1280,
+                  height: step.viewport?.height || persistedSession.viewport?.height || 800,
+                  mime: mimeFromDataUrl(dataUrl),
+                  previousFrameId: null,
+                });
+                if (!saved?.ok) throw new Error(saved?.message || saved?.reason || 'Could not save project frame');
                 step.frameId = saved.frameId;
-                frameCount += 1;
               }
+              const finalized = await call('workspace_save_session', { session: persistedSession });
+              if (!finalized?.ok) throw new Error(finalized?.message || finalized?.reason || 'Could not save project');
+              return { ok: true, session: finalized.session, frameCount: Object.keys(frames).length };
+            } catch (error) {
+              await call('workspace_delete_session', { id: persistedSession.id }).catch(() => {});
+              throw error;
             }
-            const finalized = await call('workspace_save_session', { session: persistedSession });
-            return {
-              ok: Boolean(finalized?.ok),
-              session: finalized?.session || persistedSession,
-              frameCount,
-            };
           }
           case 'GET_DESKTOP_CONFIG':
             return await call('desktop_get_config');

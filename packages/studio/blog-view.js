@@ -22,6 +22,7 @@ export function createBlogViewController({
   getCropMode,
   setCropMode,
   getRedactedCanvasFor,
+  checkStepExport,
   pushUndo,
   persistSession,
   scheduleAutosave,
@@ -41,6 +42,7 @@ export function createBlogViewController({
 
   async function copyStepImage(step) {
     try {
+      checkStepExport(step);
       const base = await getRedactedCanvasFor(step);
       if (!base) {
         toast(tr('stageEmpty'), 'error');

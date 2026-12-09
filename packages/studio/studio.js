@@ -29,6 +29,7 @@ import {
   EASINGS,
   projectPoint,
   sampleTimelineState,
+  sceneAtTime,
   suggestScaleForStep,
 } from '../core/motion-engine.js';
 import { applyI18n, detectLang, pluralS, t } from '../core/i18n.js';
@@ -50,7 +51,6 @@ import {
 } from '../core/blog-exporter.js';
 import { renderMp4, drawTimelineFrame, MP4_PRESETS } from '../core/mp4-muxer.js';
 import { GifEncoder, GIF_PRESETS } from '../core/gif-encoder.js';
-import { sanitizeImportedSession } from '../core/storage.js';
 import { getPlatformAdapter } from './adapter.js';
 import { createAnnotationController } from './annotations.js';
 import { createBlogViewController } from './blog-view.js';
@@ -123,6 +123,7 @@ const el = {
   addBlur: $('add-blur-btn'),
   zoomIn: $('zoom-in-btn'),
   zoomOut: $('zoom-out-btn'),
+  confirmRedaction: $('confirm-redaction-btn'),
   stepLabel: $('step-label'),
   stepNote: $('step-note'),
   stepZoomEnabled: $('step-zoom-enabled'),
@@ -356,10 +357,26 @@ function toast(message, kind = 'ok', ms = 3200) {
   }, ms);
 }
 
+function checkStepExport(step) {
+  if (step.ocrStatus === 'pending') throw new Error(tr('toastOcrPending'));
+  if (step.ocrStatus === 'failed') throw new Error(tr('toastOcrFailed'));
+}
+
+function checkExportCancelled() {
+  if (state.cancelExport) throw new DOMException('Export cancelled', 'AbortError');
+}
+
+function reportExportError(error, fallback) {
+  if (error.name !== 'AbortError') toast(`${fallback} ${error.message}`, 'error', 6000);
+}
+
 function showProgress(label) {
+  if (!el.progress.hidden) return false;
+  state.cancelExport = false;
   el.progressLabel.textContent = label;
   el.progressFill.style.width = '0%';
   el.progress.hidden = false;
+  return true;
 }
 
 function setProgress(value, label) {
@@ -434,7 +451,7 @@ function frameSize(step) {
 }
 
 function regionsKey(step) {
-  return JSON.stringify((step?.regions || []).map((r) => [r.x, r.y, r.w, r.h, r.mode]));
+  return JSON.stringify((step?.regions || []).map((r) => [r.x, r.y, r.w, r.h, r.mode, r.baked]));
 }
 
 /**
@@ -456,11 +473,11 @@ async function redactedCanvasFor(step) {
   ctx.fillRect(0, 0, width, height);
   if (img) ctx.drawImage(img, 0, 0, width, height);
 
-  if (step.regions?.length) {
+  const regions = (step.regions || []).filter((region) => !region.baked);
+  if (regions.length) {
     const image = ctx.getImageData(0, 0, width, height);
-    const working = { data: new Uint8ClampedArray(image.data), width, height };
-    applyRedactions(working, step.regions, {});
-    ctx.putImageData(new ImageData(working.data, width, height), 0, 0);
+    applyRedactions(image, regions, {});
+    ctx.putImageData(image, 0, 0);
   }
 
   state.redactedCache.set(step.id, { key, canvas });
@@ -524,15 +541,20 @@ function renderSessionList() {
   }
 }
 
+let selectionRevision = 0;
+
 async function selectSession(id) {
-  if (state.session && state.dirty) await persistSession();
+  const request = ++selectionRevision;
+  if (state.session && state.dirty && (!(await persistSession()) || state.dirty)) return;
   const res = await api.send('GET_SESSION', { id });
   if (!res.ok) {
     toast('That demo could not be loaded.', 'error');
     return;
   }
   const framesRes = await api.send('GET_SESSION_FRAMES', { id });
+  if (request !== selectionRevision || state.dirty) return;
   state.session = res.session;
+  setSavePill(null);
   state.frames = framesRes.ok ? framesRes.frames : {};
   state.images.clear();
   state.redactedCache.clear();
@@ -588,7 +610,7 @@ async function applySnapshot(snap) {
   state.frames = { ...snap.frames };
   state.index = clamp(snap.index, 0, Math.max(0, (snap.session.steps?.length || 1) - 1));
   state.redactedCache.clear();
-  state.dirty = true;
+  markDirty();
   // Re-save any frame restored by undo if it was deleted from IndexedDB.
   for (const step of state.session.steps || []) {
     if (typeof state.frames[step.id] === 'string' && state.frames[step.id].startsWith('data:') && !step.frameId) {
@@ -642,6 +664,13 @@ window.addEventListener('resize', () => {
 });
 
 let autosaveTimer = 0;
+let editRevision = 0;
+let saveQueue = Promise.resolve();
+
+function markDirty() {
+  editRevision += 1;
+  state.dirty = true;
+}
 
 function setSavePill(mode) {
   if (!el.saveStatus) return;
@@ -655,35 +684,48 @@ function setSavePill(mode) {
 }
 
 function scheduleAutosave() {
-  state.dirty = true;
+  markDirty();
   setSavePill('saving');
   clearTimeout(autosaveTimer);
   autosaveTimer = setTimeout(() => {
-    persistSession().catch(() => {});
+    void persistSession();
   }, 420);
 }
 
-async function persistSession() {
+function persistSession() {
   clearTimeout(autosaveTimer);
-  if (!state.session) return;
-  setSavePill('saving');
-  const res = await api.send('SAVE_SESSION', { session: state.session });
-  if (!res.ok) {
-    setSavePill(null);
-    toast('Could not save. Storage may be full.', 'error');
-    return;
-  }
-  state.session = res.session;
-  state.dirty = false;
-  setSavePill('saved');
-  const row = state.sessions.find((s) => s.id === res.session.id);
-  if (row) {
-    row.title = res.session.title;
-    row.stepCount = res.session.steps.length;
-    row.regionCount = countRegions(res.session);
-    row.updatedAt = res.session.updatedAt;
-    renderSessionList();
-  }
+  const sessionId = state.session?.id;
+  saveQueue = saveQueue.then(async () => {
+    if (!sessionId || state.session?.id !== sessionId || !state.dirty) return true;
+    const revision = editRevision;
+    const snapshot = { ...structuredClone(state.session), updatedAt: Date.now() };
+    setSavePill('saving');
+    try {
+      const res = await api.send('SAVE_SESSION', { session: snapshot });
+      if (!res?.ok) throw new Error(res?.message || res?.reason || 'storage error');
+      const row = state.sessions.find((item) => item.id === sessionId);
+      if (row) {
+        row.title = res.session.title;
+        row.stepCount = res.session.steps.length;
+        row.regionCount = countRegions(res.session);
+        row.updatedAt = res.session.updatedAt;
+        renderSessionList();
+      }
+      if (state.session?.id === sessionId && editRevision === revision) {
+        state.session.updatedAt = res.session.updatedAt;
+        state.dirty = false;
+        setSavePill('saved');
+      }
+      return true;
+    } catch (error) {
+      if (state.session?.id === sessionId) {
+        setSavePill(null);
+        toast(`${tr('toastSaveFailed')} ${error.message}`, 'error');
+      }
+      return false;
+    }
+  });
+  return saveQueue;
 }
 
 /* --------------------------------- editor --------------------------------- */
@@ -1050,7 +1092,7 @@ async function dropRegion(index) {
   pushUndo();
   const { session } = removeRegion(state.session, step.id, index);
   state.session = session;
-  state.dirty = true;
+  markDirty();
   state.redactedCache.delete(step.id);
   await persistSession();
   await renderStage();
@@ -1064,7 +1106,7 @@ async function changeRegionMode(index, nextMode) {
   pushUndo();
   const { session } = updateRegion(state.session, step.id, index, { mode: nextMode });
   state.session = session;
-  state.dirty = true;
+  markDirty();
   state.redactedCache.delete(step.id);
   await persistSession();
   await renderStage();
@@ -1078,7 +1120,7 @@ async function addRegionToCurrent(region) {
   pushUndo();
   const { session } = addRegion(state.session, step.id, region);
   state.session = session;
-  state.dirty = true;
+  markDirty();
   state.redactedCache.delete(step.id);
   await persistSession();
   await renderStage();
@@ -1156,7 +1198,7 @@ el.autoZoom?.addEventListener('click', async () => {
   pushUndo();
   const { session } = updateStep(state.session, step.id, { scale: ideal, zoomEnabled: ideal > 1.04 });
   state.session = session;
-  state.dirty = true;
+  markDirty();
   await persistSession();
   await performStageUpdate();
   renderInspector();
@@ -1171,7 +1213,7 @@ async function nudgeZoom(delta) {
   const next = clamp((step.scale ?? 1.55) + delta, 1, 2.6);
   const { session } = updateStep(state.session, step.id, { scale: next, zoomEnabled: next > 1.04 });
   state.session = session;
-  state.dirty = true;
+  markDirty();
   await persistSession();
   await performStageUpdate();
   renderInspector();
@@ -1225,7 +1267,7 @@ el.stage?.addEventListener('pointerdown', async (event) => {
       y: imgPt.y * vp.height,
     });
     state.session = session;
-    state.dirty = true;
+    markDirty();
     await persistSession();
     await renderStage();
     toast(tr('toastTargetMoved'));
@@ -1410,7 +1452,7 @@ async function reorder(stepId, direction) {
     const idx = session.steps.findIndex((s) => s.id === currentId);
     if (idx >= 0) state.index = idx;
   }
-  state.dirty = true;
+  markDirty();
   await persistSession();
   renderTimeline();
   renderInspector();
@@ -1431,7 +1473,7 @@ async function reorderTo(fromIndex, toIndex) {
     const idx = session.steps.findIndex((s) => s.id === currentId);
     if (idx >= 0) state.index = idx;
   }
-  state.dirty = true;
+  markDirty();
   await persistSession();
   renderTimeline();
   renderInspector();
@@ -1449,7 +1491,7 @@ async function dropStep(stepId) {
   state.frames = Object.fromEntries(Object.entries(state.frames).filter(([key]) => key !== stepId));
   state.images.delete(stepId);
   state.redactedCache.delete(stepId);
-  state.dirty = true;
+  markDirty();
   if (previousFrameId) {
     await api.send('DELETE_FRAME', { id: previousFrameId }).catch(() => {});
   }
@@ -1463,6 +1505,12 @@ async function dropStep(stepId) {
 async function duplicateCurrentStep() {
   const step = currentStep();
   if (!step || !state.session) return;
+  try {
+    checkStepExport(step);
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
   pushUndo();
   const { session, duplicated, step: copy } = duplicateStep(state.session, step.id);
   if (!duplicated || !copy) {
@@ -1473,21 +1521,22 @@ async function duplicateCurrentStep() {
   }
   const sourceFrame = state.frames[step.id];
   if (sourceFrame) {
+    const dataUrl = sourceFrame.startsWith('data:') ? sourceFrame : frameToDataUrl(await loadImage(sourceFrame));
     const saved = await api.send('SAVE_FRAME', {
       sessionId: session.id,
       stepId: copy.id,
-      dataUrl: sourceFrame,
+      dataUrl,
       width: copy.viewport?.width || 1280,
       height: copy.viewport?.height || 800,
     });
     if (saved.ok) {
       copy.frameId = saved.frameId;
-      state.frames[copy.id] = sourceFrame;
+      state.frames[copy.id] = dataUrl;
     }
   }
   state.session = session;
   state.index = session.steps.findIndex((s) => s.id === copy.id);
-  state.dirty = true;
+  markDirty();
   await persistSession();
   renderTimeline();
   renderInspector();
@@ -1498,6 +1547,10 @@ async function duplicateCurrentStep() {
 async function replaceCurrentFrame(file) {
   const step = currentStep();
   if (!step || !state.session || !file) return;
+  if (step.ocrStatus === 'pending') {
+    toast(tr('toastOcrPending'), 'error');
+    return;
+  }
   try {
     const url = await new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -1526,11 +1579,13 @@ async function replaceCurrentFrame(file) {
     });
     if (!saved.ok) throw new Error(saved.reason || 'save failed');
     step.frameId = saved.frameId;
+    step.ocrStatus = 'skipped';
+    step.regions = step.regions.map((region) => ({ ...region, baked: false }));
     step.viewport = { width: canvas.width, height: canvas.height };
     state.frames[step.id] = webp;
     state.images.delete(step.id);
     state.redactedCache.delete(step.id);
-    state.dirty = true;
+    markDirty();
     await persistSession();
     await renderStage();
     renderTimeline();
@@ -1542,8 +1597,18 @@ async function replaceCurrentFrame(file) {
 
 /* -------------------------------- inspector -------------------------------- */
 
+el.confirmRedaction?.addEventListener('click', async () => {
+  const step = currentStep();
+  if (step?.ocrStatus !== 'failed' || !window.confirm(tr('toastOcrFailed'))) return;
+  step.ocrStatus = 'skipped';
+  markDirty();
+  await persistSession();
+  renderInspector();
+});
+
 function renderInspector() {
   const step = currentStep();
+  if (el.confirmRedaction) el.confirmRedaction.hidden = step?.ocrStatus !== 'failed';
   const disabled = !step;
   for (const node of [
     el.stepLabel,
@@ -1636,7 +1701,7 @@ async function patchStep(patch, { rerenderInspector = false } = {}) {
   if (!step) return;
   const { session } = updateStep(state.session, step.id, patch);
   state.session = session;
-  state.dirty = true;
+  markDirty();
   await performStageUpdate();
   if (rerenderInspector) renderInspector();
   renderTimeline();
@@ -1702,7 +1767,7 @@ el.resetRedaction?.addEventListener('click', async () => {
   pushUndo();
   step.regions = step.regions.filter((r) => r.baked);
   state.redactedCache.delete(step.id);
-  state.dirty = true;
+  markDirty();
   await persistSession();
   await renderStage();
   renderInspector();
@@ -1974,7 +2039,7 @@ el.exportMotion?.addEventListener('change', async () => {
   if (!state.session) return;
   pushUndo();
   state.session.motion = el.exportMotion.value || 'smooth';
-  state.dirty = true;
+  markDirty();
   await persistSession();
   toast(`Motion curve set to ${state.session.motion}.`);
 });
@@ -1983,7 +2048,7 @@ el.exportStageStyle?.addEventListener('change', async () => {
   if (!state.session) return;
   pushUndo();
   state.session.stageStyle = el.exportStageStyle.value === 'bleed' ? 'bleed' : 'framed';
-  state.dirty = true;
+  markDirty();
   syncStageShell();
   await renderStage();
   await persistSession();
@@ -2005,57 +2070,104 @@ function exportOptions() {
   };
 }
 
-/**
- * Builds the frame map for the export, applying every redaction region to the
- * actual pixels. Returns extra stats so the UI can prove the redaction happened.
- */
-async function buildExportFrames(session, { verify = true } = {}) {
-  const frames = {};
-  const stats = [];
-  const steps = session.steps || [];
-  for (let i = 0; i < steps.length; i += 1) {
-    const step = steps[i];
-    const url = state.frames[step.id];
-    if (!url) continue;
-    const img = await imageForStep(step);
-    if (!img) continue;
+function frameToDataUrl(img) {
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext('2d').drawImage(img, 0, 0);
+  return canvas.toDataURL('image/webp', 0.86);
+}
 
-    const canvas = document.createElement('canvas');
+function createFrameRenderer(sourceFrames, { verify = false } = {}) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  return async (step, output = canvas, maxWidth = Infinity) => {
+    checkExportCancelled();
+    const url = sourceFrames[step.id];
+    if (!url) {
+      if (step.frameId) throw new Error(tr('toastExportMissingFrame'));
+      return null;
+    }
+    const img = await loadImage(url);
+    checkExportCancelled();
     canvas.width = img.naturalWidth;
     canvas.height = img.naturalHeight;
-    const ctx = canvas.getContext('2d', { willReadFrequently: verify });
     ctx.drawImage(img, 0, 0);
 
     let report = { total: 0, changed: 0, ratio: 0 };
-    if (step.regions?.length) {
-      const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const working = { data: new Uint8ClampedArray(before.data), width: canvas.width, height: canvas.height };
-      applyRedactions(working, step.regions, {});
-      const after = new ImageData(working.data, canvas.width, canvas.height);
-      ctx.putImageData(after, 0, 0);
-      if (verify) report = redactionCoverage(before, after, step.regions);
+    const regions = (step.regions || []).filter((region) => !region.baked);
+    if (regions.length) {
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const before = verify ? new ImageData(new Uint8ClampedArray(pixels.data), canvas.width, canvas.height) : null;
+      applyRedactions(pixels, regions, {});
+      ctx.putImageData(pixels, 0, 0);
+      if (before) report = redactionCoverage(before, pixels, regions);
     }
 
-    frames[step.id] = canvas.toDataURL('image/webp', 0.86);
-    stats.push({ step: i + 1, regions: step.regions?.length || 0, report });
-    if (i % 2 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (output !== canvas) {
+      const ratio = Math.min(1, maxWidth / canvas.width);
+      output.width = Math.max(1, Math.round(canvas.width * ratio));
+      output.height = Math.max(1, Math.round(canvas.height * ratio));
+      output.getContext('2d').drawImage(canvas, 0, 0, output.width, output.height);
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+    return { canvas: output, report };
+  };
+}
+
+async function buildExportFrames(session, sourceFrames, { verify = true } = {}) {
+  session.steps.forEach(checkStepExport);
+  const render = createFrameRenderer(sourceFrames, { verify });
+  const frames = {};
+  const stats = [];
+  for (const [index, step] of session.steps.entries()) {
+    const frame = await render(step);
+    if (!frame) continue;
+    frames[step.id] = frame.canvas.toDataURL('image/webp', 0.86);
+    stats.push({ step: index + 1, regions: step.regions?.length || 0, report: frame.report });
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
+  checkExportCancelled();
   return { frames, stats };
+}
+
+/** Retain only the current and preceding frame for video transitions. */
+function createVideoFrameSource(session, sourceFrames, maxWidth) {
+  session.steps.forEach(checkStepExport);
+  const render = createFrameRenderer(sourceFrames);
+  const frames = {};
+  const buffers = [document.createElement('canvas'), document.createElement('canvas')];
+  let current = -2;
+  return async (index) => {
+    if (index === current) return frames;
+    for (const key of Object.keys(frames)) {
+      if (Number(key) < index - 1 || Number(key) > index) delete frames[key];
+    }
+    for (const scene of [index - 1, index]) {
+      if (scene < 0 || Object.hasOwn(frames, scene)) continue;
+      const rendered = await render(session.steps[scene], buffers[scene % 2], maxWidth);
+      frames[scene] = rendered?.canvas || null;
+    }
+    current = index;
+    return frames;
+  };
 }
 
 async function exportHtml({ mode = 'full' } = {}) {
   if (!state.session) return;
-  showProgress(tr('toastBaking'));
+  if (!showProgress(tr('toastBaking'))) return;
   try {
-    const { frames, stats } = await buildExportFrames(state.session, { verify: el.exportVerify?.checked !== false });
+    const session = structuredClone(state.session);
+    const options = exportOptions();
+    const { frames, stats } = await buildExportFrames(session, { ...state.frames }, { verify: el.exportVerify?.checked !== false });
     setProgress(0.6, tr('toastPackagingHtml'));
 
-    const options = exportOptions();
     options.mode = mode;
     options.frames = frames;
-    const html = exportInteractiveHtml(state.session, options);
+    const html = exportInteractiveHtml(session, options);
     const size = estimateExportSize(html);
-    const name = `${slugify(state.session.title)}${mode === 'embed' ? '-embed' : ''}.html`;
+    const name = `${slugify(session.title)}${mode === 'embed' ? '-embed' : ''}.html`;
     const fileSave = await download(name, html, 'text/html');
     if (fileSave?.cancelled) return;
 
@@ -2070,43 +2182,27 @@ async function exportHtml({ mode = 'full' } = {}) {
       5200,
     );
   } catch (error) {
-    toast(`Export failed: ${error?.message || error}`, 'error', 6000);
+    reportExportError(error, 'Export failed.');
   } finally {
     hideProgress();
   }
 }
 
-/**
- * Maps timeline scene index -> decoded frame image. Shared by GIF and MP4.
- */
-function buildSceneImages(session, images) {
-  const sceneImages = {};
-  (session.steps || []).forEach((step, index) => {
-    const img = images[step.id];
-    if (img) sceneImages[index] = img;
-  });
-  return sceneImages;
-}
-
 async function exportGif() {
   if (!state.session) return;
-  showProgress(tr('toastRenderingGif'));
-  state.cancelExport = false;
+  if (!showProgress(tr('toastRenderingGif'))) return;
   try {
-    const { frames } = await buildExportFrames(state.session, { verify: false });
-    const images = {};
-    for (const [stepId, url] of Object.entries(frames)) images[stepId] = await loadImage(url);
-
-    const session = state.session;
+    const session = structuredClone(state.session);
+    const sourceFrames = { ...state.frames };
     const presetKey = el.exportPreset?.value || 'balanced';
     const preset = GIF_PRESETS[presetKey] || GIF_PRESETS.balanced;
     const timeline = buildTimeline(session, {
       motion: { easing: el.exportMotion?.value || session.motion || 'smooth' },
     });
     if (!timeline.scenes.length) throw new Error('nothing to render');
-    const sceneImages = buildSceneImages(session, images);
 
     const gifW = preset.width;
+    const videoFrames = createVideoFrameSource(session, sourceFrames, gifW);
     const gifH = Math.max(2, Math.round(gifW * ((session.viewport?.height || 800) / (session.viewport?.width || 1280))));
 
     const canvas = document.createElement('canvas');
@@ -2124,9 +2220,10 @@ async function exportGif() {
     const director = activeDirector();
     const encoder = new GifEncoder(gifW, gifH, { delayMs: frameDelayMs, dither: preset.dither });
     for (let f = 0; f < totalFrames; f += 1) {
-      if (state.cancelExport) throw new Error('cancelled');
+      checkExportCancelled();
       const tMs = Math.min((f / totalFrames) * timeline.totalMs, timeline.totalMs - 1);
-      drawTimelineFrame(ctx, timeline, sceneImages, tMs, gifW, gifH, { showLabels, stageStyle, director });
+      const frames = await videoFrames(sceneAtTime(timeline, tMs));
+      drawTimelineFrame(ctx, timeline, frames, tMs, gifW, gifH, { showLabels, stageStyle, director });
       const data = ctx.getImageData(0, 0, gifW, gifH);
       encoder.addFrame(data.data, frameDelayMs);
       setProgress((f / totalFrames) * 0.92, `Rendering GIF frame ${f + 1} / ${totalFrames}…`);
@@ -2135,7 +2232,8 @@ async function exportGif() {
 
     setProgress(0.96, 'Writing GIF…');
     const bytes = encoder.finish();
-    const fileSave = await download(`${slugify(state.session.title)}.gif`, new Blob([bytes], { type: 'image/gif' }));
+    checkExportCancelled();
+    const fileSave = await download(`${slugify(session.title)}.gif`, new Blob([bytes], { type: 'image/gif' }));
     if (fileSave?.cancelled) return;
     setProgress(1, 'Done');
     const seconds = (totalFrames * frameDelayMs) / 1000;
@@ -2150,7 +2248,7 @@ async function exportGif() {
       4600,
     );
   } catch (error) {
-    toast(`GIF export failed: ${error?.message || error}`, 'error', 6000);
+    reportExportError(error, 'GIF export failed.');
   } finally {
     hideProgress();
   }
@@ -2162,20 +2260,15 @@ async function exportMp4() {
     toast('This Chrome build has no WebCodecs. Use the GIF export instead.', 'error', 5200);
     return;
   }
-  showProgress(tr('toastEncodingMp4'));
-  state.cancelExport = false;
+  if (!showProgress(tr('toastEncodingMp4'))) return;
   try {
-    const { frames } = await buildExportFrames(state.session, { verify: false });
-    const images = {};
-    for (const [stepId, url] of Object.entries(frames)) images[stepId] = await loadImage(url);
-
-    const session = state.session;
+    const session = structuredClone(state.session);
+    const sourceFrames = { ...state.frames };
     const presetKey = el.exportPreset?.value || 'balanced';
     const preset = MP4_PRESETS[presetKey] || MP4_PRESETS.balanced;
     const timeline = buildTimeline(session, {
       motion: { easing: el.exportMotion?.value || session.motion || 'smooth' },
     });
-    const sceneImages = buildSceneImages(session, images);
 
     const srcW = session.viewport?.width || 1280;
     const srcH = session.viewport?.height || 800;
@@ -2191,17 +2284,18 @@ async function exportMp4() {
       showLabels: el.exportLabels?.checked !== false,
       stageStyle: el.exportStageStyle?.value || session.stageStyle || 'framed',
       director: activeDirector(),
-      frames: sceneImages,
+      framesForScene: createVideoFrameSource(session, sourceFrames, evenW),
       shouldCancel: () => state.cancelExport,
       onProgress: (p) => setProgress(p, `Encoding MP4… ${Math.round(p * 100)}%`),
     });
 
-    const fileSave = await download(`${slugify(state.session.title)}.mp4`, new Blob([bytes], { type: 'video/mp4' }));
+    checkExportCancelled();
+    const fileSave = await download(`${slugify(session.title)}.mp4`, new Blob([bytes], { type: 'video/mp4' }));
     if (fileSave?.cancelled) return;
     setProgress(1, 'Done');
     toast(tr('toastExportedMp4', { preset: presetKey, mb: (bytes.length / (1024 * 1024)).toFixed(1) }), 'ok', 4600);
   } catch (error) {
-    toast(`MP4 export failed: ${error?.message || error}`, 'error', 6000);
+    reportExportError(error, 'MP4 export failed.');
   } finally {
     hideProgress();
   }
@@ -2216,16 +2310,18 @@ async function exportJson() {
 
 async function exportBundle() {
   if (!state.session) return;
-  showProgress(tr('toastWorking'));
+  if (!showProgress(tr('toastWorking'))) return;
   try {
-    const { frames } = await buildExportFrames(state.session, { verify: false });
-    const json = exportSessionJson(state.session, { frames });
-    const name = `${slugify(state.session.title)}.clickdemo.json`;
+    const session = structuredClone(state.session);
+    const { frames } = await buildExportFrames(session, { ...state.frames }, { verify: false });
+    const steps = session.steps.map((step) => ({ ...step, regions: step.regions.map((region) => ({ ...region, baked: true })) }));
+    const json = exportSessionJson({ ...session, steps }, { frames });
+    const name = `${slugify(session.title)}.clickdemo.json`;
     const fileSave = await download(name, json, 'application/json');
     if (fileSave?.cancelled) return;
     toast(tr('toastExportedBundle', { name, frames: Object.keys(frames).length }), 'ok', 4600);
   } catch (error) {
-    toast(`Bundle export failed: ${error?.message || error}`, 'error', 5000);
+    reportExportError(error, 'Bundle export failed.');
   } finally {
     hideProgress();
   }
@@ -2264,11 +2360,12 @@ document.addEventListener('click', (event) => {
 });
 
 async function buildAnnotatedBlogCanvases(session) {
-  const { frames } = await buildExportFrames(session, { verify: false });
+  const { frames } = await buildExportFrames(session, { ...state.frames }, { verify: false });
   const steps = session.steps || [];
   const canvases = [];
   const dataUrls = {};
   for (let i = 0; i < steps.length; i += 1) {
+    checkExportCancelled();
     const step = steps[i];
     const url = frames[step.id];
     if (!url) {
@@ -2288,10 +2385,12 @@ async function buildAnnotatedBlogCanvases(session) {
 
 async function exportMarkdownBundle() {
   if (!state.session) return;
-  showProgress(tr('toastBaking'));
+  if (!showProgress(tr('toastBaking'))) return;
   try {
-    const { dataUrls } = await buildAnnotatedBlogCanvases(state.session);
-    const pkg = buildMarkdownBlogPackage(state.session, {
+    const session = structuredClone(state.session);
+    const { dataUrls } = await buildAnnotatedBlogCanvases(session);
+    checkExportCancelled();
+    const pkg = buildMarkdownBlogPackage(session, {
       frames: dataUrls,
       lang: state.lang,
       assetPrefix: './assets/',
@@ -2319,7 +2418,7 @@ async function exportMarkdownBundle() {
       toast(tr('toastExportedBlogMdSingle', { name: pkg.filename }), 'ok', 4200);
     }
   } catch (error) {
-    toast(`Markdown export failed: ${error?.message || error}`, 'error', 5000);
+    reportExportError(error, 'Markdown export failed.');
   } finally {
     hideProgress();
   }
@@ -2327,18 +2426,20 @@ async function exportMarkdownBundle() {
 
 async function copyRichBlogArticle() {
   if (!state.session) return;
-  showProgress(tr('toastBaking'));
+  if (!showProgress(tr('toastBaking'))) return;
   try {
-    const { canvases } = await buildAnnotatedBlogCanvases(state.session);
+    const session = structuredClone(state.session);
+    const { canvases } = await buildAnnotatedBlogCanvases(session);
+    checkExportCancelled();
     const pngDataUrls = {};
-    (state.session.steps || []).forEach((step, idx) => {
+    session.steps.forEach((step, idx) => {
       if (canvases[idx]) pngDataUrls[step.id] = canvases[idx].toDataURL('image/png');
     });
-    const html = buildRichBlogHtml(state.session, pngDataUrls, {
+    const html = buildRichBlogHtml(session, pngDataUrls, {
       lang: state.lang,
       hideFooter: Boolean(el.exportHideFooter?.checked),
     });
-    const pkg = buildMarkdownBlogPackage(state.session, {
+    const pkg = buildMarkdownBlogPackage(session, {
       frames: pngDataUrls,
       lang: state.lang,
     });
@@ -2357,7 +2458,7 @@ async function copyRichBlogArticle() {
       throw new Error('Clipboard API unavailable');
     }
   } catch (error) {
-    toast(`Copy failed: ${error?.message || error}`, 'error', 5000);
+    reportExportError(error, 'Copy failed.');
   } finally {
     hideProgress();
   }
@@ -2365,22 +2466,25 @@ async function copyRichBlogArticle() {
 
 async function exportLongGuidePng() {
   if (!state.session) return;
-  showProgress(tr('toastBaking'));
+  if (!showProgress(tr('toastBaking'))) return;
   try {
-    const { canvases } = await buildAnnotatedBlogCanvases(state.session);
-    const guideCanvas = renderLongGuideCanvas(state.session, canvases, {
+    const session = structuredClone(state.session);
+    const { canvases } = await buildAnnotatedBlogCanvases(session);
+    checkExportCancelled();
+    const guideCanvas = renderLongGuideCanvas(session, canvases, {
       lang: state.lang,
       theme: resolveEffectiveTheme(state.theme),
       hideFooter: Boolean(el.exportHideFooter?.checked),
     });
     const blob = await new Promise((resolve) => guideCanvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('PNG encoding failed');
-    const name = `${slugify(state.session.title)}-guide.png`;
+    checkExportCancelled();
+    const name = `${slugify(session.title)}-guide.png`;
     const saved = await download(name, blob, 'image/png');
     if (saved?.cancelled) return;
     toast(tr('toastExportedLongGuide', { name, kb: Math.round(blob.size / 1024) }), 'ok', 5000);
   } catch (error) {
-    toast(`Long PNG export failed: ${error?.message || error}`, 'error', 5000);
+    reportExportError(error, 'Long PNG export failed.');
   } finally {
     hideProgress();
   }
@@ -2396,7 +2500,7 @@ const annotationsCtrl = createAnnotationController({
   getSession: () => state.session,
   setSession: (next) => {
     state.session = next;
-    state.dirty = true;
+    markDirty();
   },
   getCurrentStep: currentStep,
   getTool: () => state.tool,
@@ -2416,7 +2520,7 @@ const blogViewCtrl = createBlogViewController({
   getSession: () => state.session,
   setSession: (next) => {
     state.session = next;
-    state.dirty = true;
+    markDirty();
   },
   getLang: () => state.lang,
   getCropMode: () => state.blogCropMode,
@@ -2427,6 +2531,7 @@ const blogViewCtrl = createBlogViewController({
     const cached = await redactedCanvasFor(step);
     return cached?.canvas || (await imageForStep(step));
   },
+  checkStepExport,
   pushUndo,
   persistSession,
   scheduleAutosave,
@@ -2473,7 +2578,7 @@ createDirectorModalController({
   getSession: () => state.session,
   setSession: (next) => {
     state.session = next;
-    state.dirty = true;
+    markDirty();
   },
   getLang: () => state.lang,
   activeDirector,
@@ -2704,6 +2809,7 @@ el.deleteBtn?.addEventListener('click', async () => {
   if (!state.session) return;
   const ok = window.confirm(`Delete “${state.session.title}” and its ${state.session.steps.length} frame(s)? This cannot be undone.`);
   if (!ok) return;
+  await saveQueue;
   const res = await api.send('DELETE_SESSION', { id: state.session.id });
   if (!res.ok) {
     toast('Delete failed.', 'error');
@@ -2729,21 +2835,16 @@ el.importInput?.addEventListener('change', async (event) => {
   try {
     const text = await file.text();
     const raw = JSON.parse(text);
-    const hasFrames = raw?.frames && Object.keys(raw.frames).length > 0;
-    const res = hasFrames
-      ? await api.send('IMPORT_BUNDLE', { bundle: raw })
-      : await api.send('SAVE_SESSION', { session: sanitizeImportedSession(raw) });
-    if (!res.ok) throw new Error(res.reason || 'save failed');
-    event.target.value = '';
+    const bundle = raw?.format === 'clickdemo-bundle' || Boolean(raw?.frames);
+    const res = await api.send('IMPORT_BUNDLE', { bundle: raw });
+    if (!res.ok) throw new Error(res.message || res.reason || 'save failed');
     await loadSessionList();
     await selectSession(res.session.id);
-    toast(
-      hasFrames
-        ? `Project bundle imported (${res.frameCount} frames restored).`
-        : 'Session metadata imported. Use Replace frame… or paste images to add screenshots.',
-    );
+    toast(bundle ? tr('toastImportedProject', { n: res.frameCount }) : tr('toastImportedMetadata'));
   } catch (error) {
-    toast(`Import failed: ${error?.message || error}`, 'error', 5000);
+    toast(`Import failed. ${error.message}`, 'error', 5000);
+  } finally {
+    event.target.value = '';
   }
 });
 
@@ -2815,6 +2916,9 @@ async function boot() {
       state.redactedCache.clear();
     },
     async onWorkspaceChanged() {
+      selectionRevision += 1;
+      clearTimeout(autosaveTimer);
+      setSavePill(null);
       state.session = null;
       state.frames = {};
       state.images.clear();
@@ -2835,18 +2939,20 @@ async function boot() {
         api.send('GET_SESSION', { id: payload.sessionId }),
         api.send('GET_SESSION_FRAMES', { id: payload.sessionId }),
       ]);
-      if (sessRes?.ok && sessRes.session && state.session?.id === payload.sessionId) {
-        state.session = sessRes.session;
-        if (framesRes?.ok && framesRes.frames) {
-          state.frames = framesRes.frames;
+      if (sessRes?.ok && framesRes?.ok && state.session?.id === payload.sessionId) {
+        const remote = sessRes.session?.steps.find((step) => step.id === payload.stepId);
+        if (!remote || !['done', 'failed'].includes(remote.ocrStatus)) return;
+        for (const snapshot of [{ session: state.session, frames: state.frames }, ...state.undoStack, ...state.redoStack]) {
+          const step = snapshot.session.steps.find((item) => item.id === remote.id && item.ocrStatus === 'pending');
+          if (!step) continue;
+          const previousRegions = new Set(step.regions.map((region) => JSON.stringify(region)));
+          step.regions.push(...remote.regions.filter((region) => region.baked && !previousRegions.has(JSON.stringify(region))));
+          step.piiTypes = [...new Set([...step.piiTypes, ...remote.piiTypes])];
+          snapshot.frames[step.id] = framesRes.frames[step.id];
+          step.ocrStatus = remote.ocrStatus;
         }
-        if (payload.stepId) {
-          state.images.delete(payload.stepId);
-          state.redactedCache.delete(payload.stepId);
-        } else {
-          state.images.clear();
-          state.redactedCache.clear();
-        }
+        state.images.delete(remote.id);
+        state.redactedCache.delete(remote.id);
         renderTimeline();
         renderInspector();
         if (state.viewMode === 'blog') {

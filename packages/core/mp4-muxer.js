@@ -10,7 +10,7 @@
  * and in Node.js (which is how the test-suite verifies the box layout).
  */
 
-import { sampleTimelineState } from './motion-engine.js';
+import { sampleTimelineState, sceneAtTime } from './motion-engine.js';
 import { hexToRgba, normalizeDirector, resolveBackdrop, resolveCursorStyle } from './director.js';
 import { drawStepAnnotations, drawKeystrokeBadge } from './blog-exporter.js';
 
@@ -341,28 +341,39 @@ export async function renderMp4(timeline, options = {}) {
 
   const totalFrames = Math.max(1, Math.round((timeline.totalMs / 1000) * fps));
   const frameMicros = Math.round(1_000_000 / fps);
-  const drawOpts = { showLabels: options.showLabels !== false, stageStyle: options.stageStyle || timeline.stageStyle || 'framed' };
+  const drawOpts = {
+    showLabels: options.showLabels !== false,
+    stageStyle: options.stageStyle || timeline.stageStyle || 'framed',
+    director: options.director,
+  };
 
-  for (let f = 0; f < totalFrames; f += 1) {
+  try {
+    for (let f = 0; f < totalFrames; f += 1) {
+      if (encoderError) throw encoderError;
+      if (options.shouldCancel?.()) throw new DOMException('Export cancelled', 'AbortError');
+      const tMs = (f * 1000) / fps;
+      const frameImages = options.framesForScene
+        ? await options.framesForScene(sceneAtTime(timeline, tMs))
+        : frames;
+      drawTimelineFrame(ctx, timeline, frameImages, tMs, outW, outH, drawOpts);
+
+      const frame = new VideoFrame(canvas, { timestamp: f * frameMicros, duration: frameMicros });
+      try {
+        encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+      } finally {
+        frame.close();
+      }
+
+      if (encoder.encodeQueueSize > 6 || f % 8 === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      options.onProgress?.((f + 1) / totalFrames * 0.9);
+    }
+    await encoder.flush();
     if (encoderError) throw encoderError;
-    if (options.shouldCancel?.()) throw new Error('cancelled');
-    const tMs = (f * 1000) / fps;
-    drawTimelineFrame(ctx, timeline, frames, tMs, outW, outH, drawOpts);
-
-    const frame = new VideoFrame(canvas, { timestamp: f * frameMicros, duration: frameMicros });
-    encoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
-    frame.close();
-
-    if (encoder.encodeQueueSize > 6) await new Promise((resolve) => setTimeout(resolve, 0));
-    if (options.onProgress) options.onProgress((f + 1) / totalFrames * 0.9);
-
-    // Yield so the UI stays responsive during long renders.
-    if (f % 8 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
   }
-
-  await encoder.flush();
-  encoder.close();
-  if (encoderError) throw encoderError;
   if (!samples.length) throw new Error('No encoded samples');
 
   if (options.onProgress) options.onProgress(0.96);

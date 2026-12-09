@@ -1476,7 +1476,7 @@ test('schema v3 normalizes desktop metadata, keystroke bubbles, annotations, and
   assert.equal(SESSION_SCHEMA_VERSION, 3);
   assert.deepEqual(ANNOTATION_TYPES, ['rect', 'arrow', 'badge', 'highlight', 'text']);
   assert.deepEqual(CAPTURE_MODES, ['window', 'region', 'display']);
-  assert.deepEqual(OCR_STATUSES, ['pending', 'done', 'skipped']);
+  assert.deepEqual(OCR_STATUSES, ['pending', 'done', 'failed', 'skipped']);
 
   // v2 session migrates cleanly without losing existing fields.
   const v2 = sanitizeImportedSession({

@@ -18,6 +18,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { extractCompactScript, buildAiDirectorPrompt, applyDirectorPatch } from '../packages/core/director.js';
 import { exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../packages/core/html-exporter.js';
+import { isFrameAwaitingReview } from '../packages/core/model.js';
 import { sanitizeImportedSession } from '../packages/core/storage.js';
 
 function parseArgs(argv) {
@@ -111,6 +112,10 @@ if (cmd === 'apply') {
   }
 
   const report = { ok: true, summary: res.summary, warnings: res.warnings };
+  if ((typeof flags.out === 'string' || typeof flags.html === 'string') && res.session.steps.some(isFrameAwaitingReview)) {
+    console.error('Review frames awaiting desktop OCR before exporting');
+    process.exit(1);
+  }
   if (typeof flags.out === 'string') {
     report.outPath = writeOut(flags.out, exportSessionJson(res.session, { frames }));
   }

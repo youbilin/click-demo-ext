@@ -40,6 +40,15 @@ const ACTIVE_SESSION_KEY = 'clickdemo_active_session_id';
 
 // Serialize concurrent RECORD_STEP messages so rapid clicks never overwrite each other.
 let recordQueue = Promise.resolve();
+let recordingCommands = Promise.resolve();
+let stopping = false;
+const activationByWindow = new Map();
+
+function runRecordingCommand(command) {
+  const result = recordingCommands.then(command);
+  recordingCommands = result.catch(() => {});
+  return result;
+}
 
 // Short-lived in-memory frame cache for pre-click & standby screenshots so a
 // click on an SPA button, dropdown, modal, or link captures the *pre-click* screen
@@ -58,7 +67,19 @@ function bumpTabGen(tabId) {
   return next;
 }
 
-async function safeCaptureRaw(windowId, { respectQuota = true, waitForQuota = false } = {}) {
+async function captureActiveTab(tabId, windowId) {
+  if (tabId == null || windowId == null) return null;
+  const activation = activationByWindow.get(windowId);
+  const isTargetActive = async () => {
+    const [active] = await chrome.tabs.query({ windowId, active: true });
+    return active?.id === tabId && activationByWindow.get(windowId) === activation;
+  };
+  if (!(await isTargetActive())) return null;
+  const image = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 92 });
+  return (await isTargetActive()) ? image : null;
+}
+
+async function safeCaptureRaw(tabId, windowId, { respectQuota = true, waitForQuota = false } = {}) {
   const now = Date.now();
   const elapsed = now - lastCaptureAt;
   if (elapsed < MIN_CAPTURE_GAP_MS) {
@@ -70,7 +91,7 @@ async function safeCaptureRaw(windowId, { respectQuota = true, waitForQuota = fa
   }
   lastCaptureAt = Date.now();
   try {
-    return await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 92 });
+    return await captureActiveTab(tabId, windowId);
   } catch (error) {
     const msg = String(error?.message || error);
     // Chrome caps captureVisibleTab at 2 calls/sec. On critical captures, wait once
@@ -79,7 +100,7 @@ async function safeCaptureRaw(windowId, { respectQuota = true, waitForQuota = fa
       await new Promise((resolve) => setTimeout(resolve, 540));
       lastCaptureAt = Date.now();
       try {
-        return await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 92 });
+        return await captureActiveTab(tabId, windowId);
       } catch (retryErr) {
         console.warn('[ClickDemo] captureVisibleTab retry failed:', retryErr?.message || retryErr);
         return null;
@@ -156,8 +177,10 @@ async function updateBadge(state) {
 /* ------------------------------- recording ------------------------------- */
 
 async function startRecording(tabId) {
+  if (!tabId) return { ok: false, reason: 'missing_tab' };
   const settings = await getSettings();
-  const tab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : null;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return { ok: false, reason: 'missing_tab' };
 
   const session = createSession({
     title: guessTitle({ pageTitle: tab?.title, siteUrl: tab?.url }),
@@ -166,7 +189,7 @@ async function startRecording(tabId) {
     viewport: { width: tab?.width || 1280, height: tab?.height || 800 },
   });
   await saveSession(session);
-  await setState({ recording: true, sessionId: session.id, stepCount: 0, tabId: tabId ?? null, startedAt: Date.now(), settings });
+  await setState({ recording: true, sessionId: session.id, stepCount: 0, tabId, startedAt: Date.now(), settings });
   await chrome.storage.session.set({ [ACTIVE_SESSION_KEY]: session.id });
 
   if (tabId) {
@@ -174,7 +197,7 @@ async function startRecording(tabId) {
     // even an instant 1ms SPA click immediately after Start has the exact Page 1 frame.
     if (settings.captureFrames && tab?.windowId != null) {
       const gen = bumpTabGen(tabId);
-      const initialUrl = await safeCaptureRaw(tab.windowId, { respectQuota: false });
+      const initialUrl = await safeCaptureRaw(tab.id, tab.windowId, { respectQuota: false });
       if (initialUrl && tabGenByTab.get(tabId) === gen) {
         standbyByTab.set(tabId, {
           dataUrl: initialUrl,
@@ -201,9 +224,21 @@ async function startRecording(tabId) {
 }
 
 async function stopRecording({ reason = 'user' } = {}) {
+  const state = await getState();
+  if (!state.recording) return { ok: true, sessionId: state.sessionId, stepCount: state.stepCount };
+  stopping = true;
+  try {
+    return await finishRecording(state, reason);
+  } finally {
+    stopping = false;
+  }
+}
+
+async function finishRecording(initialState, reason) {
   // Wait for any in-flight step capture to finish before closing the session.
   await recordQueue.catch(() => {});
   const state = await getState();
+  if (state.sessionId !== initialState.sessionId) return { ok: false, reason: 'session_changed' };
   const settings = await getSettings();
 
   let session = state.sessionId ? await loadSession(state.sessionId) : null;
@@ -223,7 +258,7 @@ async function stopRecording({ reason = 'user' } = {}) {
         await new Promise((r) => setTimeout(r, 90));
         const tab = await chrome.tabs.get(state.tabId).catch(() => null);
         if (tab?.windowId != null) {
-          const rawUrl = await safeCaptureRaw(tab.windowId, { respectQuota: false, waitForQuota: true });
+          const rawUrl = await safeCaptureRaw(tab.id, tab.windowId, { respectQuota: false, waitForQuota: true });
           if (rawUrl) {
             const regions = settings.autoRedact ? finalInfo.regions || [] : [];
             const processed = await processCapturedFrame(rawUrl, regions, {
@@ -270,6 +305,7 @@ async function stopRecording({ reason = 'user' } = {}) {
 
   if (state.tabId) {
     standbyByTab.delete(state.tabId);
+    bumpTabGen(state.tabId);
     try {
       await chrome.scripting.executeScript({
         target: { tabId: state.tabId },
@@ -338,7 +374,7 @@ async function captureFrameFor(tabId, windowId, stepInput, settings) {
     } else if (standbyOk && (stepInput?.domMutatedBeforePreCapture || stepInput?.useStandby)) {
       dataUrl = standby.dataUrl;
     } else {
-      dataUrl = await safeCaptureRaw(windowId, { respectQuota: false, waitForQuota: true });
+      dataUrl = await safeCaptureRaw(tabId, windowId, { respectQuota: false, waitForQuota: true });
       if (!dataUrl && standbyOk) dataUrl = standby.dataUrl;
     }
 
@@ -370,7 +406,9 @@ async function captureFrameFor(tabId, windowId, stepInput, settings) {
 
 async function recordStepInternal(payload, sender) {
   const state = await getState();
-  if (!state.recording || !state.sessionId) return { ok: false, reason: 'not_recording' };
+  if (!state.recording || !state.sessionId || sender?.tab?.id !== state.tabId) {
+    return { ok: false, reason: 'not_recording' };
+  }
 
   const session = await loadSession(state.sessionId);
   if (!session) return { ok: false, reason: 'session_missing' };
@@ -390,7 +428,7 @@ async function recordStepInternal(payload, sender) {
   }
   if (payload?.pageUrl) session.siteUrl = String(payload.pageUrl).slice(0, 500);
 
-  const frame = await captureFrameFor(tabId, windowId, payload, settings);
+  const frame = sender.tab.active === false ? null : await captureFrameFor(tabId, windowId, payload, settings);
 
   const label = redactText(payload?.label || '');
   const note = redactText(payload?.note || '');
@@ -445,6 +483,7 @@ async function recordStepInternal(payload, sender) {
 }
 
 function recordStep(payload, sender) {
+  if (stopping) return Promise.resolve({ ok: false, reason: 'not_recording' });
   const run = recordQueue.then(() => recordStepInternal(payload, sender));
   recordQueue = run.catch(() => {});
   return run;
@@ -464,33 +503,38 @@ const HANDLERS = {
   },
 
   async START_RECORDING(message) {
-    const state = await getState();
-    if (state.recording) return { ok: true, alreadyRecording: true, sessionId: state.sessionId };
-    return await startRecording(message.tabId);
+    return runRecordingCommand(async () => {
+      const state = await getState();
+      if (state.recording) return { ok: true, alreadyRecording: true, sessionId: state.sessionId };
+      return startRecording(message.tabId);
+    });
   },
 
   async STOP_RECORDING() {
-    return await stopRecording();
+    return runRecordingCommand(() => stopRecording());
   },
 
   async TOGGLE_RECORDING(message) {
-    const state = await getState();
-    if (state.recording) return await stopRecording();
-    return await startRecording(message.tabId);
+    return runRecordingCommand(async () => {
+      const state = await getState();
+      return state.recording ? stopRecording() : startRecording(message.tabId);
+    });
   },
 
   async REFRESH_STANDBY(message, sender) {
     const state = await getState();
-    if (!state.recording) return { ok: false, reason: 'not_recording' };
+    if (stopping || !state.recording || sender?.tab?.id !== state.tabId) {
+      return { ok: false, reason: 'not_recording' };
+    }
     const settings = await getSettings();
     if (!settings.captureFrames) return { ok: true, skipped: true };
     const tabId = sender?.tab?.id ?? state.tabId;
     const windowId = sender?.tab?.windowId;
     const gen = tabId ? (tabGenByTab.get(tabId) || 0) : 0;
-    const dataUrl = await safeCaptureRaw(windowId, { respectQuota: true });
+    const dataUrl = await safeCaptureRaw(state.tabId, windowId, { respectQuota: true });
     if (!dataUrl) return { ok: true, skipped: true };
     // Drop the capture if a click happened while it was in flight.
-    if (tabId && (tabGenByTab.get(tabId) || 0) === gen) {
+    if (!stopping && tabId && (tabGenByTab.get(tabId) || 0) === gen) {
       standbyByTab.set(tabId, {
         dataUrl,
         url: message.payload?.pageUrl || '',
@@ -505,7 +549,9 @@ const HANDLERS = {
 
   async PRE_CAPTURE(message, sender) {
     const state = await getState();
-    if (!state.recording) return { ok: false, reason: 'not_recording' };
+    if (stopping || !state.recording || sender?.tab?.id !== state.tabId) {
+      return { ok: false, reason: 'not_recording' };
+    }
     const settings = await getSettings();
     if (!settings.captureFrames) return { ok: true, skipped: true };
     const preCaptureId = message.payload?.preCaptureId;
@@ -518,7 +564,7 @@ const HANDLERS = {
       scrollY: Number(message.payload?.scroll?.y) || 0,
       promise: null,
     };
-    entry.promise = safeCaptureRaw(windowId, { respectQuota: true }).then((url) => {
+    entry.promise = safeCaptureRaw(state.tabId, windowId, { respectQuota: true }).then((url) => {
       entry.dataUrl = url;
       return url;
     });
@@ -576,8 +622,8 @@ const HANDLERS = {
   async SAVE_FRAME(message) {
     const { sessionId, stepId, dataUrl, width, height, mime, previousFrameId } = message;
     if (!sessionId || !stepId || !dataUrl) return { ok: false, reason: 'invalid_frame' };
-    if (previousFrameId) await deleteFrame(previousFrameId).catch(() => {});
     const frameId = await saveFrame({ sessionId, stepId, dataUrl, width, height, mime: mime || 'image/webp' });
+    if (previousFrameId && previousFrameId !== frameId) await deleteFrame(previousFrameId).catch(() => {});
     return { ok: true, frameId };
   },
 
@@ -589,22 +635,27 @@ const HANDLERS = {
 
   async IMPORT_BUNDLE(message) {
     const { session, frames } = parseImportedBundle(message.bundle || {});
-    for (const step of session.steps) {
-      const dataUrl = frames[step.id];
-      if (!dataUrl) continue;
-      const mimeMatch = /^data:(image\/[a-z+]+);/i.exec(dataUrl);
-      const frameId = await saveFrame({
-        sessionId: session.id,
-        stepId: step.id,
-        dataUrl,
-        width: step.viewport?.width || session.viewport?.width || 1280,
-        height: step.viewport?.height || session.viewport?.height || 800,
-        mime: mimeMatch ? mimeMatch[1] : 'image/webp',
-      });
-      step.frameId = frameId;
+    try {
+      for (const step of session.steps) {
+        const dataUrl = frames[step.id];
+        if (!dataUrl) continue;
+        const mimeMatch = /^data:(image\/[a-z+]+);/i.exec(dataUrl);
+        const frameId = await saveFrame({
+          sessionId: session.id,
+          stepId: step.id,
+          dataUrl,
+          width: step.viewport?.width || session.viewport?.width || 1280,
+          height: step.viewport?.height || session.viewport?.height || 800,
+          mime: mimeMatch ? mimeMatch[1] : 'image/webp',
+        });
+        step.frameId = frameId;
+      }
+      const saved = await saveSession(session);
+      return { ok: true, session: saved, frameCount: Object.keys(frames).length };
+    } catch (error) {
+      await deleteSession(session.id).catch(() => {});
+      throw error;
     }
-    const saved = await saveSession(session);
-    return { ok: true, session: saved, frameCount: Object.keys(frames).length };
   },
 
   async DELETE_SESSION(message) {
@@ -655,46 +706,51 @@ chrome.runtime.onStartup.addListener(async () => {
 
 // A tab that closes mid-recording must not leave a stale tabId.
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const state = await getState();
-  if (state.recording && state.tabId === tabId) await stopRecording();
+  await runRecordingCommand(async () => {
+    const state = await getState();
+    if (state.recording && state.tabId === tabId) await stopRecording();
+    tabGenByTab.delete(tabId);
+  });
 });
+
+chrome.tabs.onActivated.addListener(({ windowId }) => {
+  activationByWindow.set(windowId, Symbol());
+});
+chrome.windows.onRemoved.addListener((windowId) => activationByWindow.delete(windowId));
 
 // Re-inject the recorder after same-origin navigations during an active recording.
 // If Chrome revoked activeTab (cross-origin navigation), stop cleanly rather than
 // leaving the badge stuck on REC with no live recorder.
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status !== 'complete') return;
-  const state = await getState();
-  if (!state.recording || state.tabId !== tabId) return;
-  try {
-    const settings = await getSettings();
-    if (settings.captureFrames && tab?.windowId != null) {
-      const gen = bumpTabGen(tabId);
-      const navUrl = await safeCaptureRaw(tab.windowId, { respectQuota: false });
-      if (navUrl && tabGenByTab.get(tabId) === gen) {
-        standbyByTab.set(tabId, {
-          dataUrl: navUrl,
-          url: tab.url || '',
-          scrollX: 0,
-          scrollY: 0,
-          capturedAt: Date.now(),
-          stale: false,
-        });
+  await runRecordingCommand(async () => {
+    const state = await getState();
+    if (!state.recording || state.tabId !== tabId) return;
+    try {
+      const settings = await getSettings();
+      if (settings.captureFrames && tab?.windowId != null) {
+        const gen = bumpTabGen(tabId);
+        const navUrl = await safeCaptureRaw(tab.id, tab.windowId, { respectQuota: false });
+        if (navUrl && tabGenByTab.get(tabId) === gen) {
+          standbyByTab.set(tabId, {
+            dataUrl: navUrl,
+            url: tab.url || '',
+            scrollX: 0,
+            scrollY: 0,
+            capturedAt: Date.now(),
+            stale: false,
+          });
+        }
       }
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/recorder.js'] });
+    } catch {
+      await stopRecording({ reason: 'cross_origin' });
     }
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/recorder.js'] });
-  } catch {
-    await stopRecording({ reason: 'cross_origin' });
-  }
+  });
 });
 
 chrome.commands?.onCommand.addListener(async (command) => {
   if (command !== 'toggle-recording') return;
-  const state = await getState();
-  if (state.recording) {
-    await stopRecording();
-    return;
-  }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  await startRecording(tab?.id);
+  await HANDLERS.TOGGLE_RECORDING({ tabId: tab?.id });
 });

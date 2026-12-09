@@ -1,4 +1,4 @@
-# ClickDemo — open-source Arcade / Supademo alternative that runs entirely in your browser
+# ClickDemo / ClickVideo — local interactive demos and step-by-step guides
 
 <p align="center">
   <img src="assets/icons/icon-128.png" width="88" height="88" alt="ClickDemo icon" />
@@ -18,9 +18,15 @@
   <sub>The GIF above was recorded, auto-redacted and exported by ClickDemo — no other tool touched it.</sub>
 </p>
 
-**Record a click-through of your product, get a clickable demo you can host anywhere.** A Chrome MV3 extension that captures clicks, replays them with Screen-Studio-style camera moves, destroys PII at the pixel level, and exports a single self-contained HTML file, an embeddable card, a README-ready GIF, or an MP4. No account, no server, no upload, no watermark, no paywall on the good parts.
+**Record a walkthrough and turn it into a clickable demo, a video, or a step-by-step guide.** The browser extension records web pages. ClickVideo Desktop records Windows apps, regions, and displays. Both include Studio for local editing, redaction, and export.
 
-> 一个纯前端、零后端的交互式产品演示 Chrome 插件：点几下就得到可托管的单文件交互 HTML、可嵌 README 的 GIF 和无水印 MP4；隐私脱敏是**真的重写像素**，不是盖一层 CSS。
+> 浏览器扩展和 Windows 桌面端均可独立录制、编辑和导出。用 `.clickdemo.json` 跨端转移截图、步骤、标注和动效，再继续编辑。
+
+| Choose | Capture | Local storage |
+| --- | --- | --- |
+| Browser extension | Web pages and browser interactions | Extension IndexedDB |
+| Windows desktop | Application windows, screen regions, and full displays | Workspace folders |
+| Both | Export and import a portable project bundle | Each import creates an editable copy |
 
 ## See it running
 
@@ -40,10 +46,8 @@
 | PII blur | paid tier | paid tier | **always on, pixel-level** |
 | Watermark-free export | paid tier | paid tier | **yes** |
 | Single-file HTML you can host yourself | no | no | **yes** |
-| Where the screenshots live | their cloud | their cloud | **your IndexedDB** |
-| Install size / deps | SaaS | SaaS | **~97 KB zip, 0 npm deps** |
-
-Desktop screen recorders solve a different problem and pay for it with OS-level pain: window capture hangs, code-signing prompts, Wayland fragmentation, audio drivers. ClickDemo never leaves the browser.
+| Where the screenshots live | their cloud | their cloud | **local IndexedDB or desktop workspace** |
+| Runtime dependencies | SaaS | SaaS | **0 npm runtime dependencies** |
 
 ## What it does
 
@@ -134,6 +138,7 @@ Details and limits: [docs/PRIVACY.md](docs/PRIVACY.md).
 | GIF (640 px, 10 s) | ~830 KB | GitHub README |
 | MP4 (1280×800, 30 fps) | ~2.4 MB | Social, landing pages |
 | Session JSON | few KB | Version control, bug reports |
+| Project bundle | Varies with screenshots | Continue editing on either client |
 
 ```md
 ![Onboarding flow](docs/demos/onboarding.gif)
@@ -144,12 +149,19 @@ Details and limits: [docs/PRIVACY.md](docs/PRIVACY.md).
         style="border:0;border-radius:12px" loading="lazy" title="Onboarding demo"></iframe>
 ```
 
+## Transfer projects between clients
+
+In the source Studio, choose **More → Transfer project (.clickdemo.json)**. Open **Import project** in the other client. The bundle carries step order, redacted screenshots, captions, annotations, camera settings, and Director settings. Each import creates an editable local copy. Export a new bundle to transfer subsequent edits.
+
 ## Architecture
 
 ```text
-[any web app] → recorder.js (activeTab) → service worker (state in chrome.storage.session)
-   → captureVisibleTab → OffscreenCanvas redaction → WebP 0.82 → IndexedDB
-   → Studio (timeline, drag-to-redact, preview) → HTML / embed / GIF / MP4 / JSON
+Browser extension → tab capture and DOM redaction → IndexedDB
+Windows desktop   → desktop capture and offline OCR → workspace folders
+                                      ↓
+                                Shared Studio
+                                      ↓
+             HTML / GIF / MP4 / guides / .clickdemo.json project bundle
 ```
 
 | Module | Role |
@@ -181,13 +193,13 @@ node scripts/package.mjs   # reproducible Web Store zip → dist/
 cd .e2e && npm i && npx playwright install chromium && node run-e2e.mjs
 ```
 
-The browser harness loads the real extension into Chromium and asserts what unit tests cannot: hotspot geometry at DPR 1.5, input-value PII scanning, destructive redaction, and that the HTML/GIF/MP4 exports are playable, PII-free and make zero network requests (18 checks).
+The Chromium harness exercises capture, redaction, HTML/GIF/MP4 export, playback, and project transfer. The Windows harness exercises capture, undo, OCR, export, and import against the built desktop app.
 
-CI runs the unit tests on Node 20/22/24, the browser E2E under xvfb, builds and inspects the store zip, and deploys the demo gallery to GitHub Pages.
+CI runs Node and Rust tests, browser and desktop end-to-end checks, and validates the extension ZIP.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). Shipped in this release: P0 (record → edit → export) and P1 (camera easing, destructive redaction, embed card). Next: MP4/GIF quality presets, i18n, Firefox build.
+See [ROADMAP.md](ROADMAP.md) for the two-client roadmap and proposed project handoff upgrades.
 
 ## License
 

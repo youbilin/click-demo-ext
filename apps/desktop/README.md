@@ -2,6 +2,8 @@
 
 Lightweight native Windows desktop tutorial & interactive demo studio built with **Tauri v2 (Rust + Edge WebView2)** and zero npm runtime/dev dependencies.
 
+ClickVideo Desktop records, edits, and exports on its own. To continue editing in the browser extension, choose **More → Transfer project (.clickdemo.json)** and open it with **Import project**. The same workflow transfers a browser project to Desktop.
+
 ## Features
 
 - **3 Capture Modes**: Lock any Windows application window (follows window moves & captures popups/menus), drag a custom screen region, or capture a full display across multiple apps.
@@ -42,4 +44,6 @@ node scripts/desktop.mjs check     # builds dist-web and runs cargo check
 node scripts/desktop.mjs dev       # launches ClickVideo Desktop (auto-selects MSVC or GNU toolchain)
 node scripts/desktop.mjs build     # builds slimmed release clickdemo-desktop.exe (~5.6 MB)
 node scripts/desktop.mjs smoke     # runs live Windows launch & UI responsiveness smoke test
+npm install --prefix .e2e          # install the end-to-end test harness
+node .e2e/desktop-e2e.mjs          # requires a release build and an interactive Windows desktop
 ```

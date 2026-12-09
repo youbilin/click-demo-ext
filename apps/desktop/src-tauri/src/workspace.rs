@@ -174,15 +174,9 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .unwrap_or("data");
     let tmp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
     fs::write(&tmp, bytes).map_err(|e| format!("Failed to write temp file: {e}"))?;
-    if fs::rename(&tmp, path).is_err() {
-        if path.exists() {
-            let _ = fs::remove_file(path);
-        }
-        if let Err(err) = fs::rename(&tmp, path) {
-            let write_res = fs::write(path, bytes);
-            let _ = fs::remove_file(&tmp);
-            write_res.map_err(|e| format!("Failed to write target file ({err}): {e}"))?;
-        }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed to replace target file: {err}"));
     }
     Ok(())
 }
@@ -233,6 +227,10 @@ fn remove_matching_frame_files(frames_dir: &Path, stem: &str, keep_ext: Option<&
 
 impl WorkspaceStore {
     pub fn new_default() -> Result<Self, String> {
+        if let Some(root) = std::env::var_os("CLICKVIDEO_DATA_DIR").filter(|path| !path.is_empty()) {
+            let root = PathBuf::from(root);
+            return Self::new_with_paths(root.join("app-config.json"), root.join("projects"));
+        }
         Self::new_with_paths(default_config_file(), default_workspace_dir())
     }
 
@@ -508,6 +506,32 @@ impl WorkspaceStore {
         Ok(session)
     }
 
+    pub fn pending_ocr_steps(&self) -> Result<Vec<(String, String)>, String> {
+        let mut jobs = Vec::new();
+        for item in self.list_sessions()? {
+            let Some(id) = item.get("id").and_then(Value::as_str) else { continue };
+            let Some(session) = self.get_session(id)? else { continue };
+            if let Some(steps) = session.get("steps").and_then(Value::as_array) {
+                jobs.extend(steps.iter().filter_map(|step| {
+                    if step.get("ocrStatus")?.as_str()? != "pending" {
+                        return None;
+                    }
+                    Some((id.to_string(), step.get("id")?.as_str()?.to_string()))
+                }));
+            }
+        }
+        Ok(jobs)
+    }
+
+    pub fn save_studio_session(&self, mut session: Value) -> Result<Value, String> {
+        if let Some(id) = session.get("id").and_then(Value::as_str) {
+            if let Some(current) = self.get_session(id)? {
+                merge_finished_ocr(&mut session, &current);
+            }
+        }
+        self.save_session(session)
+    }
+
     pub fn delete_session(&self, id: &str) -> Result<bool, String> {
         let Some(project_dir) = self.find_project_dir_by_session_id(id)? else {
             return Ok(false);
@@ -540,6 +564,9 @@ impl WorkspaceStore {
         fs::create_dir_all(&frames_dir)
             .map_err(|e| format!("Failed to create frames directory: {e}"))?;
 
+        let frame_path = frames_dir.join(format!("{clean_step}.{ext}"));
+        atomic_write(&frame_path, &bytes)?;
+
         if let Some(prev) = previous_frame_id {
             if let Ok(clean_prev) = sanitize_id_segment(prev) {
                 if clean_prev != clean_step {
@@ -549,8 +576,6 @@ impl WorkspaceStore {
         }
         remove_matching_frame_files(&frames_dir, &clean_step, Some(ext));
 
-        let frame_path = frames_dir.join(format!("{clean_step}.{ext}"));
-        atomic_write(&frame_path, &bytes)?;
         Ok(clean_step)
     }
 
@@ -819,6 +844,37 @@ impl WorkspaceStore {
     }
 }
 
+fn merge_finished_ocr(session: &mut Value, current: &Value) {
+    let Some(steps) = session.get_mut("steps").and_then(Value::as_array_mut) else { return };
+    let Some(saved_steps) = current.get("steps").and_then(Value::as_array) else { return };
+    for step in steps {
+        if step.get("ocrStatus").and_then(Value::as_str) != Some("pending") {
+            continue;
+        }
+        let Some(saved) = saved_steps.iter().find(|saved| saved.get("id") == step.get("id")) else {
+            continue;
+        };
+        if !matches!(saved.get("ocrStatus").and_then(Value::as_str), Some("done" | "failed")) {
+            continue;
+        }
+        step["ocrStatus"] = saved["ocrStatus"].clone();
+        for (field, baked_only) in [("regions", true), ("piiTypes", false)] {
+            if let (Some(local), Some(remote)) = (
+                step.get_mut(field).and_then(Value::as_array_mut),
+                saved.get(field).and_then(Value::as_array),
+            ) {
+                for value in remote {
+                    if (!baked_only || value.get("baked").and_then(Value::as_bool) == Some(true))
+                        && !local.contains(value)
+                    {
+                        local.push(value.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,6 +888,34 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("clickdemo-ws-test-{tag}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn stale_studio_save_keeps_completed_ocr_and_user_edits() {
+        let root = make_temp_root("ocr_merge");
+        let store = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        let baked = json!({ "x": 0.1, "baked": true });
+        let manual = json!({ "x": 0.2, "baked": false });
+        store.save_session(json!({
+            "id": "session_ocr",
+            "steps": [
+                { "id": "step_1", "ocrStatus": "done", "regions": [baked], "piiTypes": ["email"] },
+                { "id": "step_2", "ocrStatus": "failed", "regions": [], "piiTypes": [] },
+            ]
+        })).unwrap();
+        let updated = store.save_studio_session(json!({
+            "id": "session_ocr",
+            "steps": [
+                { "id": "step_1", "ocrStatus": "pending", "regions": [manual], "piiTypes": [], "note": "Edited" },
+                { "id": "step_2", "ocrStatus": "pending", "regions": [], "piiTypes": [] },
+            ]
+        })).unwrap();
+        assert_eq!(updated["steps"][0]["ocrStatus"], "done");
+        assert_eq!(updated["steps"][0]["note"], "Edited");
+        assert_eq!(updated["steps"][0]["regions"], json!([manual, baked]));
+        assert_eq!(updated["steps"][0]["piiTypes"], json!(["email"]));
+        assert_eq!(updated["steps"][1]["ocrStatus"], "failed");
+        let _ = fs::remove_dir_all(root);
     }
 
     const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

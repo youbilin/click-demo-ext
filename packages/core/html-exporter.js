@@ -1434,7 +1434,7 @@ export function exportSessionJson(session, options = {}) {
       calloutBody: redactText(step.calloutBody || ''),
     })),
   };
-  if (options.frames && Object.keys(options.frames).length) {
+  if (options.frames) {
     return JSON.stringify({ format: 'clickdemo-bundle', version: 1, session: cleanSession, frames: options.frames }, null, 2);
   }
   return JSON.stringify(cleanSession, null, 2);

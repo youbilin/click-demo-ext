@@ -301,6 +301,47 @@ await studio.waitForTimeout(2800);
 const editorReady = await studio.evaluate(() => !document.getElementById('editor')?.hidden);
 check('studio opens the recorded session', editorReady);
 
+const autosave = await studio.evaluate(async (id) => {
+  const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+  const title = document.querySelector('#demo-title');
+  let started;
+  const saving = new Promise((resolve) => { started = resolve; });
+  let release;
+  let held = false;
+  chrome.runtime.sendMessage = async (message, ...args) => {
+    if (message.type === 'SAVE_SESSION' && !held) {
+      held = true;
+      const pending = send(message, ...args);
+      await new Promise((resolve) => { release = resolve; started(); });
+      return pending;
+    }
+    return send(message, ...args);
+  };
+  const edit = (value) => {
+    title.value = value;
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const original = title.value;
+  try {
+    edit('Older title');
+    title.dispatchEvent(new Event('blur'));
+    await saving;
+    edit('Newer title');
+    release();
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const detail = await send({ type: 'GET_SESSION', id });
+      if (detail.session.title === 'Newer title') return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  } finally {
+    chrome.runtime.sendMessage = send;
+    edit(original);
+    title.dispatchEvent(new Event('blur'));
+  }
+}, session.session.id);
+check('a delayed save response preserves edits made after it started', autosave);
+
 async function downloadVia(clicker, filename) {
   const pending = studio.waitForEvent('download', { timeout: 180000 });
   await clicker();
@@ -329,6 +370,60 @@ const mp4Path = await downloadVia(() => studio.click('[data-export="mp4"]'), 'de
 const mp4 = readFileSync(mp4Path);
 check('MP4 export starts with an ftyp box', mp4.subarray(4, 8).toString('ascii') === 'ftyp', `${mp4.length} bytes`);
 
+await studio.click('#export-more-btn');
+const bundlePath = await downloadVia(() => studio.click('[data-export="bundle"]'), 'browser.clickdemo.json');
+const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
+check('project bundle includes every captured frame', Object.keys(bundle.frames).length === session.frameIds.length);
+await studio.locator('#import-input').setInputFiles(process.env.CLICKVIDEO_E2E_IMPORT || bundlePath);
+const incoming = JSON.parse(readFileSync(process.env.CLICKVIDEO_E2E_IMPORT || bundlePath, 'utf8'));
+await studio.waitForFunction(async (title) => {
+  const result = await chrome.runtime.sendMessage({ type: 'LIST_SESSIONS' });
+  return result.sessions.length === 2 && result.sessions[0].title === title;
+}, incoming.session.title);
+const imported = await studio.evaluate(async () => {
+  const list = await chrome.runtime.sendMessage({ type: 'LIST_SESSIONS' });
+  const id = list.sessions[0].id;
+  const [detail, frames] = await Promise.all([
+    chrome.runtime.sendMessage({ type: 'GET_SESSION', id }),
+    chrome.runtime.sendMessage({ type: 'GET_SESSION_FRAMES', id }),
+  ]);
+  return { session: detail.session, frames: frames.frames };
+});
+check('extension imports project frames without changing their bytes',
+  JSON.stringify(Object.values(imported.frames).sort()) === JSON.stringify(Object.values(incoming.frames).sort()));
+check('extension imports project editing data',
+  JSON.stringify(imported.session.steps.map((step) => [step.label, step.note, step.annotations]))
+    === JSON.stringify(incoming.session.steps.map((step) => [step.label, step.note, step.annotations])));
+
+await page.bringToFront();
+await studio.evaluate(async (b) => {
+  const tab = (await chrome.tabs.query({})).find((item) => item.url?.startsWith(b));
+  await chrome.runtime.sendMessage({ type: 'START_RECORDING', tabId: tab.id });
+}, base);
+const queuedStep = await studio.evaluate(async (b) => {
+  const tab = (await chrome.tabs.query({})).find((item) => item.url?.startsWith(b));
+  await chrome.tabs.update(tab.id, { active: true });
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => {
+      globalThis.queuedClick = new Promise((resolve) => {
+        setTimeout(() => resolve(chrome.runtime.sendMessage({
+          type: 'RECORD_STEP',
+          payload: { pageUrl: location.href, label: 'Queued from hidden tab', viewport: { width: innerWidth, height: innerHeight } },
+        })), 250);
+      });
+      return true;
+    },
+  });
+  const [studio] = (await chrome.tabs.query({})).filter((item) => item.url?.includes('/studio/studio.html'));
+  await chrome.tabs.update(studio.id, { active: true });
+  const [response] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.queuedClick });
+  return result && response.result;
+}, base);
+const closed = await studio.evaluate(() => chrome.runtime.sendMessage({ type: 'STOP_RECORDING' }));
+check('queued step cannot capture the tab the user switched to', queuedStep.ok && queuedStep.frameId === null, JSON.stringify(queuedStep));
+check('stopping drains previously queued steps', closed.ok && closed.stepCount === 1);
+
 /* --------------------------- 5. player playback --------------------------- */
 
 const player = await ctx.newPage();
@@ -349,6 +444,69 @@ await player.waitForTimeout(800);
 const backFrame = await player.evaluate(() => document.querySelector('.cd-counter')?.textContent);
 check('player navigates back with the keyboard', backFrame?.startsWith('1 /'), `${secondFrame} → ${backFrame}`);
 check('player makes zero network requests', network.filter((u) => !u.startsWith('file:')).length === 0, network.slice(0, 3).join(', '));
+
+if (process.env.CLICKVIDEO_E2E_LONG_EXPORT === '1') {
+  const longBundle = await studio.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1920;
+    canvas.height = 1080;
+    const context = canvas.getContext('2d');
+    const steps = [];
+    const frames = {};
+    for (let i = 0; i < 40; i += 1) {
+      const id = `fixture-${i}`;
+      context.fillStyle = `hsl(${i * 9} 60% 30%)`;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = 'white';
+      context.font = '96px sans-serif';
+      context.fillText(`Step ${i + 1}`, 100, 200);
+      steps.push({ id, durationMs: 200, holdMs: 400, viewport: { width: 1920, height: 1080 } });
+      frames[id] = canvas.toDataURL('image/webp');
+    }
+    return chrome.runtime.sendMessage({
+      type: 'IMPORT_BUNDLE',
+      bundle: { format: 'clickdemo-bundle', version: 1, session: { title: '40-step export', steps, viewport: { width: 1920, height: 1080 } }, frames },
+    });
+  });
+  await studio.goto(`chrome-extension://${extId}/src/studio/studio.html?session=${longBundle.session.id}`);
+  await studio.locator('#demo-title').waitFor();
+  const benchmark = {};
+  for (const format of ['gif', 'mp4']) {
+    const peak = { jsHeap: 0 };
+    const cdp = await ctx.newCDPSession(studio);
+    await cdp.send('Performance.enable');
+    const poll = setInterval(async () => {
+      const result = await cdp.send('Performance.getMetrics').catch(() => null);
+      peak.jsHeap = Math.max(peak.jsHeap, result?.metrics.find((metric) => metric.name === 'JSHeapUsedSize')?.value || 0);
+    }, 250);
+    await studio.click('#export-more-btn');
+    const start = performance.now();
+    const path = await downloadVia(() => studio.click(`[data-export="${format}"]`), `40-steps.${format}`);
+    clearInterval(poll);
+    await cdp.detach();
+    benchmark[format] = {
+      durationMs: Math.round(performance.now() - start),
+      peakJsHeapMiB: Math.round(peak.jsHeap / 1024 ** 2),
+      bytes: readFileSync(path).length,
+    };
+  }
+  await studio.click('#export-more-btn');
+  await studio.click('[data-export="mp4"]');
+  await studio.locator('#progress').waitFor();
+  benchmark.cancelMs = await studio.evaluate(() => new Promise((resolve) => {
+    const progress = document.querySelector('#progress');
+    const start = performance.now();
+    const observer = new MutationObserver(() => {
+      if (!progress.hidden) return;
+      observer.disconnect();
+      resolve(Math.round(performance.now() - start));
+    });
+    observer.observe(progress, { attributes: true, attributeFilter: ['hidden'] });
+    document.querySelector('#progress-cancel').click();
+  }));
+  writeFileSync(resolve(ARTIFACTS, 'long-export.json'), JSON.stringify(benchmark, null, 2));
+  console.log('40-step 1080p source benchmark', JSON.stringify(benchmark));
+}
 
 /* -------------------------------- verdict -------------------------------- */
 

@@ -1,7 +1,10 @@
 # Privacy
 
-ClickDemo is designed so that "we don't upload your screen" is not a promise — it
-is the only thing the code can do.
+The browser extension and ClickVideo Desktop process recordings locally. A portable project bundle is written to the destination you choose.
+
+## Windows desktop storage
+
+Desktop stores project metadata and frame files in a local workspace. It queues local Windows OCR after recording each frame, so the workspace can contain frames awaiting redaction. Studio checks the OCR status before exporting or copying captured images. If a check fails, review the frame, cover private details as needed, and confirm the review in the inspector.
 
 ## Permissions and why each one exists
 
@@ -56,9 +59,7 @@ rewrites the covered pixels (mosaic block average, box blur, or solid fill), and
 the WebP encoder is fed the **rewritten** buffer. The exported file's bytes simply
 do not contain the private content — there is nothing to un-hide.
 
-The Studio reports the outcome of `redactionCoverage()` after every export, e.g.
-"98% of redacted pixels rewritten", so you can see the guarantee hold instead of
-trusting a claim.
+When pixel verification is enabled for HTML export, Studio reports how many pixels changed where it applied new redactions. Regions marked as baked are already present in the stored screenshot.
 
 ### What it does redact automatically
 

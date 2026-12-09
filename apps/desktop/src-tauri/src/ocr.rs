@@ -319,15 +319,29 @@ pub fn blur_rgba_regions_in_place(rgba: &mut [u8], width: u32, height: u32, regi
 
 #[cfg(target_os = "windows")]
 fn run_windows_ocr(rgba: &[u8], width: u32, height: u32) -> Result<Vec<OcrLineBox>, String> {
+    use windows::core::HSTRING;
+    use windows::Globalization::Language;
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
 
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+    let profile = OcrEngine::TryCreateFromUserProfileLanguages()
         .map_err(|e| format!("Windows OCR engine unavailable: {e}"))?;
+    // PII patterns use Latin letters and ASCII punctuation. Add the English
+    // recognizer when available because other profiles can emit full-width symbols.
+    let english = Language::CreateLanguage(&HSTRING::from("en-US"))
+        .ok()
+        .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang).ok());
+    let profile_is_english = profile.RecognizerLanguage()
+        .and_then(|lang| lang.LanguageTag())
+        .is_ok_and(|tag| tag.to_string().starts_with("en-"));
     let writer = DataWriter::new().map_err(|e| format!("DataWriter init failed: {e}"))?;
+    let mut bgra = rgba.to_vec();
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
     writer
-        .WriteBytes(rgba)
+        .WriteBytes(&bgra)
         .map_err(|e| format!("DataWriter write failed: {e}"))?;
     let buffer = writer
         .DetachBuffer()
@@ -335,14 +349,29 @@ fn run_windows_ocr(rgba: &[u8], width: u32, height: u32) -> Result<Vec<OcrLineBo
 
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
         &buffer,
-        BitmapPixelFormat::Rgba8,
+        BitmapPixelFormat::Bgra8,
         width as i32,
         height as i32,
     )
     .map_err(|e| format!("SoftwareBitmap create failed: {e}"))?;
 
+    let engines = if profile_is_english { vec![profile] } else {
+        std::iter::once(profile).chain(english).collect()
+    };
+    let mut out_lines = Vec::new();
+    for engine in engines {
+        out_lines.extend(recognize_lines(&engine, &bitmap)?);
+    }
+    Ok(out_lines)
+}
+
+#[cfg(target_os = "windows")]
+fn recognize_lines(
+    engine: &windows::Media::Ocr::OcrEngine,
+    bitmap: &windows::Graphics::Imaging::SoftwareBitmap,
+) -> Result<Vec<OcrLineBox>, String> {
     let op = engine
-        .RecognizeAsync(&bitmap)
+        .RecognizeAsync(bitmap)
         .map_err(|e| format!("OCR RecognizeAsync failed: {e}"))?;
     let result = op
         .join()
@@ -395,114 +424,146 @@ struct OcrJob {
 
 static OCR_TX: OnceLock<Sender<OcrJob>> = OnceLock::new();
 
+fn pending_step<'a>(session: &'a mut Value, step_id: &str) -> Option<&'a mut Value> {
+    session.get_mut("steps")?.as_array_mut()?.iter_mut().find(|step| {
+        step.get("id").and_then(Value::as_str) == Some(step_id)
+            && step.get("ocrStatus").and_then(Value::as_str) == Some("pending")
+    })
+}
+
+fn scan_frame(bytes: &[u8]) -> Result<(Option<String>, Vec<RedactionBox>), String> {
+    let decoded = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let rgba_img = decoded.to_rgba8();
+    let (width, height) = rgba_img.dimensions();
+    let mut rgba = rgba_img.into_raw();
+    let lines = run_windows_ocr(&rgba, width, height)?;
+    let regions = detect_pii_regions_from_ocr(&lines, width, height);
+    let data_url = if regions.is_empty() {
+        None
+    } else {
+        blur_rgba_regions_in_place(&mut rgba, width, height, &regions);
+        Some(encode_rgba_for_storage(&rgba, width, height)?)
+    };
+    Ok((data_url, regions))
+}
+
+fn finish_job(
+    job: &OcrJob,
+    original: Option<&[u8]>,
+    result: Result<(Option<String>, Vec<RedactionBox>), String>,
+) -> Result<(), String> {
+    let state = job.app.state::<AppState>();
+    let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+    let Some(mut session) = ws.get_session(&job.session_id)? else { return Ok(()) };
+    let Some(step) = pending_step(&mut session, &job.step_id) else { return Ok(()) };
+    if let Some(expected) = original {
+        let current = ws.get_frame_raw_bytes(&job.session_id, &job.step_id)?;
+        if current.as_ref().map(|(_, bytes)| bytes.as_slice()) != Some(expected) {
+            return Ok(());
+        }
+    }
+
+    let result = result.and_then(|(url, regions)| {
+        if let Some(url) = url {
+            ws.save_frame(&job.session_id, &job.step_id, &url, None)?;
+        }
+        Ok(regions)
+    });
+    let (status, regions) = match result {
+        Ok(regions) => ("done", regions),
+        Err(err) => {
+            eprintln!("[ocr] Step processing failed: {err}");
+            ("failed", Vec::new())
+        }
+    };
+    step["ocrStatus"] = json!(status);
+    if let Some(existing) = step.get_mut("regions").and_then(Value::as_array_mut) {
+        for region in &regions {
+            existing.push(serde_json::to_value(region).map_err(|e| e.to_string())?);
+        }
+    }
+    if let Some(types) = step.get_mut("piiTypes").and_then(Value::as_array_mut) {
+        for kind in regions.iter().flat_map(|region| &region.pii_types) {
+            if !types.iter().any(|value| value.as_str() == Some(kind)) {
+                types.push(json!(kind));
+            }
+        }
+    }
+    ws.save_session(session)?;
+    drop(ws);
+    let _ = job.app.emit(
+        "clickdemo://step-ocr-updated",
+        json!({
+            "sessionId": job.session_id,
+            "stepId": job.step_id,
+            "ocrStatus": status,
+            "regionCount": regions.len(),
+        }),
+    );
+    Ok(())
+}
+
+fn process_job(job: OcrJob) -> Result<(), String> {
+    let bytes = {
+        let state = job.app.state::<AppState>();
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        let Some(mut session) = ws.get_session(&job.session_id)? else { return Ok(()) };
+        if pending_step(&mut session, &job.step_id).is_none() {
+            return Ok(());
+        }
+        ws.get_frame_raw_bytes(&job.session_id, &job.step_id)
+    };
+    match bytes {
+        Ok(Some((_, bytes))) => finish_job(&job, Some(&bytes), scan_frame(&bytes)),
+        Ok(None) => finish_job(&job, None, Err("Frame missing".into())),
+        Err(err) => finish_job(&job, None, Err(err)),
+    }
+}
+
 fn spawn_ocr_worker() -> Sender<OcrJob> {
     let (tx, rx) = bounded::<OcrJob>(64);
     let _ = thread::Builder::new()
         .name("clickvideo-ocr-worker".to_string())
         .spawn(move || {
             while let Ok(job) = rx.recv() {
-                // Load compressed image bytes lazily from disk so queued jobs hold ~0 RAM.
-                let frame_bytes = {
-                    let state = job.app.state::<AppState>();
-                    state
-                        .workspace
-                        .lock()
-                        .ok()
-                        .and_then(|ws| ws.get_frame_raw_bytes(&job.session_id, &job.step_id).ok())
-                        .flatten()
-                        .map(|(_, bytes)| bytes)
-                };
-                let Some(bytes) = frame_bytes else {
-                    continue;
-                };
-                let Ok(decoded) = image::load_from_memory(&bytes) else {
-                    continue;
-                };
-                let rgba_img = decoded.to_rgba8();
-                let (width, height) = rgba_img.dimensions();
-                let mut rgba = rgba_img.into_raw();
-
-                let ocr_lines = run_windows_ocr(&rgba, width, height).unwrap_or_default();
-                let regions = detect_pii_regions_from_ocr(&ocr_lines, width, height);
-
-                let new_data_url = if !regions.is_empty() {
-                    blur_rgba_regions_in_place(&mut rgba, width, height, &regions);
-                    encode_rgba_for_storage(&rgba, width, height).ok()
-                } else {
-                    None
-                };
-
-                let mut detected_types: Vec<String> = Vec::new();
-                for r in &regions {
-                    for t in &r.pii_types {
-                        if !detected_types.contains(t) {
-                            detected_types.push(t.clone());
-                        }
-                    }
+                if let Err(err) = process_job(job) {
+                    eprintln!("[ocr] Could not persist OCR result: {err}");
                 }
-
-                let state = job.app.state::<AppState>();
-                if let Ok(ws) = state.workspace.lock() {
-                    if let Some(ref url) = new_data_url {
-                        let _ = ws.save_frame(&job.session_id, &job.step_id, url, None);
-                    }
-                    if let Ok(Some(mut session)) = ws.get_session(&job.session_id) {
-                        if let Some(steps) = session.get_mut("steps").and_then(Value::as_array_mut) {
-                            if let Some(step) = steps
-                                .iter_mut()
-                                .find(|s| s.get("id").and_then(Value::as_str) == Some(job.step_id.as_str()))
-                            {
-                                step["ocrStatus"] = json!("done");
-                                if !regions.is_empty() {
-                                    if let Some(existing) =
-                                        step.get_mut("regions").and_then(Value::as_array_mut)
-                                    {
-                                        for r in &regions {
-                                            if let Ok(val) = serde_json::to_value(r) {
-                                                existing.push(val);
-                                            }
-                                        }
-                                    }
-                                    if let Some(types_arr) =
-                                        step.get_mut("piiTypes").and_then(Value::as_array_mut)
-                                    {
-                                        for t in &detected_types {
-                                            if !types_arr.iter().any(|v| v.as_str() == Some(t.as_str())) {
-                                                types_arr.push(json!(t));
-                                            }
-                                        }
-                                    }
-                                }
-                                let _ = ws.save_session(session);
-                            }
-                        }
-                    }
-                }
-
-                let _ = job.app.emit(
-                    "clickdemo://step-ocr-updated",
-                    json!({
-                        "sessionId": job.session_id,
-                        "stepId": job.step_id,
-                        "ocrStatus": "done",
-                        "regionCount": regions.len(),
-                        "piiTypes": detected_types,
-                    }),
-                );
             }
         });
     tx
 }
 
-/// Enqueues a lightweight `(session_id, step_id)` reference onto the serial
-/// background OCR PII scanner (zero large RGBA buffers retained in memory).
+/// Queue frame references so only the active OCR job holds image bytes.
 pub fn enqueue_step_ocr(app: AppHandle, session_id: String, step_id: String) {
     let tx = OCR_TX.get_or_init(spawn_ocr_worker);
-    let _ = tx.try_send(OcrJob {
-        app,
-        session_id,
-        step_id,
-    });
+    if let Err(err) = tx.try_send(OcrJob { app, session_id, step_id }) {
+        let message = err.to_string();
+        if let Err(err) = finish_job(&err.into_inner(), None, Err(message)) {
+            eprintln!("[ocr] Could not persist queue failure: {err}");
+        }
+    }
+}
+
+/// Resume checks left pending when the desktop app closed.
+pub fn resume_pending_jobs(app: AppHandle) {
+    let _ = thread::Builder::new()
+        .name("clickvideo-ocr-resume".into())
+        .spawn(move || {
+            let jobs = {
+                let state = app.state::<AppState>();
+                let Ok(ws) = state.workspace.lock() else { return };
+                ws.pending_ocr_steps()
+            };
+            if let Ok(jobs) = jobs {
+                let tx = OCR_TX.get_or_init(spawn_ocr_worker);
+                for (session_id, step_id) in jobs {
+                    if tx.send(OcrJob { app: app.clone(), session_id, step_id }).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]

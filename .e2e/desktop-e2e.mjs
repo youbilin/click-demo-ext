@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+if (process.platform !== 'win32') throw new Error('Desktop E2E requires Windows');
+const root = new URL('../', import.meta.url);
+const exe = fileURLToPath(new URL('apps/desktop/src-tauri/target/release/clickdemo-desktop.exe', root));
+const dir = await mkdtemp(join(tmpdir(), 'clickvideo-e2e-'));
+const fixtureReady = join(dir, 'fixture-ready.json');
+const bundlePath = join(dir, 'desktop-round-trip.clickdemo.json');
+const outputPath = process.env.CLICKVIDEO_E2E_OUTPUT || bundlePath;
+const fixtureSource = `
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+$form = New-Object Windows.Forms.Form
+$form.Text = 'ClickVideo E2E Capture'
+$form.StartPosition = 'CenterScreen'
+$form.Width = 620
+$form.Height = 270
+$form.TopMost = $true
+$form.BackColor = [Drawing.Color]::White
+$label = New-Object Windows.Forms.Label
+$label.Text = '192.168.12.34'
+$label.Font = New-Object Drawing.Font('Arial', 28)
+$label.SetBounds(24, 40, 530, 80)
+$form.Controls.Add($label)
+$form.Add_Shown({
+  $form.Activate()
+  $rect = @{x=$form.Left; y=$form.Top; width=$form.Width; height=$form.Height; hwnd=$form.Handle.ToInt64(); pid=$PID}
+  $rect | ConvertTo-Json -Compress | Set-Content -Encoding Ascii -LiteralPath $env:CLICKVIDEO_FIXTURE_READY
+})
+[void]$form.ShowDialog()
+`;
+
+const portServer = createServer();
+await new Promise((resolve) => portServer.listen(0, '127.0.0.1', resolve));
+const { port } = portServer.address();
+await new Promise((resolve, reject) => portServer.close((error) => error ? reject(error) : resolve()));
+const target = spawn('powershell.exe', [
+  '-NoProfile', '-STA', '-EncodedCommand', Buffer.from(fixtureSource, 'utf16le').toString('base64'),
+], {
+  env: { ...process.env, CLICKVIDEO_FIXTURE_READY: fixtureReady },
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+const app = spawn(exe, [], {
+  stdio: ['ignore', 'inherit', 'inherit'],
+  env: {
+    ...process.env,
+    CLICKVIDEO_DATA_DIR: dir,
+    WEBVIEW2_USER_DATA_FOLDER: join(dir, 'webview'),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+  },
+});
+
+function killTree(child) {
+  if (child.pid && child.exitCode === null) {
+    try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); }
+    catch { child.kill(); }
+  }
+}
+
+async function waitFor(label, probe, timeout = 25_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await probe();
+    if (value) return value;
+    await delay(150);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+let browser;
+try {
+  const endpoint = `http://127.0.0.1:${port}`;
+  await waitFor('WebView2', async () => {
+    if (app.exitCode !== null) throw new Error(`Desktop executable exited with ${app.exitCode}`);
+    const response = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(600) }).catch(() => null);
+    return response?.ok;
+  });
+  browser = await chromium.connectOverCDP(endpoint);
+  const studio = await waitFor('Studio page', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/studio/studio.html')));
+  const errors = [];
+  studio.on('pageerror', (error) => errors.push(error.message));
+  const invoke = (cmd, args = {}) => studio.evaluate(([command, payload]) => window.__TAURI__.core.invoke(command, payload), [cmd, args]);
+  const snapshot = async () => (await invoke('desktop_get_recording_status')).snapshot;
+  const captureWindow = await waitFor('fixture window', async () => {
+    if (target.exitCode !== null) throw new Error(`Capture fixture exited with ${target.exitCode}`);
+    const ready = await readFile(fixtureReady, 'utf8').catch(() => null);
+    if (!ready) return null;
+    const { targets } = await invoke('desktop_list_capture_targets');
+    return targets.windows.find((window) => window.title === 'ClickVideo E2E Capture');
+  });
+  const { x, y, width, height, hwnd, pid } = captureWindow;
+  const result = await invoke('desktop_confirm_capture_target', {
+    target: { mode: 'window', hwnd, pid, title: 'ClickVideo E2E Capture', appName: 'Fixture', rect: { x, y, width, height } },
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  for (const count of [1, 2]) {
+    assert.equal((await invoke('desktop_capture_result_step')).ok, true);
+    await waitFor(`${count} recorded frame(s)`, async () => (await snapshot())?.stepCount === count);
+  }
+  assert.equal((await invoke('desktop_undo_last_step')).ok, true);
+  await waitFor('undo', async () => (await snapshot())?.stepCount === 1);
+  const stopped = await invoke('desktop_stop_recording');
+  assert.equal(stopped.snapshot?.stepCount, 1, JSON.stringify(stopped));
+  const id = stopped.snapshot.sessionId;
+  const step = await waitFor('desktop OCR', async () => {
+    const current = (await invoke('workspace_get_session', { id })).session?.steps[0];
+    return current?.ocrStatus !== 'pending' ? current : null;
+  });
+  assert.equal(step.ocrStatus, 'done');
+  assert.ok(step.regions.some((region) => region.baked && region.piiTypes.includes('ip')), JSON.stringify(step.piiTypes));
+  assert.equal(Object.keys((await invoke('workspace_get_session_frames', { id })).frames).length, 1);
+
+  // Exercise the real export controller while replacing the native save dialog.
+  await studio.evaluate(() => {
+    const adapter = globalThis.__CLICKDEMO_ADAPTER__;
+    adapter.saveFile = async (filename, contents) => {
+      globalThis.__exportedFile = { filename, contents: typeof contents === 'string' ? contents : await contents.text() };
+      return { ok: true };
+    };
+  });
+  await studio.locator('#export-more-btn').click();
+  await studio.locator('[data-export="bundle"]').click();
+  const exported = await waitFor('desktop project export', () => studio.evaluate(() => globalThis.__exportedFile));
+  assert.ok(exported.filename.endsWith('.clickdemo.json'));
+  const bundle = JSON.parse(exported.contents);
+  assert.equal(bundle.session.steps.length, 1);
+  assert.match(Object.values(bundle.frames)[0], /^data:image\/webp;base64,/);
+  await writeFile(bundlePath, exported.contents);
+  if (outputPath !== bundlePath) {
+    await mkdir(dirname(outputPath), { recursive: true });
+    await writeFile(outputPath, exported.contents);
+  }
+
+  const extensionBundle = process.argv[2] || bundlePath;
+  const expected = JSON.parse(await readFile(extensionBundle, 'utf8'));
+  await studio.locator('#import-input').setInputFiles(extensionBundle);
+  await waitFor('imported project', async () => {
+    const list = await invoke('workspace_list_sessions');
+    const item = list.sessions?.find((session) => session.id !== id && session.title === expected.session.title);
+    if (!item) return false;
+    const [{ frames }, { session }] = await Promise.all([
+      invoke('workspace_get_session_frames', { id: item.id }),
+      invoke('workspace_get_session', { id: item.id }),
+    ]);
+    const editingFields = (steps) => steps.map(({ label, note, annotations, viewport }) => [label, note, annotations, viewport]);
+    return JSON.stringify(Object.values(frames).sort()) === JSON.stringify(Object.values(expected.frames).sort())
+      && JSON.stringify(editingFields(session.steps)) === JSON.stringify(editingFields(expected.session.steps));
+  });
+  assert.deepEqual(errors, []);
+  console.log(`Desktop recording, undo, OCR, export and project import passed. Export: ${outputPath}`);
+} finally {
+  killTree(app);
+  killTree(target);
+  await browser?.close().catch(() => {});
+}

@@ -435,6 +435,13 @@ export function sanitizeImportedSession(raw) {
  * giving imported sessions fresh IDs so they never collide with existing demos.
  */
 export function parseImportedBundle(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid project document');
+  }
+  if (raw.format === 'clickdemo-bundle' && raw.version !== 1) {
+    throw new Error('Unsupported project bundle version');
+  }
+  if (!Array.isArray((raw.session || raw).steps)) throw new Error('Missing project steps');
   const base = sanitizeImportedSession(raw);
   const rawFrames = raw?.frames && typeof raw.frames === 'object' ? raw.frames : {};
   const freshSessionId = createId('session');
@@ -443,11 +450,13 @@ export function parseImportedBundle(raw) {
     const freshStepId = createId('step');
     const url = rawFrames[step.id] || rawFrames[`f${index}`] || rawFrames[String(index)];
     const validUrl = typeof url === 'string' && /^data:image\/(webp|png|jpeg);base64,/i.test(url) ? url : null;
+    if (url && !validUrl) throw new Error(`Invalid image for step ${index + 1}`);
     if (validUrl) frames[freshStepId] = validUrl;
     return {
       ...step,
       id: freshStepId,
       frameId: null,
+      ocrStatus: validUrl ? step.ocrStatus : 'skipped',
     };
   });
   const session = createSession({
