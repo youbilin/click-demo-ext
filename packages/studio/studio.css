@@ -1305,3 +1305,70 @@ kbd {
   cursor: pointer;
 }
 .mode-select-compact:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.save-pill {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ok);
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+}
+.save-pill[data-state="saving"] {
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.12);
+  border-color: var(--line);
+}
+
+.region-row.is-selected {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.ann-inline-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.blog-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.blog-step-card.is-dragging { opacity: 0.45; }
+.blog-step-card.is-drop-target {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.32);
+}
+.blog-step-num { cursor: grab; }
+
+.blog-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.blog-markdown-preview {
+  margin: 0;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font: 12.5px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}

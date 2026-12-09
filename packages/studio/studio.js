@@ -71,6 +71,7 @@ const el = {
   editor: $('editor'),
   title: $('demo-title'),
   meta: $('demo-meta'),
+  saveStatus: $('save-status'),
   storagePill: $('storage-pill'),
   langBtn: $('lang-btn'),
   refresh: $('refresh-btn'),
@@ -223,6 +224,7 @@ const state = {
   lang: detectLang(),
   theme: 'system', // 'system' | 'light' | 'dark'
   recordMode: 'window', // 'window' | 'region' | 'display'
+  blogCropMode: 'full', // 'full' | 'focus' | 'loupe'
   viewMode: 'demo', // 'demo' | 'blog'
   lastUsage: null,
   playing: false,
@@ -641,15 +643,41 @@ window.addEventListener('resize', () => {
   }, 120);
 });
 
+let autosaveTimer = 0;
+
+function setSavePill(mode) {
+  if (!el.saveStatus) return;
+  if (!mode) {
+    el.saveStatus.hidden = true;
+    return;
+  }
+  el.saveStatus.hidden = false;
+  el.saveStatus.dataset.state = mode;
+  el.saveStatus.textContent = mode === 'saving' ? tr('saveStatusSaving') : tr('saveStatusSaved');
+}
+
+function scheduleAutosave() {
+  state.dirty = true;
+  setSavePill('saving');
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    persistSession().catch(() => {});
+  }, 420);
+}
+
 async function persistSession() {
+  clearTimeout(autosaveTimer);
   if (!state.session) return;
+  setSavePill('saving');
   const res = await api.send('SAVE_SESSION', { session: state.session });
   if (!res.ok) {
+    setSavePill(null);
     toast('Could not save. Storage may be full.', 'error');
     return;
   }
   state.session = res.session;
   state.dirty = false;
+  setSavePill('saved');
   const row = state.sessions.find((s) => s.id === res.session.id);
   if (row) {
     row.title = res.session.title;
@@ -683,7 +711,7 @@ function renderEditor() {
 el.title?.addEventListener('input', () => {
   if (!state.session) return;
   state.session.title = el.title.value.slice(0, 120);
-  state.dirty = true;
+  scheduleAutosave();
 });
 
 el.title?.addEventListener('blur', () => persistSession());
@@ -1090,6 +1118,9 @@ function setTool(tool, mode = null) {
   } else if (tool === 'ann-highlight') {
     el.drawHint.hidden = false;
     el.drawHint.textContent = tr('hintAnnHighlight');
+  } else if (tool === 'ann-text') {
+    el.drawHint.hidden = false;
+    el.drawHint.textContent = tr('hintAnnText');
   } else {
     el.drawHint.hidden = true;
   }
@@ -1621,10 +1652,16 @@ async function performStageUpdate() {
 }
 
 el.stepLabel?.addEventListener('focus', () => pushUndo());
-el.stepLabel?.addEventListener('input', () => patchStep({ label: el.stepLabel.value }));
+el.stepLabel?.addEventListener('input', () => {
+  patchStep({ label: el.stepLabel.value });
+  scheduleAutosave();
+});
 el.stepLabel?.addEventListener('blur', () => persistSession());
 el.stepNote?.addEventListener('focus', () => pushUndo());
-el.stepNote?.addEventListener('input', () => patchStep({ note: el.stepNote.value }));
+el.stepNote?.addEventListener('input', () => {
+  patchStep({ note: el.stepNote.value });
+  scheduleAutosave();
+});
 el.stepNote?.addEventListener('blur', () => persistSession());
 el.stepZoomEnabled?.addEventListener('change', async () => {
   const step = currentStep();
@@ -1926,6 +1963,8 @@ document.addEventListener('keydown', (event) => {
     setTool('ann-badge');
   } else if (event.key === 'h' || event.key === 'H') {
     setTool('ann-highlight');
+  } else if (event.key === 'x' || event.key === 'X') {
+    setTool('ann-text');
   } else if (event.key === 'v' || event.key === 'V') {
     setTool('select');
   }
@@ -2239,7 +2278,10 @@ async function buildAnnotatedBlogCanvases(session) {
       continue;
     }
     const img = await loadImage(url);
-    const canvas = renderAnnotatedFrameCanvas(img, step, { showHotspot: true });
+    const canvas = renderAnnotatedFrameCanvas(img, step, {
+      showHotspot: true,
+      cropMode: state.blogCropMode || 'full',
+    });
     canvases.push(canvas);
     dataUrls[step.id] = canvas.toDataURL('image/webp', 0.88);
   }
@@ -2378,12 +2420,18 @@ const blogViewCtrl = createBlogViewController({
     state.session = next;
     state.dirty = true;
   },
+  getLang: () => state.lang,
+  getCropMode: () => state.blogCropMode,
+  setCropMode: (mode) => {
+    state.blogCropMode = ['full', 'focus', 'loupe'].includes(mode) ? mode : 'full';
+  },
   getRedactedCanvasFor: async (step) => {
     const cached = await redactedCanvasFor(step);
     return cached?.canvas || (await imageForStep(step));
   },
   pushUndo,
   persistSession,
+  scheduleAutosave,
   renderEditor,
   renderTimeline,
   renderInspector,

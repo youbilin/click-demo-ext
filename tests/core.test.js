@@ -57,6 +57,7 @@ import { detectLang, MESSAGES, pluralS, t } from '../packages/core/i18n.js';
 import {
   buildMarkdownBlogPackage,
   buildRichBlogHtml,
+  computeSmartCropRect,
   drawKeystrokeBadge,
   drawStepAnnotations,
   slugifyTitle,
@@ -1473,7 +1474,7 @@ test('MCP server (mcp/server.mjs) handles stdio JSON-RPC 2.0, multimodal vision,
 
 test('schema v3 normalizes desktop metadata, keystroke bubbles, annotations, and preserves v2 compatibility', () => {
   assert.equal(SESSION_SCHEMA_VERSION, 3);
-  assert.deepEqual(ANNOTATION_TYPES, ['rect', 'arrow', 'badge', 'highlight']);
+  assert.deepEqual(ANNOTATION_TYPES, ['rect', 'arrow', 'badge', 'highlight', 'text']);
   assert.deepEqual(CAPTURE_MODES, ['window', 'region', 'display']);
   assert.deepEqual(OCR_STATUSES, ['pending', 'done', 'skipped']);
 
@@ -1503,6 +1504,11 @@ test('schema v3 normalizes desktop metadata, keystroke bubbles, annotations, and
   const badge = normalizeAnnotation({ type: 'badge', x: 0.4, y: 0.6, number: 150, color: '#38BDF8' });
   assert.equal(badge.number, 99);
   assert.equal(badge.color, '#38bdf8');
+
+  const textAnn = normalizeAnnotation({ type: 'text', x: 0.3, y: 0.4, label: '  Click Save  ', color: '#22C55E' });
+  assert.equal(textAnn.type, 'text');
+  assert.equal(textAnn.label, 'Click Save');
+  assert.equal(textAnn.color, '#22c55e');
 
   let session = createSession({
     title: 'Desktop Tutorial',
@@ -2016,6 +2022,7 @@ test('interactive HTML and Canvas renderers preserve vector annotations and keys
           { type: 'arrow', x1: 0.2, y1: 0.2, x2: 0.5, y2: 0.4, color: '#38bdf8' },
           { type: 'badge', x: 0.6, y: 0.3, number: 2, color: '#22c55e' },
           { type: 'highlight', x: 0.1, y: 0.7, w: 0.4, h: 0.08, color: '#facc15' },
+          { type: 'text', x: 0.5, y: 0.5, label: 'Verify Settings', color: '#38bdf8' },
         ],
       },
     ],
@@ -2045,9 +2052,19 @@ test('interactive HTML and Canvas renderers preserve vector annotations and keys
   drawStepAnnotations(mockCtx, session.steps[0].annotations, 1280, 800);
   drawKeystrokeBadge(mockCtx, session.steps[0].keystroke, 1280, 800);
   assert.ok(calls.includes('text:2'));
+  assert.ok(calls.includes('text:Verify Settings'));
   assert.ok(calls.includes('text:Ctrl'));
   assert.ok(calls.includes('text:Shift'));
   assert.ok(calls.includes('text:P'));
+
+  // Smart crop focuses tightly around small buttons and stays clamped inside 0..1.
+  const crop = computeSmartCropRect({ kind: 'click', nx: 0.92, ny: 0.12, nRect: { x: 0.88, y: 0.09, w: 0.08, h: 0.05 } }, 1920, 1080);
+  assert.ok(crop.sw < 0.75 && crop.sh < 0.75);
+  assert.ok(crop.sx >= 0 && crop.sx + crop.sw <= 1.0001);
+  assert.ok(crop.sy >= 0 && crop.sy + crop.sh <= 1.0001);
+  // Result overview steps stay full-frame.
+  const full = computeSmartCropRect({ kind: 'result', nx: 0.5, ny: 0.5 }, 1920, 1080);
+  assert.deepEqual(full, { sx: 0, sy: 0, sw: 1, sh: 1 });
 });
 
 test('createTauriAdapter routes EXPORT_MARKDOWN_BUNDLE to desktop_export_markdown_bundle', async () => {

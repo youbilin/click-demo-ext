@@ -188,6 +188,35 @@ export function drawStepAnnotations(ctx, annotations, width, height) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, cx, cy + 0.5);
+    } else if (type === 'text') {
+      const tx = clamp01(ann.x) * width;
+      const ty = clamp01(ann.y) * height;
+      const text = redactText(String(ann.label || 'Note')).slice(0, 80);
+      const fontSize = Math.max(12, Math.round(15 * scale));
+      const padX = Math.round(11 * scale);
+      const padY = Math.round(6 * scale);
+      ctx.font = `650 ${fontSize}px "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
+      const measured = typeof ctx.measureText === 'function' ? ctx.measureText(text).width : text.length * fontSize * 0.62;
+      const boxW = Math.min(width - 16, Math.ceil(measured) + padX * 2);
+      const boxH = Math.round(fontSize * 1.35 + padY * 2);
+      const bx = Math.max(8, Math.min(width - boxW - 8, tx - boxW / 2));
+      const by = Math.max(8, Math.min(height - boxH - 8, ty - boxH / 2));
+
+      ctx.shadowColor = 'rgba(2,6,23,0.42)';
+      ctx.shadowBlur = Math.round(12 * scale);
+      ctx.shadowOffsetY = Math.round(3 * scale);
+      roundedRectPath(ctx, bx, by, boxW, boxH, Math.round(8 * scale));
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+      ctx.lineWidth = Math.max(1.5, 2 * scale);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, bx + boxW / 2, by + boxH / 2 + 0.5);
     }
     ctx.restore();
   }
@@ -268,19 +297,167 @@ export function drawKeystrokeBadge(ctx, keystroke, width, height, options = {}) 
 }
 
 /**
+ * Computes a balanced focus-crop rectangle around the step's clicked target (`nRect` or `(nx, ny)`)
+ * so wide 2K/4K screenshots remain crisp and legible on mobile blog readers.
+ * Returns normalized `{ sx, sy, sw, sh }` in 0..1 coordinates.
+ */
+export function computeSmartCropRect(step, imgW = 1280, imgH = 800) {
+  if (!step || step.kind === 'result' || !Number.isFinite(step.nx) || !Number.isFinite(step.ny)) {
+    return { sx: 0, sy: 0, sw: 1, sh: 1 };
+  }
+  const r = step.nRect;
+  const cx = r && r.w > 0.004 ? clamp01(r.x + r.w / 2) : clamp01(step.nx);
+  const cy = r && r.h > 0.004 ? clamp01(r.y + r.h / 2) : clamp01(step.ny);
+
+  // If the target already covers a large share of the frame, keep the full image.
+  if (r && (r.w > 0.65 || r.h > 0.65)) {
+    return { sx: 0, sy: 0, sw: 1, sh: 1 };
+  }
+
+  const aspect = Math.max(0.5, imgW / Math.max(1, imgH));
+  const minW = r ? Math.min(1, Math.max(0.58, r.w * 2.4)) : 0.62;
+  const minH = r ? Math.min(1, Math.max(0.58, r.h * 2.6)) : 0.62;
+  const frac = Math.min(1, Math.max(minW, minH));
+  const sw = frac;
+  const sh = Math.min(1, (sw * aspect) / aspect); // preserve source aspect ratio
+  const sx = Math.max(0, Math.min(1 - sw, cx - sw / 2));
+  const sy = Math.max(0, Math.min(1 - sh, cy - sh / 2));
+  return {
+    sx: Math.round(sx * 100_000) / 100_000,
+    sy: Math.round(sy * 100_000) / 100_000,
+    sw: Math.round(sw * 100_000) / 100_000,
+    sh: Math.round(sh * 100_000) / 100_000,
+  };
+}
+
+function projectAnnotationsForCrop(annotations, crop) {
+  if (!Array.isArray(annotations) || !annotations.length) return [];
+  if (crop.sw >= 0.999 && crop.sh >= 0.999) return annotations;
+  const mapX = (v) => (clamp01(v) - crop.sx) / crop.sw;
+  const mapY = (v) => (clamp01(v) - crop.sy) / crop.sh;
+  return annotations.map((ann) => {
+    if (ann.type === 'arrow') {
+      return {
+        ...ann,
+        x1: mapX(ann.x1 ?? ann.x),
+        y1: mapY(ann.y1 ?? ann.y),
+        x2: mapX(ann.x2),
+        y2: mapY(ann.y2),
+      };
+    }
+    if (ann.type === 'badge' || ann.type === 'text') {
+      return { ...ann, x: mapX(ann.x), y: mapY(ann.y) };
+    }
+    return {
+      ...ann,
+      x: mapX(ann.x),
+      y: mapY(ann.y),
+      w: clamp01(ann.w) / crop.sw,
+      h: clamp01(ann.h) / crop.sh,
+    };
+  });
+}
+
+function drawClickLoupe(ctx, source, step, w, h) {
+  if (!source || !step || step.kind === 'result' || step.kind === 'shortcut') return;
+  if (!Number.isFinite(step.nx) || !Number.isFinite(step.ny)) return;
+  const srcW = source.naturalWidth || source.width || w;
+  const srcH = source.naturalHeight || source.height || h;
+  const fx = clamp01(step.nx);
+  const fy = clamp01(step.ny);
+  const r = Math.max(54, Math.min(115, Math.round(Math.min(w, h) * 0.145)));
+  const zoom = 2.15;
+
+  // Place loupe cleanly offset from the click point, staying inside canvas bounds.
+  const dirX = fx > 0.62 ? -1 : 1;
+  const dirY = fy > 0.62 ? -1 : 1;
+  const cx = Math.max(r + 16, Math.min(w - r - 16, fx * w + dirX * (r + 36)));
+  const cy = Math.max(r + 16, Math.min(h - r - 16, fy * h + dirY * (r + 24)));
+
+  // Connector leader line from target to loupe rim.
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(fx * w, fy * h);
+  ctx.lineTo(cx, cy);
+  ctx.strokeStyle = 'rgba(14,165,233,0.75)';
+  ctx.lineWidth = Math.max(2, w / 520);
+  ctx.setLineDash([6, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Outer drop shadow.
+  ctx.shadowColor = 'rgba(2,6,23,0.52)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#0f172a';
+  ctx.fill();
+  ctx.restore();
+
+  // Zoomed circular lens content.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  const sampleW = (r * 2) / zoom * (srcW / w);
+  const sampleH = (r * 2) / zoom * (srcH / h);
+  const sx = Math.max(0, Math.min(srcW - sampleW, fx * srcW - sampleW / 2));
+  const sy = Math.max(0, Math.min(srcH - sampleH, fy * srcH - sampleH / 2));
+  ctx.drawImage(source, sx, sy, sampleW, sampleH, cx - r, cy - r, r * 2, r * 2);
+  // Subtle crosshair center dot inside lens.
+  ctx.beginPath();
+  ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(14,165,233,0.9)';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.6;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Crisp lens ring.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.strokeStyle = '#0ea5e9';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
  * Composites a step screenshot with its vector annotations, optional click target ring,
+ * optional smart crop / loupe detail lens (`cropMode: 'full' | 'focus' | 'loupe'`),
  * and optional keystroke pill onto a fresh canvas.
  */
 export function renderAnnotatedFrameCanvas(source, step, options = {}) {
-  const w = Math.max(1, Number(options.width || source?.naturalWidth || source?.width || step?.viewport?.width || 1280));
-  const h = Math.max(1, Number(options.height || source?.naturalHeight || source?.height || step?.viewport?.height || 800));
+  const srcW = Math.max(1, Number(source?.naturalWidth || source?.width || step?.viewport?.width || 1280));
+  const srcH = Math.max(1, Number(source?.naturalHeight || source?.height || step?.viewport?.height || 800));
+  const w = Math.max(1, Number(options.width || srcW));
+  const h = Math.max(1, Number(options.height || srcH));
+  const cropMode = options.cropMode || 'full';
+  const crop = cropMode === 'focus' ? computeSmartCropRect(step, srcW, srcH) : { sx: 0, sy: 0, sw: 1, sh: 1 };
+
   const canvas = options.canvas || document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
   if (source) {
-    ctx.drawImage(source, 0, 0, w, h);
+    ctx.drawImage(
+      source,
+      crop.sx * srcW,
+      crop.sy * srcH,
+      crop.sw * srcW,
+      crop.sh * srcH,
+      0,
+      0,
+      w,
+      h,
+    );
   } else {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
@@ -290,14 +467,16 @@ export function renderAnnotatedFrameCanvas(source, step, options = {}) {
   const showHotspot = options.showHotspot !== false && step && step.kind !== 'result' && step.kind !== 'shortcut';
   if (showHotspot && Number.isFinite(step.nx) && Number.isFinite(step.ny)) {
     const scale = Math.max(0.7, w / 1280);
-    const cx = clamp01(step.nx) * w;
-    const cy = clamp01(step.ny) * h;
+    const nx = (clamp01(step.nx) - crop.sx) / crop.sw;
+    const ny = (clamp01(step.ny) - crop.sy) / crop.sh;
+    const cx = nx * w;
+    const cy = ny * h;
     ctx.save();
     if (step.nRect && step.nRect.w > 0.004 && step.nRect.h > 0.004) {
-      const rx = clamp01(step.nRect.x) * w - 3;
-      const ry = clamp01(step.nRect.y) * h - 3;
-      const rw = clamp01(step.nRect.w) * w + 6;
-      const rh = clamp01(step.nRect.h) * h + 6;
+      const rx = ((clamp01(step.nRect.x) - crop.sx) / crop.sw) * w - 3;
+      const ry = ((clamp01(step.nRect.y) - crop.sy) / crop.sh) * h - 3;
+      const rw = (clamp01(step.nRect.w) / crop.sw) * w + 6;
+      const rh = (clamp01(step.nRect.h) / crop.sh) * h + 6;
       roundedRectPath(ctx, rx, ry, rw, rh, Math.max(5, 8 * scale));
       ctx.fillStyle = 'rgba(14,165,233,0.12)';
       ctx.strokeStyle = 'rgba(14,165,233,0.92)';
@@ -323,8 +502,13 @@ export function renderAnnotatedFrameCanvas(source, step, options = {}) {
     ctx.restore();
   }
 
+  if (cropMode === 'loupe' && source) {
+    drawClickLoupe(ctx, source, step, w, h);
+  }
+
   if (Array.isArray(step?.annotations) && step.annotations.length) {
-    drawStepAnnotations(ctx, step.annotations, w, h);
+    const projected = projectAnnotationsForCrop(step.annotations, crop);
+    drawStepAnnotations(ctx, projected, w, h);
   }
   if (step?.keystroke) {
     drawKeystrokeBadge(ctx, step.keystroke, w, h, { corner: 'bottom-right' });
@@ -556,8 +740,28 @@ export function renderLongGuideCanvas(session, stepMedia = [], options = {}) {
 
   const gap = 26;
   const footerH = options.hideFooter || options.watermark === false ? 36 : 74;
+  const MAX_CANVAS_H = 24000;
+
+  // Auto-scale screenshot heights proportionally on very long (30-40 step) guides
+  // so no trailing steps are ever clipped by browser Canvas height limits.
+  const rawTotalH = headerH + layouts.reduce((sum, l) => sum + l.cardH + gap, 0) + footerH;
+  if (rawTotalH > MAX_CANVAS_H) {
+    const totalImgH = layouts.reduce((sum, l) => sum + l.drawH, 0);
+    const nonImgH = rawTotalH - totalImgH;
+    const availImgH = Math.max(400, MAX_CANVAS_H - nonImgH);
+    const shrink = totalImgH > 0 ? Math.max(0.35, Math.min(1, availImgH / totalImgH)) : 1;
+    for (const item of layouts) {
+      if (item.drawH > 0) {
+        const nextH = Math.max(120, Math.round(item.drawH * shrink));
+        const delta = item.drawH - nextH;
+        item.drawW = Math.max(240, Math.round(item.drawW * shrink));
+        item.drawH = nextH;
+        item.cardH -= delta;
+      }
+    }
+  }
   const totalH = Math.min(
-    24000,
+    MAX_CANVAS_H,
     headerH + layouts.reduce((sum, l) => sum + l.cardH + gap, 0) + footerH,
   );
 
@@ -667,17 +871,18 @@ export function renderLongGuideCanvas(session, stepMedia = [], options = {}) {
       }
     }
 
-    // Rounded screenshot.
+    // Rounded screenshot (centered when adaptively scaled on ultra-long guides).
     if (item.media && item.drawH > 0) {
       innerY += 18;
+      const imgX = innerX + Math.round((imgMaxW - item.drawW) / 2);
       ctx.save();
-      roundedRectPath(ctx, innerX, innerY, item.drawW, item.drawH, 10);
+      roundedRectPath(ctx, imgX, innerY, item.drawW, item.drawH, 10);
       ctx.clip();
-      ctx.drawImage(item.media, innerX, innerY, item.drawW, item.drawH);
+      ctx.drawImage(item.media, imgX, innerY, item.drawW, item.drawH);
       ctx.restore();
 
       ctx.save();
-      roundedRectPath(ctx, innerX, innerY, item.drawW, item.drawH, 10);
+      roundedRectPath(ctx, imgX, innerY, item.drawW, item.drawH, 10);
       ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.1)';
       ctx.lineWidth = 1.2;
       ctx.stroke();

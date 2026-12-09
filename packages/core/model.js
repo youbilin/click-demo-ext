@@ -64,7 +64,7 @@ export function denormalizePoint(nx, ny, viewport) {
  * matching the screenshot at any render size.
  */
 export const REGION_MODES = ['pixelate', 'blur', 'solid'];
-export const ANNOTATION_TYPES = ['rect', 'arrow', 'badge', 'highlight'];
+export const ANNOTATION_TYPES = ['rect', 'arrow', 'badge', 'highlight', 'text'];
 export const CAPTURE_MODES = ['window', 'region', 'display'];
 export const OCR_STATUSES = ['pending', 'done', 'skipped'];
 
@@ -101,6 +101,15 @@ export function normalizeAnnotation(ann) {
       x: round(clamp(ann?.x ?? 0.5, 0, 1)),
       y: round(clamp(ann?.y ?? 0.5, 0, 1)),
       number: Math.round(clamp(ann?.number ?? 1, 1, 99)),
+    };
+  }
+  if (type === 'text') {
+    const label = typeof ann?.label === 'string' && ann.label.trim() ? ann.label.trim().slice(0, 120) : 'Note';
+    return {
+      ...base,
+      label,
+      x: round(clamp(ann?.x ?? 0.5, 0, 1)),
+      y: round(clamp(ann?.y ?? 0.5, 0, 1)),
     };
   }
   const x = clamp(ann?.x ?? 0, 0, 1);

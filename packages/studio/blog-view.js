@@ -2,25 +2,29 @@
  * Blog Article View for ClickVideo Studio.
  *
  * Lets authors review and polish a captured desktop/web tutorial as a clean,
- * vertical long-form article (editable title, intro description, per-step
- * headings, Markdown notes, live annotated screenshots, reorder/delete/add-note)
- * and export the Blog Trio in one click:
- *   1. Markdown + annotated assets folder
- *   2. Rich HTML + Markdown clipboard copy (WeChat / Zhihu / Juejin / Notion)
- *   3. Vertical long tutorial PNG
+ * vertical long-form article:
+ *  - Inline-editable title, intro description, per-step headings & Markdown notes
+ *  - Smart crop / click loupe selector (`full` | `focus` | `loupe`)
+ *  - Single-step one-click Copy Image to clipboard
+ *  - Drag-and-drop step card reordering + Markdown Source Preview mode
+ *  - Blog Trio exports (Markdown + assets folder, Rich HTML clipboard, Long PNG)
  */
 
-import { addStep, moveStep, removeStep, updateStep } from '../core/model.js';
-import { renderAnnotatedFrameCanvas } from '../core/blog-exporter.js';
+import { addStep, moveStep, moveStepTo, removeStep, updateStep } from '../core/model.js';
+import { buildMarkdownBlogPackage, renderAnnotatedFrameCanvas } from '../core/blog-exporter.js';
 import { redactText } from '../core/pii-redactor.js';
 
 export function createBlogViewController({
   container,
   getSession,
   setSession,
+  getLang,
+  getCropMode,
+  setCropMode,
   getRedactedCanvasFor,
   pushUndo,
   persistSession,
+  scheduleAutosave,
   renderEditor,
   renderTimeline,
   renderInspector,
@@ -32,6 +36,32 @@ export function createBlogViewController({
   toast,
 }) {
   let renderSeq = 0;
+  let sourceMode = false;
+  let dragFromIndex = -1;
+
+  async function copyStepImage(step) {
+    try {
+      const base = await getRedactedCanvasFor(step);
+      if (!base) {
+        toast(tr('stageEmpty'), 'error');
+        return;
+      }
+      const annotated = renderAnnotatedFrameCanvas(base, step, {
+        showHotspot: true,
+        cropMode: getCropMode?.() || 'full',
+      });
+      const blob = await new Promise((resolve) => annotated.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('PNG encoding failed');
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        toast(tr('toastCopiedStepImage'));
+      } else {
+        throw new Error('Clipboard image API unavailable');
+      }
+    } catch (error) {
+      toast(`Copy image failed: ${error?.message || error}`, 'error', 4200);
+    }
+  }
 
   async function render() {
     if (!container) return;
@@ -40,16 +70,46 @@ export function createBlogViewController({
     container.innerHTML = '';
     if (!session) return;
 
+    const cropMode = getCropMode?.() || 'full';
     const shell = document.createElement('div');
     shell.className = 'blog-shell';
 
-    // Sticky blog export action bar.
+    // Sticky blog export & framing toolbar.
     const actionBar = document.createElement('div');
     actionBar.className = 'blog-toolbar';
 
-    const leftSummary = document.createElement('div');
-    leftSummary.className = 'blog-toolbar-meta';
-    leftSummary.textContent = tr('blogBarHint', { n: session.steps?.length || 0 });
+    const leftControls = document.createElement('div');
+    leftControls.className = 'blog-toolbar-left';
+
+    const cropSelect = document.createElement('select');
+    cropSelect.className = 'mode-select-compact';
+    cropSelect.ariaLabel = 'Blog screenshot framing';
+    for (const [val, key] of [
+      ['full', 'blogCropFull'],
+      ['focus', 'blogCropFocus'],
+      ['loupe', 'blogCropLoupe'],
+    ]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = tr(key);
+      if (val === cropMode) opt.selected = true;
+      cropSelect.appendChild(opt);
+    }
+    cropSelect.addEventListener('change', () => {
+      setCropMode?.(cropSelect.value);
+      render();
+    });
+
+    const sourceToggle = document.createElement('button');
+    sourceToggle.type = 'button';
+    sourceToggle.className = sourceMode ? 'btn small primary' : 'btn small';
+    sourceToggle.textContent = sourceMode ? tr('blogModeVisual') : tr('blogModeMarkdown');
+    sourceToggle.addEventListener('click', () => {
+      sourceMode = !sourceMode;
+      render();
+    });
+
+    leftControls.append(cropSelect, sourceToggle);
 
     const btnRow = document.createElement('div');
     btnRow.className = 'blog-toolbar-actions';
@@ -73,8 +133,38 @@ export function createBlogViewController({
     btnLong.addEventListener('click', () => onExportLongGuide());
 
     btnRow.append(btnMd, btnCopy, btnLong);
-    actionBar.append(leftSummary, btnRow);
+    actionBar.append(leftControls, btnRow);
     shell.appendChild(actionBar);
+
+    if (sourceMode) {
+      const pkg = buildMarkdownBlogPackage(session, { lang: getLang?.() || 'en', includeMissingAssets: false });
+      const srcBox = document.createElement('div');
+      srcBox.className = 'blog-article';
+      const srcHead = document.createElement('div');
+      srcHead.className = 'blog-source-head';
+      const srcTitle = document.createElement('strong');
+      srcTitle.textContent = pkg.filename;
+      const copyRaw = document.createElement('button');
+      copyRaw.type = 'button';
+      copyRaw.className = 'btn small primary';
+      copyRaw.textContent = tr('blogCopyRawMd');
+      copyRaw.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(pkg.markdown);
+          toast(tr('toastCopiedBlogMdFallback'));
+        } catch {
+          toast('Clipboard unavailable.', 'error');
+        }
+      });
+      srcHead.append(srcTitle, copyRaw);
+      const pre = document.createElement('pre');
+      pre.className = 'blog-markdown-preview';
+      pre.textContent = pkg.markdown;
+      srcBox.append(srcHead, pre);
+      shell.appendChild(srcBox);
+      container.appendChild(shell);
+      return;
+    }
 
     // Editorial article card.
     const article = document.createElement('article');
@@ -92,6 +182,7 @@ export function createBlogViewController({
       if (!s) return;
       s.title = titleInput.value.slice(0, 120);
       renderEditor();
+      scheduleAutosave?.();
     });
     titleInput.addEventListener('blur', () => persistSession());
 
@@ -106,6 +197,7 @@ export function createBlogViewController({
       const s = getSession();
       if (!s) return;
       s.description = descInput.value.slice(0, 600);
+      scheduleAutosave?.();
     });
     descInput.addEventListener('blur', () => persistSession());
 
@@ -117,6 +209,48 @@ export function createBlogViewController({
     steps.forEach((step, idx) => {
       const card = document.createElement('section');
       card.className = 'blog-step-card';
+      card.draggable = true;
+      card.dataset.index = String(idx);
+
+      card.addEventListener('dragstart', (event) => {
+        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+          event.preventDefault();
+          return;
+        }
+        dragFromIndex = idx;
+        card.classList.add('is-dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', String(idx));
+        }
+      });
+      card.addEventListener('dragover', (event) => {
+        if (dragFromIndex < 0 || dragFromIndex === idx) return;
+        event.preventDefault();
+        card.classList.add('is-drop-target');
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('is-drop-target'));
+      card.addEventListener('drop', async (event) => {
+        event.preventDefault();
+        card.classList.remove('is-drop-target');
+        const from = dragFromIndex;
+        dragFromIndex = -1;
+        if (from < 0 || from === idx) return;
+        const s = getSession();
+        const moving = s?.steps?.[from];
+        if (!moving) return;
+        pushUndo();
+        setSession(moveStepTo(s, moving.id, idx));
+        await persistSession();
+        renderTimeline();
+        renderInspector();
+        render();
+      });
+      card.addEventListener('dragend', () => {
+        dragFromIndex = -1;
+        card.classList.remove('is-dragging');
+        article.querySelectorAll('.is-drop-target').forEach((n) => n.classList.remove('is-drop-target'));
+      });
 
       const head = document.createElement('div');
       head.className = 'blog-step-head';
@@ -124,6 +258,7 @@ export function createBlogViewController({
       const num = document.createElement('span');
       num.className = 'blog-step-num';
       num.textContent = String(idx + 1);
+      num.title = tr('blogDragToReorder');
 
       const labelInput = document.createElement('input');
       labelInput.type = 'text';
@@ -138,11 +273,21 @@ export function createBlogViewController({
         const next = updateStep(s, step.id, { label: labelInput.value });
         setSession(next.session);
         renderTimeline();
+        scheduleAutosave?.();
       });
       labelInput.addEventListener('blur', () => persistSession());
 
       const controls = document.createElement('div');
       controls.className = 'blog-step-controls';
+
+      if (step.frameId) {
+        const copyImgBtn = document.createElement('button');
+        copyImgBtn.type = 'button';
+        copyImgBtn.className = 'btn tiny';
+        copyImgBtn.textContent = tr('blogCopyStepImg');
+        copyImgBtn.addEventListener('click', () => copyStepImage(step));
+        controls.appendChild(copyImgBtn);
+      }
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
@@ -231,6 +376,7 @@ export function createBlogViewController({
         if (!s) return;
         const next = updateStep(s, step.id, { note: noteInput.value });
         setSession(next.session);
+        scheduleAutosave?.();
       });
       noteInput.addEventListener('blur', () => persistSession());
       card.appendChild(noteInput);
@@ -291,6 +437,7 @@ export function createBlogViewController({
         width: targetW,
         height: targetH,
         showHotspot: true,
+        cropMode,
       });
     }
   }

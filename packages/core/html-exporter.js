@@ -520,6 +520,31 @@ export function playerRuntime() {
         tx.setAttribute('font-weight', '700');
         tx.textContent = String(a.number != null ? a.number : (a.text || badgeNum)).slice(0, 4);
         annLayer.appendChild(tx);
+      } else if (a.type === 'text') {
+        var tcx = (a.x || 0.5) * 1000;
+        var tcy = (a.y || 0.5) * 1000;
+        var labelTxt = String(a.label || 'Note').slice(0, 80);
+        var pillW = Math.min(480, Math.max(72, labelTxt.length * 14 + 28));
+        var pillH = 34;
+        var pill = document.createElementNS(NS, 'rect');
+        pill.setAttribute('x', String(clamp(tcx - pillW / 2, 6, 994 - pillW)));
+        pill.setAttribute('y', String(clamp(tcy - pillH / 2, 6, 994 - pillH)));
+        pill.setAttribute('width', String(pillW));
+        pill.setAttribute('height', String(pillH));
+        pill.setAttribute('rx', '9');
+        pill.setAttribute('fill', col);
+        pill.setAttribute('stroke', '#ffffff');
+        pill.setAttribute('stroke-width', '2');
+        annLayer.appendChild(pill);
+        var tNode = document.createElementNS(NS, 'text');
+        tNode.setAttribute('x', String(clamp(tcx - pillW / 2, 6, 994 - pillW) + pillW / 2));
+        tNode.setAttribute('y', String(clamp(tcy - pillH / 2, 6, 994 - pillH) + 22));
+        tNode.setAttribute('text-anchor', 'middle');
+        tNode.setAttribute('fill', '#ffffff');
+        tNode.setAttribute('font-size', '15');
+        tNode.setAttribute('font-weight', '650');
+        tNode.textContent = labelTxt;
+        annLayer.appendChild(tNode);
       }
     }
   }
