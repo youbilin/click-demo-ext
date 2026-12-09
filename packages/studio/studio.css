@@ -101,6 +101,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: 640; letter-spacing: -0.01em; }
   flex: 1 1 180px;
   overflow: hidden;
 }
+.topbar-left > .btn, .topbar-left > .brand { flex-shrink: 0; }
 
 .topbar-center {
   display: flex;
@@ -1911,6 +1912,9 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 @media (max-width: 1240px) {
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 52px; padding: 8px 12px; gap: 8px; }
+  .topbar-center { justify-self: end; }
+  .topbar-actions { grid-column: 1 / -1; justify-content: space-between; flex-wrap: wrap; }
   .topbar .brand-name { display: none; }
   .topbar .btn.small { padding: 5px 8px; }
 }

@@ -77,6 +77,9 @@ jobs:
           sudo apt-get install -y xdotool
           xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node permissions-e2e.mjs
 
+      - name: Verify responsive Studio controls
+        run: node .e2e/ui-e2e.mjs
+
       - name: Upload browser artifacts
         if: always()
         uses: actions/upload-artifact@v4

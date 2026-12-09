@@ -14,6 +14,7 @@ Requested scope: complete P0 and P1 fixes, push each verified step to GitHub, th
 | P1: production permissions and failure/long-project CI coverage | Complete | 94 JS tests; 35 browser checks; 7 actual shipped-manifest permission/restart/IndexedDB failure checks; native disk retry and physical monitor geometry at 150% scale; forty-step benchmark and CI coverage; Pages artifact visibility and collapsed-drawer test fixes |
 | Guided first use and workflow presets | Complete | 97 JS tests; 23 Rust tests; 38 browser checks; real desktop preset recording, OCR, undo and transfers; guide dismissal/reopening and content-preserving preset application |
 | Missing frame repair, retakes and continued recording | In progress | Atomic repair, capture-state clearing, privacy-region preservation, independent history images and pixel-restoring undo complete; 100 JS tests, 24 Rust tests and 43 browser checks; retakes/continuation next |
+| P1 follow-up: responsive toolbar hit targets | Complete | Real Windows CI exposed overlapping controls; Studio action row wraps before the library button is squeezed; headless checks at 1440, 1280 and 1024 pixels |
 | Project search, archive, backups and cleanup | Pending | |
 | Apple-inspired desktop, Studio and extension UI | Pending | |
 | Version upgrade, deliverables and final verification | Pending | |
