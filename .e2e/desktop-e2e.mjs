@@ -37,10 +37,16 @@ $form.Add_Shown({
 [void]$form.ShowDialog()
 `;
 
-const portServer = createServer();
-await new Promise((resolve) => portServer.listen(0, '127.0.0.1', resolve));
-const { port } = portServer.address();
-await new Promise((resolve, reject) => portServer.close((error) => error ? reject(error) : resolve()));
+async function getDebugPort() {
+  const requested = Number(process.env.CLICKVIDEO_E2E_DEBUG_PORT || 0);
+  const server = createServer();
+  await new Promise((resolve, reject) => server.once('error', reject).listen(requested, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return port;
+}
+
+const port = await getDebugPort();
 const target = spawn('powershell.exe', [
   '-NoProfile', '-STA', '-EncodedCommand', Buffer.from(fixtureSource, 'utf16le').toString('base64'),
 ], {
@@ -77,11 +83,11 @@ async function waitFor(label, probe, timeout = 25_000) {
 let browser;
 try {
   const endpoint = `http://127.0.0.1:${port}`;
-  await waitFor('WebView2', async () => {
+  await waitFor(`WebView2 on ${endpoint}`, async () => {
     if (app.exitCode !== null) throw new Error(`Desktop executable exited with ${app.exitCode}`);
     const response = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(600) }).catch(() => null);
     return response?.ok;
-  });
+  }, 60_000);
   browser = await chromium.connectOverCDP(endpoint);
   const studio = await waitFor('Studio page', () => browser.contexts()[0]?.pages().find((page) => page.url().includes('/studio/studio.html')));
   const errors = [];

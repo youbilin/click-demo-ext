@@ -190,9 +190,25 @@ jobs:
           path: .e2e/browser-artifacts
 
       - name: Verify desktop recording and project transfer
-        run: node .e2e/desktop-e2e.mjs .e2e/browser-artifacts/browser.clickdemo.json
         env:
           CLICKVIDEO_E2E_OUTPUT: .e2e/desktop.clickdemo.json
+          CLICKVIDEO_E2E_DEBUG_PORT: '9222'
+        run: |
+          # Elevated WebView2 hosts ignore the browser-arguments environment override.
+          # Enable loopback debugging for this executable on the hosted runner only.
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $exe = 'clickdemo-desktop.exe'
+          if (!(Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+          if (Get-ItemProperty -LiteralPath $key -Name $exe -ErrorAction SilentlyContinue) {
+            throw "WebView2 policy already exists for $exe"
+          }
+          New-ItemProperty -LiteralPath $key -Name $exe -PropertyType String -Value "--remote-debugging-port=$env:CLICKVIDEO_E2E_DEBUG_PORT" | Out-Null
+          try {
+            node .e2e/desktop-e2e.mjs .e2e/browser-artifacts/browser.clickdemo.json
+            if ($LASTEXITCODE -ne 0) { throw "Desktop E2E exited with $LASTEXITCODE" }
+          } finally {
+            Remove-ItemProperty -LiteralPath $key -Name $exe
+          }
 
       - name: Verify the extension imports a Windows project
         working-directory: .e2e
