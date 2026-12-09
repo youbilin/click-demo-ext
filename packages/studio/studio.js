@@ -78,6 +78,10 @@ import { PreviewCache, previewDimensions } from '../core/preview-cache.js';
 import { frameIssues, replaceStepCapture } from '../core/recording-repair.js';
 import { createRecordingActions } from './recording-actions.js';
 import { matchesProjectBase } from '../core/project-versions.js';
+import { createProjectBackup } from '../core/project-library.js';
+import { createLibraryController } from './library.js';
+
+let library = null;
 
 /* ------------------------------- element map ------------------------------ */
 
@@ -744,8 +748,9 @@ async function loadSessionList() {
   if (!state.session && state.sessions.length) {
     const params = new URLSearchParams(location.search);
     const wanted = params.get('session');
-    const pick = (wanted && state.sessions.find((s) => s.id === wanted)) || state.sessions[0];
-    await selectSession(pick.id);
+    const pick = (wanted && state.sessions.find((s) => s.id === wanted)) || library.visible()[0];
+    if (pick) await selectSession(pick.id);
+    else showEmpty();
   } else if (!state.sessions.length) {
     showEmpty();
   }
@@ -762,29 +767,7 @@ function showEmpty() {
 }
 
 function renderSessionList() {
-  if (!el.sessionList) return;
-  el.sessionList.innerHTML = '';
-  el.emptyState.hidden = state.sessions.length > 0;
-
-  for (const item of state.sessions) {
-    const li = document.createElement('li');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'session-item';
-    btn.setAttribute('aria-current', state.session?.id === item.id ? 'true' : 'false');
-
-    const title = document.createElement('strong');
-    title.textContent = item.title || 'Untitled Demo';
-    const meta = document.createElement('span');
-    const bits = [tr('stepsCount', { n: item.stepCount, s: pluralS(item.stepCount) })];
-    if (item.regionCount) bits.push(tr('redactionsCount', { n: item.regionCount }));
-    meta.textContent = bits.join(' · ');
-
-    btn.append(title, meta);
-    btn.addEventListener('click', () => selectSession(item.id));
-    li.appendChild(btn);
-    el.sessionList.appendChild(li);
-  }
+  library?.render();
 }
 
 let selectionRevision = 0;
@@ -811,6 +794,7 @@ async function selectSession(id) {
   state.redoStack = [];
   state.index = 0;
   state.dirty = false;
+  library?.reveal(id);
   setTool('select');
   syncHistoryButtons();
 
@@ -2222,6 +2206,7 @@ el.confirmRedaction?.addEventListener('click', async () => {
 function renderInspector() {
   renderRepairStatus();
   recordingActions?.render();
+  library?.render();
   const step = currentStep();
   if (el.confirmRedaction) el.confirmRedaction.hidden = step?.ocrStatus !== 'failed';
   const disabled = !step;
@@ -3910,6 +3895,28 @@ const projects = createProjectController({
   toast,
   formatDate,
   isDesktop: () => getPlatformAdapter().kind === 'desktop',
+});
+
+library = createLibraryController({
+  api, tr, toast, getRows: () => state.sessions, getCurrent: () => state.session,
+  selectProject: selectSession, reload: loadSessionList,
+  ensureSaved: () => projects.ensureVersion(), perform: withProjectOperation,
+  isBusy: () => state.projectBusy || !el.progress.hidden,
+  platformKind: () => getPlatformAdapter().kind,
+  saveFile: download, showProgress, setProgress, hideProgress, checkCancelled: checkExportCancelled,
+  async prepareBackup(session, index) {
+    session.steps.forEach(checkStepExport);
+    const res = await api.send(getPlatformAdapter().kind === 'desktop' ? 'GET_PROJECT_FRAMES' : 'GET_SESSION_FRAMES', { id: session.id });
+    if (!res?.ok) throw new Error(res?.message || tr('projectError'));
+    const render = createFrameRenderer(res.frames, { verify: true });
+    return createProjectBackup(session, res.frames, { index, transformAll: true,
+      checkCancelled: checkExportCancelled,
+      renderFrame: async (_url, _regions, { step }) => {
+        const result = await render(step);
+        return { dataUrl: result.canvas.toDataURL('image/webp', 0.86), report: result.report };
+      },
+    });
+  },
 });
 
 const recordingActions = createRecordingActions({

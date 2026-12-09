@@ -344,6 +344,50 @@ try {
   await invoke('desktop_stop_recording');
   console.log('Native continuation, protected undo, empty sessions, partial retake, OCR refresh and cancellation passed.');
 
+  await studio.goto(studioUrl.href);
+  await studio.locator('#archive-project-btn').click();
+  await waitFor('native project archive', async () => (await invoke('workspace_get_session', { id })).session.archivedAt);
+  await studio.goto(studioUrl.href);
+  await studio.locator('#editor').waitFor({ state: 'visible' });
+  assert.equal(await studio.locator('[data-library-view="archived"]').getAttribute('aria-pressed'), 'true');
+  assert.ok((await invoke('workspace_list_sessions')).sessions.find((row) => row.id === id).archivedAt);
+  await studio.locator('#archive-project-btn').click();
+  await waitFor('native archive restore', async () => !(await invoke('workspace_get_session', { id })).session.archivedAt);
+  await waitFor('library ready after restore', () => studio.locator('#archive-project-btn').isEnabled());
+  if (await studio.locator('#sidebar').evaluate((node) => node.classList.contains('is-collapsed'))) await studio.locator('#drawer-toggle-btn').click();
+  await studio.evaluate(() => {
+    globalThis.__libraryBackup = null;
+    globalThis.__CLICKDEMO_ADAPTER__.saveFile = async (filename, blob) => {
+      const bytes = new Uint8Array(await blob.arrayBuffer()); const data = new DataView(bytes.buffer); const projects = [];
+      for (let offset = 0; data.getUint32(offset, true) === 0x04034b50;) {
+        const length = data.getUint16(offset + 26, true); const size = data.getUint32(offset + 18, true);
+        const name = new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + length));
+        if (name.endsWith('.clickdemo.json')) projects.push(JSON.parse(new TextDecoder().decode(bytes.subarray(offset + 30 + length, offset + 30 + length + size))));
+        offset += 30 + length + size;
+      }
+      globalThis.__libraryBackup = { filename, projects };
+      return { ok: true };
+    };
+  });
+  await studio.locator('#select-projects-btn').click();
+  for (const projectId of [id, browserId]) await studio.locator(`[data-session-selection="${projectId}"]`).check();
+  await studio.locator('#library-backup-btn').click();
+  const nativeBackup = await waitFor('native bulk backup', () => studio.evaluate(() => globalThis.__libraryBackup));
+  assert.equal(nativeBackup.projects.length, 2);
+  for (const project of nativeBackup.projects) {
+    assert.equal(Object.keys(project.frames).length, project.session.steps.filter((step) => step.frameId).length);
+    assert.ok(project.session.steps.every((step) => step.regions.every((region) => region.baked)));
+  }
+  const preservedFrames = (await invoke('workspace_get_session_frames', { id })).frames;
+  const unusedFrame = await invoke('workspace_save_frame', { sessionId: id, stepId: 'unused_library_test', dataUrl: Object.values(preservedFrames)[0] });
+  assert.equal(unusedFrame.ok, true);
+  assert.ok((await invoke('workspace_get_frame', { id: unusedFrame.frameId })).frame);
+  await waitFor('cleanup enabled', () => studio.locator('#library-cleanup-btn').isEnabled());
+  await studio.locator('#library-cleanup-btn').click();
+  await waitFor('native unused image cleanup', async () => !(await invoke('workspace_get_frame', { id: unusedFrame.frameId })).frame);
+  assert.deepEqual((await invoke('workspace_get_session_frames', { id })).frames, preservedFrames);
+  console.log('Native library archive/restore, portable bulk backup and orphan cleanup passed.');
+
   // Exercise real disk failure inside this test's isolated workspace only.
   const startedForFailure = await invoke('desktop_confirm_capture_target', {
     target: { mode: 'window', hwnd, pid, title: 'Storage failure fixture', appName: 'Fixture', rect: { x, y, width, height } },

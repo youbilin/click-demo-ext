@@ -15,7 +15,7 @@ Requested scope: complete P0 and P1 fixes, push each verified step to GitHub, th
 | Guided first use and workflow presets | Complete | 97 JS tests; 23 Rust tests; 38 browser checks; real desktop preset recording, OCR, undo and transfers; guide dismissal/reopening and content-preserving preset application |
 | Missing frame repair, retakes and continued recording | Complete | 103 JS tests, 25 Rust tests, 52 browser checks, 10 shipped-permission/restart checks; real Windows continuation, protected Undo baseline, empty continuation, partial retake, OCR chooser refresh and cancellation; atomic replacement and independent history images |
 | P1 follow-up: responsive toolbar hit targets | Complete | Real Windows CI exposed overlapping controls; Studio action row wraps before the library button is squeezed; headless checks at 1440, 1280 and 1024 pixels |
-| Project search, archive, backups and cleanup | Pending | |
+| Project search, archive, backups and cleanup | Complete | 106 JS tests, 26 Rust tests, 52 browser checks; standalone and real Windows search/archive persistence/restore, safe bulk ZIP backup and reimport, independent retake source retention, orphan cleanup preserving projects/history; 128 MiB backup cap |
 | Apple-inspired desktop, Studio and extension UI | Pending | |
 | Version upgrade, deliverables and final verification | Pending | |
 

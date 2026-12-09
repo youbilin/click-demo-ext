@@ -31,3 +31,13 @@ The prior project is saved as a version. Undo restores the previous screenshot b
 The extension queues a request from Studio. Return to the target page and use Alt+Shift+R or **Start recording** in the toolbar popup to grant access to that page. A failed permission check leaves the request queued and the original project intact. The request survives an extension-worker restart and can be cancelled in Studio or the popup. Windows uses its capture selector; cancelling it clears the request.
 
 These actions validate the exact saved project version, block unfinished screenshot review, and enforce the forty-step cap before starting. If the target changed while a retake was recording, Studio keeps the source and asks you to reopen the target. Recording actions are hidden in the standalone web workbench.
+
+## Project library and backups
+
+Search the library by project title or website. **Projects** and **Archived** separate current work from projects you want to retain. **Archive** moves the current project to Archived; **Restore to projects** brings it back. Archiving keeps screenshot files, editing data and saved versions, and survives an application restart.
+
+Choose **Select**, tick projects or **Select visible**, and use **Back up ZIP**. The archive contains an independent `.clickdemo.json` file per project and `backup-index.json`. Unzip it and import the project files individually. Backups retain portable revisions and apply the same destructive pixel redaction and metadata sanitization as other exports. Repair missing images and finish screenshot review before backing up.
+
+Each backup is limited to 128 MiB to bound memory use. Select fewer projects for separate ZIPs when a library is larger. A cancelled download leaves the projects in place.
+
+**Clean storage** removes unused screenshot files while preserving active projects, archived projects, saved versions and native metadata backups. Library mutations wait until recording ends and failed saves are retried. Archive writes validate the exact stored revision, so another editor cannot silently overwrite a project.

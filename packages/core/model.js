@@ -326,6 +326,7 @@ export function createSession(input = {}) {
     revisionId: projectKey(input.revisionId),
     ancestors: Array.isArray(input.ancestors) ? [...new Set(input.ancestors.map(projectKey).filter(Boolean))].slice(-2048) : [],
     historyOf: projectKey(input.historyOf),
+    archivedAt: Number.isFinite(Number(input.archivedAt)) && Number(input.archivedAt) > 0 ? Math.trunc(Number(input.archivedAt)) : null,
     recordingState: ['recording', 'paused', 'complete', 'interrupted'].includes(input.recordingState) ? input.recordingState : null,
     createdAt: Number(input.createdAt) || now,
     updatedAt: Number(input.updatedAt) || now,

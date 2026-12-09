@@ -549,6 +549,7 @@ impl WorkspaceStore {
                 "title": map.get("title").and_then(Value::as_str).unwrap_or("Untitled Demo"),
                 "projectId": map.get("projectId"),
                 "revisionId": map.get("revisionId"),
+                "archivedAt": map.get("archivedAt").and_then(Value::as_u64).filter(|value| *value > 0),
                 "updatedAt": updated_at,
                 "createdAt": created_at,
                 "stepCount": steps.len(),
@@ -1288,6 +1289,23 @@ mod tests {
     }
 
     const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn archived_projects_survive_restart_with_images_and_history() {
+        let root = make_temp_root("archive_library");
+        let store = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        store.save_session(json!({ "id": "archived", "archivedAt": 100, "updatedAt": 100,
+            "steps": [{ "id": "image", "frameId": "image" }] })).unwrap();
+        store.save_frame("archived", "image", TINY_PNG_DATA_URL, None).unwrap();
+        store.save_session(json!({ "id": "checkpoint", "historyOf": "archived", "steps": [{ "id": "history", "frameId": "history" }] })).unwrap();
+        store.save_frame("checkpoint", "history", TINY_PNG_DATA_URL, None).unwrap();
+        let restarted = WorkspaceStore::new_with_paths(root.join("config.json"), root.join("projects")).unwrap();
+        assert_eq!(restarted.list_sessions().unwrap()[0]["archivedAt"], 100);
+        assert_eq!(restarted.cleanup_orphans().unwrap()["removed"], 0);
+        assert_eq!(restarted.get_session_frames("archived").unwrap()["image"], TINY_PNG_DATA_URL);
+        assert_eq!(restarted.get_session_frames("checkpoint").unwrap()["history"], TINY_PNG_DATA_URL);
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn failed_capture_keeps_metadata_unchanged_and_replays_after_restart() {

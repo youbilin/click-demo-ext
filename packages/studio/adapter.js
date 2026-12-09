@@ -163,6 +163,7 @@ export function createStandaloneWebAdapter(options = {}) {
                 id: s.id,
                 title: s.title,
                 projectId: s.projectId,
+                archivedAt: s.archivedAt || null,
                 updatedAt: s.updatedAt,
                 createdAt: s.createdAt,
                 stepCount: s.steps.length,

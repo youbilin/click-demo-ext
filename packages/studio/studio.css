@@ -407,6 +407,22 @@ h1, h2, h3, h4 { margin: 0; font-weight: 640; letter-spacing: -0.01em; }
   justify-content: space-between;
 }
 
+.library-controls { padding: 4px 12px 8px; }
+.library-search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 9px; background: var(--panel); color: var(--muted); }
+.library-search input { min-width: 0; width: 100%; background: transparent; border: 0; outline: none; color: var(--fg); }
+.library-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.library-views { display: flex; gap: 4px; padding: 3px; margin-top: 12px; border-radius: 8px; background: var(--panel-2); }
+.library-views button { flex: 1; border: 0; border-radius: 6px; padding: 6px 3px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.library-views button[aria-pressed="true"] { background: var(--panel); color: var(--fg); box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+.library-selection-head { display: flex; justify-content: flex-end; padding-top: 8px; }
+.library-selection { display: grid; gap: 8px; margin-top: 8px; }
+.library-select-all { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.library-bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.library-row { display: flex; align-items: center; min-width: 0; }
+.library-row .session-item { flex: 1; min-width: 0; }
+.library-check { display: grid; place-items: center; min-width: 30px; min-height: 40px; }
+.sidebar-foot { gap: 8px; flex-wrap: wrap; }
+
 .main-surface {
   flex: 1;
   min-width: 0;
