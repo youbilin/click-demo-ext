@@ -466,6 +466,8 @@ await studio.locator('#deliverables-dialog').waitFor({ state: 'hidden' });
 check('brand preset survives a reload and restores the export options',
   await studio.locator('#export-theme').inputValue() === 'light' && await studio.locator('#export-preset').inputValue() === 'compact');
 await studio.locator('#export-more-btn').click();
+// A reload resets the export panel. Choose a silent batch on platforms without AAC.
+if (!audioCapability.supported) await studio.locator('#export-audio').uncheck();
 await studio.locator('[data-export="batch"]').click();
 const zipPath = await downloadVia(() => studio.locator('[data-deliverable-action="batch-create"]').click(), 'deliverables.zip');
 const zip = readFileSync(zipPath);

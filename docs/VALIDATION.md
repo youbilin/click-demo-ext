@@ -10,6 +10,8 @@ Install the harness with `npm install --prefix .e2e`, then install Chromium from
 
 Asynchronous page conditions are explicitly polled with `pollPage`; a Promise is awaited before its result is tested. A pending Promise alone cannot make a test pass.
 
+The browser harness probes AAC encoding support. On unsupported platforms it explicitly chooses silent video after a page reload before testing a batch download; an audio preflight error must not be mistaken for a missing download event.
+
 Set `CLICKVIDEO_E2E_LONG_EXPORT=1` for the forty-step 1920×1080 source benchmark. CI enables it. One local Windows run measured GIF 5352 ms, MP4 4648 ms and cancellation 51 ms. These are measurements from that machine, not performance guarantees. DevTools reported an 8 MiB peak JavaScript heap; that metric excludes native decoded-image and GPU memory. Source-image and preview-canvas cache budgets are independently tested.
 
 ## Windows desktop
