@@ -85,9 +85,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-artifacts
-          path: |
-            .e2e/artifacts/
-            output/playwright/
+          path: .e2e/artifacts/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload interface artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-artifacts
+          path: output/playwright/
           retention-days: 14
           if-no-files-found: warn
 
@@ -201,6 +208,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: .e2e/browser-artifacts
+
+      - name: Verify browser project transfer fixture
+        run: |
+          $browserFixturePath = '.e2e/browser-artifacts/browser.clickdemo.json'
+          if (!(Test-Path -LiteralPath $browserFixturePath -PathType Leaf)) {
+            throw "Browser transfer fixture is missing: $browserFixturePath"
+          }
+          $browserBundle = Get-Content -LiteralPath $browserFixturePath -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($browserBundle.format -ne 'clickdemo-bundle' -or $browserBundle.session.steps.Count -lt 1 -or !$browserBundle.frames) {
+            throw 'Browser transfer fixture is not a captured project bundle'
+          }
+
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Generate icons and desktop web payload
@@ -218,11 +242,6 @@ jobs:
 
       - name: Install desktop test harness
         run: npm install --prefix .e2e --no-audit --no-fund
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: e2e-artifacts
-          path: .e2e/browser-artifacts
 
       - name: Verify desktop recording and project transfer
         env:

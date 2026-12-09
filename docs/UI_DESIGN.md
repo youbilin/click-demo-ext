@@ -24,7 +24,7 @@ Workspace settings describe storage, startup behavior and recording shortcuts in
 
 `node .e2e/ui-e2e.mjs` checks light/dark and English/Chinese Studio, action hit targets from 390 to 1440 pixels, keyboard drawers, export bounds, action contrast, article view and reduced motion. It also checks the built popup and overlay assets with preview adapters. Actual extension permissions and Windows recording run in their separate integration suites.
 
-Generated screenshots are in `output/playwright/` and are uploaded with CI browser artifacts. The README images in `docs/assets/` are selected screenshots from this interface.
+Generated screenshots are in `output/playwright/` and are uploaded as the separate `ui-artifacts` CI artifact. Browser project fixtures keep their existing download layout. The README images in `docs/assets/` are selected screenshots from this interface.
 
 ![Studio in dark appearance](assets/studio-dark.png)
 

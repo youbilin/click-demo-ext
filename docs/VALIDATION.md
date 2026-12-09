@@ -27,3 +27,5 @@ The same native harness verifies saved light/dark appearance after reloading, op
 It captures a small physical rectangle on every monitor available to the runner and verifies frame dimensions and normalized center coordinates. The local machine supplied one monitor at scale factor 1.5. Negative-origin and mixed-size monitor math is additionally covered by Rust tests. Additional physical display arrangements still need hardware qualification on those machines.
 
 GitHub CI runs the browser and Windows checks. Pages build/upload and deployment use separate jobs; deployment waits for artifact metadata visibility before requesting publication.
+
+Browser transfer fixtures upload as `e2e-artifacts` from `.e2e/artifacts/`, while interface captures upload separately as `ui-artifacts`. Windows downloads and checks the project bundle before compiling. Combining both source directories in one upload changes the artifact root and can omit the hidden `.e2e` project directory.
