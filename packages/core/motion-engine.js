@@ -325,6 +325,7 @@ export function buildTimeline(session, options = {}) {
       calloutTitle: step.calloutTitle || '',
       calloutBody: step.calloutBody || '',
       spotlight: step.spotlight !== false,
+      highlightEnabled: step.highlightEnabled !== false,
       selector: step.selector || '',
       point: { x: round(point.x), y: round(point.y) },
       nRect: step.nRect || null,

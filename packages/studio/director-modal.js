@@ -1,17 +1,20 @@
 /**
- * AI Director & Visual Stage modal controller for ClickVideo Studio.
+ * Live Style Inspector + AI Director & MCP modal controller for ClickVideo Studio.
  *
- * Coordinates backdrop swatches, cursor presets/colors/ripples, motion templates,
- * caption & callout styling, zero-API-key AI Director prompts, and MCP setup snippet.
+ * Syncs live highlight, spotlight, backdrop, cursor, motion, callout, and caption
+ * controls in the Style inspector tab directly to the active stage, and handles
+ * the AI Director prompt / JSON patch / MCP modal.
  */
 
 import {
   applyDirectorPatch,
   buildAiDirectorPrompt,
   CURSOR_PRESETS,
+  HIGHLIGHT_STYLES,
   MOTION_PRESETS,
   normalizeDirector,
   resolveCursorStyle,
+  resolveHighlightStyle,
 } from '../core/director.js';
 
 export function createDirectorModalController({
@@ -31,9 +34,32 @@ export function createDirectorModalController({
   tr,
   toast,
 }) {
+  let continuousUndoArmed = false;
+
   function sync() {
     const dir = activeDirector();
     const curStyle = resolveCursorStyle(dir);
+    const hlStyle = resolveHighlightStyle(dir);
+
+    el.highlightPresets?.querySelectorAll('[data-highlight-style]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.highlightStyle === hlStyle.style);
+    });
+    if (el.dirHlColor) el.dirHlColor.value = hlStyle.color;
+    document.querySelectorAll('[data-hl-swatch]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.hlSwatch?.toLowerCase() === hlStyle.color.toLowerCase());
+    });
+    if (el.dirHlWidth) el.dirHlWidth.value = String(hlStyle.strokeWidth);
+    if (el.dirHlWidthVal) el.dirHlWidthVal.textContent = `${hlStyle.strokeWidth.toFixed(1)}px`;
+    if (el.dirHlPad) el.dirHlPad.value = String(hlStyle.padding);
+    if (el.dirHlPadVal) el.dirHlPadVal.textContent = `${hlStyle.padding}px`;
+    if (el.dirHlRadius) el.dirHlRadius.value = String(hlStyle.radius);
+    if (el.dirHlRadiusVal) el.dirHlRadiusVal.textContent = `${hlStyle.radius}px`;
+    if (el.dirHlPulse) el.dirHlPulse.checked = Boolean(hlStyle.pulse);
+
+    if (el.dirSpotlight) el.dirSpotlight.checked = Boolean(dir.spotlight.enabled);
+    if (el.dirSpotDim) el.dirSpotDim.value = String(dir.spotlight.dimOpacity);
+    if (el.dirSpotDimVal) el.dirSpotDimVal.textContent = `${Math.round(dir.spotlight.dimOpacity * 100)}%`;
+
     el.wallpaperSwatches?.querySelectorAll('[data-backdrop]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.backdrop === dir.backdrop.preset);
     });
@@ -41,7 +67,6 @@ export function createDirectorModalController({
       btn.classList.toggle('is-active', btn.dataset.cursorPreset === dir.cursor.preset);
     });
     if (el.dirWindowChrome) el.dirWindowChrome.checked = Boolean(dir.backdrop.windowChrome);
-    if (el.dirSpotlight) el.dirSpotlight.checked = Boolean(dir.spotlight.enabled);
     if (el.dirCalloutStyle) el.dirCalloutStyle.value = dir.callout.style || 'floating';
     if (el.dirCalloutPlacement) el.dirCalloutPlacement.value = dir.callout.placement || 'auto';
     if (el.dirCalloutTheme) el.dirCalloutTheme.value = dir.callout.theme || 'dark-glass';
@@ -68,14 +93,6 @@ export function createDirectorModalController({
     if (el.dirCapOpacity) el.dirCapOpacity.value = String(dir.caption.bgOpacity);
   }
 
-  document.querySelectorAll('[data-dir-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tab = btn.dataset.dirTab;
-      document.querySelectorAll('[data-dir-tab]').forEach((b) => b.classList.toggle('is-active', b.dataset.dirTab === tab));
-      document.querySelectorAll('[data-dir-pane]').forEach((p) => { p.hidden = p.dataset.dirPane !== tab; });
-    });
-  });
-
   function open() {
     if (!getSession() || !el.aiModal) return;
     sync();
@@ -86,10 +103,10 @@ export function createDirectorModalController({
     if (el.aiModal) el.aiModal.hidden = true;
   }
 
-  async function patchDirector(updater) {
+  async function patchDirector(updater, { recordUndo = true, persist = true } = {}) {
     const session = getSession();
     if (!session) return;
-    pushUndo();
+    if (recordUndo) pushUndo();
     const nextDir = activeDirector();
     updater(nextDir);
     session.director = normalizeDirector(nextDir, { stageStyle: session.stageStyle });
@@ -99,7 +116,28 @@ export function createDirectorModalController({
     sync();
     syncStageShell();
     await renderStage();
-    await persistSession();
+    if (persist) await persistSession();
+  }
+
+  function bindContinuous(inputEl, updater) {
+    if (!inputEl) return;
+    inputEl.addEventListener('pointerdown', () => {
+      if (!continuousUndoArmed) {
+        pushUndo();
+        continuousUndoArmed = true;
+      }
+    });
+    inputEl.addEventListener('input', () => {
+      if (!continuousUndoArmed) {
+        pushUndo();
+        continuousUndoArmed = true;
+      }
+      void patchDirector(updater, { recordUndo: false, persist: false });
+    });
+    inputEl.addEventListener('change', async () => {
+      continuousUndoArmed = false;
+      await patchDirector(updater, { recordUndo: false, persist: true });
+    });
   }
 
   el.aiDirectorBtn?.addEventListener('click', open);
@@ -109,82 +147,125 @@ export function createDirectorModalController({
     if (event.target === el.aiModal) close();
   });
 
+  // Highlight & spotlight controls
+  el.highlightPresets?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-highlight-style]');
+    if (!btn) return;
+    const style = btn.dataset.highlightStyle;
+    if (!HIGHLIGHT_STYLES.includes(style)) return;
+    void patchDirector((dir) => { dir.highlight.style = style; });
+  });
+
+  document.querySelectorAll('[data-hl-swatch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const hex = btn.dataset.hlSwatch;
+      if (!hex) return;
+      void patchDirector((dir) => { dir.highlight.color = hex; });
+    });
+  });
+
+  bindContinuous(el.dirHlColor, (dir) => { dir.highlight.color = el.dirHlColor.value; });
+  bindContinuous(el.dirHlWidth, (dir) => { dir.highlight.strokeWidth = Number(el.dirHlWidth.value); });
+  bindContinuous(el.dirHlPad, (dir) => { dir.highlight.padding = Number(el.dirHlPad.value); });
+  bindContinuous(el.dirHlRadius, (dir) => { dir.highlight.radius = Number(el.dirHlRadius.value); });
+  el.dirHlPulse?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.highlight.pulse = Boolean(el.dirHlPulse.checked); });
+  });
+  el.dirSpotlight?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.spotlight.enabled = Boolean(el.dirSpotlight.checked); });
+  });
+  bindContinuous(el.dirSpotDim, (dir) => { dir.spotlight.dimOpacity = Number(el.dirSpotDim.value); });
+
+  // Backdrop & chrome
   el.wallpaperSwatches?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-backdrop]');
     if (!btn) return;
-    patchDirector((dir) => { dir.backdrop.preset = btn.dataset.backdrop || 'aurora'; });
+    void patchDirector((dir) => { dir.backdrop.preset = btn.dataset.backdrop || 'aurora'; });
   });
-
   el.dirWindowChrome?.addEventListener('change', () => {
-    patchDirector((dir) => { dir.backdrop.windowChrome = Boolean(el.dirWindowChrome.checked); });
+    void patchDirector((dir) => { dir.backdrop.windowChrome = Boolean(el.dirWindowChrome.checked); });
   });
-  el.dirSpotlight?.addEventListener('change', () => {
-    patchDirector((dir) => { dir.spotlight.enabled = Boolean(el.dirSpotlight.checked); });
+  el.dirIntroTitle?.addEventListener('change', () => {
+    const title = el.dirIntroTitle.value.trim();
+    void patchDirector((dir) => {
+      dir.intro.title = title;
+      dir.intro.enabled = Boolean(title);
+    });
   });
-  el.dirCalloutStyle?.addEventListener('change', () => {
-    patchDirector((dir) => { dir.callout.style = el.dirCalloutStyle.value || 'floating'; });
-  });
-  el.dirCalloutPlacement?.addEventListener('change', () => {
-    patchDirector((dir) => { dir.callout.placement = el.dirCalloutPlacement.value || 'auto'; });
-  });
-  el.dirCalloutTheme?.addEventListener('change', () => {
-    patchDirector((dir) => { dir.callout.theme = el.dirCalloutTheme.value || 'dark-glass'; });
+  el.dirOutroTitle?.addEventListener('change', () => {
+    const title = el.dirOutroTitle.value.trim();
+    void patchDirector((dir) => {
+      dir.outro.title = title;
+      dir.outro.enabled = Boolean(title);
+    });
   });
 
+  // Cursor & motion
   el.cursorPresets?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-cursor-preset]');
     if (!btn) return;
     const id = btn.dataset.cursorPreset;
     if (!CURSOR_PRESETS[id]) return;
-    patchDirector((dir) => {
+    void patchDirector((dir) => {
       dir.cursor.preset = id;
       dir.cursor.fillColor = '';
       dir.cursor.strokeColor = '';
       dir.cursor.clickColor = '';
     });
   });
-  el.dirCurSize?.addEventListener('input', () => {
-    const v = Number(el.dirCurSize.value);
-    if (el.dirCurSizeVal) el.dirCurSizeVal.textContent = `${v.toFixed(2)}×`;
-    patchDirector((dir) => { dir.cursor.size = v; });
+  bindContinuous(el.dirCurSize, (dir) => { dir.cursor.size = Number(el.dirCurSize.value); });
+  bindContinuous(el.dirCurFill, (dir) => { dir.cursor.fillColor = el.dirCurFill.value; });
+  bindContinuous(el.dirCurStroke, (dir) => { dir.cursor.strokeColor = el.dirCurStroke.value; });
+  bindContinuous(el.dirCurClick, (dir) => { dir.cursor.clickColor = el.dirCurClick.value; });
+  el.dirCurRipple?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.cursor.ripple = el.dirCurRipple.value; });
   });
-  el.dirCurFill?.addEventListener('input', () => patchDirector((dir) => { dir.cursor.fillColor = el.dirCurFill.value; }));
-  el.dirCurStroke?.addEventListener('input', () => patchDirector((dir) => { dir.cursor.strokeColor = el.dirCurStroke.value; }));
-  el.dirCurClick?.addEventListener('input', () => patchDirector((dir) => { dir.cursor.clickColor = el.dirCurClick.value; }));
-  el.dirCurRipple?.addEventListener('change', () => patchDirector((dir) => { dir.cursor.ripple = el.dirCurRipple.value; }));
 
   el.dirMotionPreset?.addEventListener('change', () => {
     const id = el.dirMotionPreset.value;
     const preset = MOTION_PRESETS[id];
     if (!preset) return;
-    patchDirector((dir) => { dir.pacing.preset = id; });
     const session = getSession();
     if (session) {
       session.motion = preset.easing;
       if (el.exportMotion) el.exportMotion.value = preset.easing;
-      updateTransport();
     }
+    void patchDirector((dir) => { dir.pacing.preset = id; });
+    updateTransport();
   });
-  el.dirSpeed?.addEventListener('input', () => {
-    const v = Number(el.dirSpeed.value);
-    if (el.dirSpeedVal) el.dirSpeedVal.textContent = `${v.toFixed(1)}×`;
-    patchDirector((dir) => { dir.pacing.speed = v; });
+  bindContinuous(el.dirSpeed, (dir) => {
+    dir.pacing.speed = Number(el.dirSpeed.value);
     updateTransport();
   });
 
-  el.dirCapPos?.addEventListener('change', () => patchDirector((dir) => { dir.caption.position = el.dirCapPos.value; }));
-  el.dirCapX?.addEventListener('change', () => patchDirector((dir) => { dir.caption.customX = Number(el.dirCapX.value); }));
-  el.dirCapY?.addEventListener('change', () => patchDirector((dir) => { dir.caption.customY = Number(el.dirCapY.value); }));
-  el.dirCapFs?.addEventListener('input', () => {
-    const v = Number(el.dirCapFs.value);
-    if (el.dirCapFsVal) el.dirCapFsVal.textContent = `${v}px`;
-    patchDirector((dir) => { dir.caption.fontSize = v; });
+  // Callout & caption
+  el.dirCalloutStyle?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.callout.style = el.dirCalloutStyle.value || 'floating'; });
   });
-  el.dirCapFw?.addEventListener('change', () => patchDirector((dir) => { dir.caption.fontWeight = Number(el.dirCapFw.value); }));
-  el.dirCapFg?.addEventListener('input', () => patchDirector((dir) => { dir.caption.textColor = el.dirCapFg.value; }));
-  el.dirCapBg?.addEventListener('input', () => patchDirector((dir) => { dir.caption.bgColor = el.dirCapBg.value; }));
-  el.dirCapOpacity?.addEventListener('input', () => patchDirector((dir) => { dir.caption.bgOpacity = Number(el.dirCapOpacity.value); }));
+  el.dirCalloutPlacement?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.callout.placement = el.dirCalloutPlacement.value || 'auto'; });
+  });
+  el.dirCalloutTheme?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.callout.theme = el.dirCalloutTheme.value || 'dark-glass'; });
+  });
+  el.dirCapPos?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.caption.position = el.dirCapPos.value; });
+  });
+  el.dirCapX?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.caption.customX = Number(el.dirCapX.value); });
+  });
+  el.dirCapY?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.caption.customY = Number(el.dirCapY.value); });
+  });
+  bindContinuous(el.dirCapFs, (dir) => { dir.caption.fontSize = Number(el.dirCapFs.value); });
+  el.dirCapFw?.addEventListener('change', () => {
+    void patchDirector((dir) => { dir.caption.fontWeight = Number(el.dirCapFw.value); });
+  });
+  bindContinuous(el.dirCapFg, (dir) => { dir.caption.textColor = el.dirCapFg.value; });
+  bindContinuous(el.dirCapBg, (dir) => { dir.caption.bgColor = el.dirCapBg.value; });
+  bindContinuous(el.dirCapOpacity, (dir) => { dir.caption.bgOpacity = Number(el.dirCapOpacity.value); });
 
+  // AI & MCP
   el.mcpCopyBtn?.addEventListener('click', async () => {
     const text = el.mcpSnippet?.textContent || '';
     try {
@@ -193,22 +274,6 @@ export function createDirectorModalController({
     } catch {
       toast(tr('toastMcpCopied'));
     }
-  });
-
-  el.dirIntroTitle?.addEventListener('change', () => {
-    const title = el.dirIntroTitle.value.trim();
-    patchDirector((dir) => {
-      dir.intro.title = title;
-      dir.intro.enabled = Boolean(title);
-    });
-  });
-
-  el.dirOutroTitle?.addEventListener('change', () => {
-    const title = el.dirOutroTitle.value.trim();
-    patchDirector((dir) => {
-      dir.outro.title = title;
-      dir.outro.enabled = Boolean(title);
-    });
   });
 
   el.aiCopyBtn?.addEventListener('click', async () => {

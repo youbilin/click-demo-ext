@@ -13,12 +13,14 @@
 import { addStep, moveStep, moveStepTo, removeStep, updateStep } from '../core/model.js';
 import { buildMarkdownBlogPackage, renderAnnotatedFrameCanvas } from '../core/blog-exporter.js';
 import { redactText } from '../core/pii-redactor.js';
+import { iconSvg } from './icons.js';
 
 export function createBlogViewController({
   container,
   getSession,
   setSession,
   getLang,
+  getDirector,
   getCropMode,
   setCropMode,
   getRedactedCanvasFor,
@@ -40,7 +42,7 @@ export function createBlogViewController({
   let sourceMode = false;
   let dragFromIndex = -1;
 
-  async function copyStepImage(step) {
+  async function copyStepImage(step, index) {
     try {
       checkStepExport(step);
       const base = await getRedactedCanvasFor(step);
@@ -51,6 +53,8 @@ export function createBlogViewController({
       const annotated = renderAnnotatedFrameCanvas(base, step, {
         showHotspot: true,
         cropMode: getCropMode?.() || 'full',
+        director: getDirector?.(),
+        stepNumber: index + 1,
       });
       const blob = await new Promise((resolve) => annotated.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('PNG encoding failed');
@@ -104,8 +108,8 @@ export function createBlogViewController({
 
     const sourceToggle = document.createElement('button');
     sourceToggle.type = 'button';
-    sourceToggle.className = sourceMode ? 'btn small primary' : 'btn small';
-    sourceToggle.textContent = sourceMode ? tr('blogModeVisual') : tr('blogModeMarkdown');
+    sourceToggle.className = sourceMode ? 'btn small primary icon-label-btn' : 'btn small icon-label-btn';
+    sourceToggle.innerHTML = `${iconSvg(sourceMode ? 'eye' : 'code', 14)}<span>${sourceMode ? tr('blogModeVisual') : tr('blogModeMarkdown')}</span>`;
     sourceToggle.addEventListener('click', () => {
       sourceMode = !sourceMode;
       render();
@@ -285,22 +289,22 @@ export function createBlogViewController({
       if (step.frameId) {
         const copyImgBtn = document.createElement('button');
         copyImgBtn.type = 'button';
-        copyImgBtn.className = 'btn tiny';
-        copyImgBtn.textContent = tr('blogCopyStepImg');
-        copyImgBtn.addEventListener('click', () => copyStepImage(step));
+        copyImgBtn.className = 'btn tiny icon-label-btn';
+        copyImgBtn.innerHTML = `${iconSvg('copy', 12)}<span>${tr('blogCopyStepImg')}</span>`;
+        copyImgBtn.addEventListener('click', () => copyStepImage(step, idx));
         controls.appendChild(copyImgBtn);
       }
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
-      editBtn.className = 'btn tiny';
-      editBtn.textContent = tr('blogAnnotateStep');
+      editBtn.className = 'btn tiny icon-label-btn';
+      editBtn.innerHTML = `${iconSvg('edit', 12)}<span>${tr('blogAnnotateStep')}</span>`;
       editBtn.addEventListener('click', () => jumpToDemoStep(idx));
 
       const upBtn = document.createElement('button');
       upBtn.type = 'button';
       upBtn.className = 'mini-btn';
-      upBtn.textContent = '↑';
+      upBtn.innerHTML = iconSvg('arrowUp', 12);
       upBtn.disabled = idx === 0;
       upBtn.title = tr('btnPrev');
       upBtn.addEventListener('click', async () => {
@@ -315,7 +319,7 @@ export function createBlogViewController({
       const downBtn = document.createElement('button');
       downBtn.type = 'button';
       downBtn.className = 'mini-btn';
-      downBtn.textContent = '↓';
+      downBtn.innerHTML = iconSvg('arrowDown', 12);
       downBtn.disabled = idx === steps.length - 1;
       downBtn.title = tr('btnNext');
       downBtn.addEventListener('click', async () => {
@@ -330,7 +334,7 @@ export function createBlogViewController({
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'mini-btn';
-      delBtn.textContent = '✕';
+      delBtn.innerHTML = iconSvg('close', 12);
       delBtn.title = tr('btnDelete');
       delBtn.addEventListener('click', async () => {
         pushUndo();
@@ -349,17 +353,18 @@ export function createBlogViewController({
 
       // Context metadata pills (appName, keystroke, annotation/redaction counts).
       const metaBits = [];
-      if (step.desktop?.appName) metaBits.push(`🪟 ${redactText(step.desktop.appName.replace(/\.exe$/i, ''))}`);
-      if (step.keystroke?.display) metaBits.push(`⌨ ${step.keystroke.display}`);
-      if (step.annotations?.length) metaBits.push(`✏️ ${step.annotations.length}`);
-      if (step.regions?.length) metaBits.push(`🛡️ ${step.regions.length}`);
+      if (step.desktop?.appName) metaBits.push(['window', redactText(step.desktop.appName.replace(/\.exe$/i, ''))]);
+      if (step.keystroke?.display) metaBits.push(['keyboard', step.keystroke.display]);
+      if (step.annotations?.length) metaBits.push(['edit', String(step.annotations.length)]);
+      if (step.regions?.length) metaBits.push(['shield', String(step.regions.length)]);
       if (metaBits.length) {
         const pills = document.createElement('div');
         pills.className = 'blog-step-pills';
-        for (const text of metaBits) {
+        for (const [icon, text] of metaBits) {
           const span = document.createElement('span');
           span.className = 'blog-pill';
-          span.textContent = text;
+          span.innerHTML = iconSvg(icon, 11);
+          span.append(document.createTextNode(text));
           pills.appendChild(span);
         }
         card.appendChild(pills);
@@ -393,7 +398,7 @@ export function createBlogViewController({
         previewCanvas.className = 'blog-step-canvas';
         figure.appendChild(previewCanvas);
         card.appendChild(figure);
-        previewJobs.push({ step, canvas: previewCanvas });
+        previewJobs.push({ step, index: idx, canvas: previewCanvas });
       }
 
       article.appendChild(card);
@@ -440,6 +445,8 @@ export function createBlogViewController({
         height: targetH,
         showHotspot: true,
         cropMode,
+        director: getDirector?.(),
+        stepNumber: job.index + 1,
       });
     }
   }

@@ -6,15 +6,49 @@ const el = {
   backdrop: document.getElementById('backdrop'),
   highlight: document.getElementById('highlight'),
   highlightBadge: document.getElementById('highlight-badge'),
+  highlightInterior: document.getElementById('highlight-interior'),
   regionActions: document.getElementById('region-actions'),
   regionSize: document.getElementById('region-size'),
   regionConfirm: document.getElementById('region-confirm'),
+  regionConfirmLabel: document.getElementById('region-confirm-label'),
   regionReset: document.getElementById('region-reset'),
   displayLayer: document.getElementById('display-layer'),
   toolbar: document.getElementById('toolbar'),
   toolbarHint: document.getElementById('toolbar-hint'),
   cancelBtn: document.getElementById('cancel-btn'),
 };
+
+const COPY = {
+  zh: {
+    modeWindow: '锁定窗口',
+    modeRegion: '框选区域',
+    modeDisplay: '全屏',
+    cancel: '取消 (Esc)',
+    start: '开始录制',
+    reset: '重选',
+    hintWindow: '悬停选择窗口 · 单击锁定 · 拖拽可框选区域',
+    hintRegion: '按住鼠标左键拖拽框选区域 · 拖边角可微调尺寸',
+    hintDisplay: '点击任意显示器卡片立即开始全屏录制',
+    displaySub: '点击开始全屏 / 跨应用录制',
+    warnElevated: '⚠ 管理员窗口',
+  },
+  en: {
+    modeWindow: 'Lock Window',
+    modeRegion: 'Region',
+    modeDisplay: 'Display',
+    cancel: 'Cancel (Esc)',
+    start: 'Start recording',
+    reset: 'Reset',
+    hintWindow: 'Hover window · Click to lock · Drag for region',
+    hintRegion: 'Drag to select area · Drag handles to adjust',
+    hintDisplay: 'Click any display card to start recording',
+    displaySub: 'Click to record full display / multi-app',
+    warnElevated: '⚠ Elevated window',
+  },
+};
+
+let lang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
+const T = (k) => COPY[lang]?.[k] || COPY.en[k];
 
 const params = new URLSearchParams(location.search);
 const initialMode = window.__CLICKVIDEO_INITIAL_MODE__ || params.get('mode');
@@ -29,8 +63,19 @@ let targets = {
 };
 let hoveredWindow = null;
 let dragState = null;
+let adjustState = null;
 let selectedRegion = null;
 let submitting = false;
+
+function applyLocale() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  el.toolbar.querySelector('[data-mode="window"]').textContent = T('modeWindow');
+  el.toolbar.querySelector('[data-mode="region"]').textContent = T('modeRegion');
+  el.toolbar.querySelector('[data-mode="display"]').textContent = T('modeDisplay');
+  el.cancelBtn.textContent = T('cancel');
+  if (el.regionConfirmLabel) el.regionConfirmLabel.textContent = T('start');
+  el.regionReset.textContent = T('reset');
+}
 
 function activeBounds() {
   if (ownMonitor && ownMonitor.width > 0 && ownMonitor.height > 0) {
@@ -83,9 +128,10 @@ function positionToolbarOnPrimaryMonitor() {
   el.toolbar.style.top = `${Math.round(css.top + 22)}px`;
 }
 
-function setHighlight(physRect, badgeHtml = '') {
+function setHighlight(physRect, badgeHtml = '', adjustable = false) {
   if (!physRect || physRect.width <= 0 || physRect.height <= 0) {
     el.highlight.hidden = true;
+    el.highlight.classList.remove('is-adjustable');
     el.backdrop.classList.remove('has-cutout');
     return;
   }
@@ -95,6 +141,7 @@ function setHighlight(physRect, badgeHtml = '') {
   el.highlight.style.width = `${Math.max(4, Math.round(css.width))}px`;
   el.highlight.style.height = `${Math.max(4, Math.round(css.height))}px`;
   el.highlight.hidden = false;
+  el.highlight.classList.toggle('is-adjustable', adjustable);
   el.backdrop.classList.add('has-cutout');
   el.highlightBadge.innerHTML = badgeHtml;
   el.highlightBadge.hidden = !badgeHtml;
@@ -111,9 +158,9 @@ function renderDisplayCards() {
     btn.className = 'display-card';
     btn.style.left = `${Math.round(css.left + css.width / 2)}px`;
     btn.style.top = `${Math.round(css.top + css.height / 2)}px`;
-    btn.innerHTML = `<strong>${escapeHtml(mon.name)}</strong><span>点击开始全屏 / 跨应用录制</span>`;
+    btn.innerHTML = `<strong>${escapeHtml(mon.name)}</strong><span>${escapeHtml(T('displaySub'))}</span>`;
     btn.addEventListener('mouseenter', () => {
-      setHighlight({ x: mon.x, y: mon.y, width: mon.width, height: mon.height }, escapeHtml(mon.name));
+      setHighlight({ x: mon.x, y: mon.y, width: mon.width, height: mon.height }, escapeHtml(mon.name), false);
     });
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -139,6 +186,7 @@ function setMode(nextMode) {
   mode = nextMode;
   selectedRegion = null;
   dragState = null;
+  adjustState = null;
   hoveredWindow = null;
   el.regionActions.hidden = true;
   document.body.className = `mode-${mode}`;
@@ -148,20 +196,20 @@ function setMode(nextMode) {
   }
 
   if (mode === 'window') {
-    el.toolbarHint.textContent = '悬停选择窗口 · 单击锁定 · 拖拽可框选区域';
+    el.toolbarHint.textContent = T('hintWindow');
     el.displayLayer.hidden = true;
     setHighlight(null);
   } else if (mode === 'region') {
-    el.toolbarHint.textContent = '按住鼠标左键拖拽框选录制区域';
+    el.toolbarHint.textContent = T('hintRegion');
     el.displayLayer.hidden = true;
     setHighlight(null);
   } else {
-    el.toolbarHint.textContent = '点击任意显示器卡片立即开始全屏录制';
+    el.toolbarHint.textContent = T('hintDisplay');
     el.displayLayer.hidden = false;
     renderDisplayCards();
     const primary = targets.monitors[0];
     if (primary) {
-      setHighlight({ x: primary.x, y: primary.y, width: primary.width, height: primary.height }, escapeHtml(primary.name));
+      setHighlight({ x: primary.x, y: primary.y, width: primary.width, height: primary.height }, escapeHtml(primary.name), false);
     }
   }
 }
@@ -176,7 +224,7 @@ function hitTestWindow(physX, physY) {
 }
 
 function isUiElement(target) {
-  return Boolean(target?.closest?.('#toolbar, #region-actions, .display-card'));
+  return Boolean(target?.closest?.('#toolbar, #region-actions, .display-card, #highlight'));
 }
 
 function showRegionActions(physRect) {
@@ -229,7 +277,60 @@ el.regionConfirm.addEventListener('click', () => {
   confirmTarget({ mode: 'region', rect: selectedRegion });
 });
 
+el.highlight.addEventListener('mousedown', (event) => {
+  if (event.button !== 0 || !selectedRegion) return;
+  const handle = event.target.closest('[data-resize]')?.dataset.resize || null;
+  const interior = Boolean(event.target.closest('#highlight-interior'));
+  if (!handle && !interior) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const pt = cssToPhys(event.clientX, event.clientY);
+  adjustState = {
+    handle,
+    startPhysX: pt.x,
+    startPhysY: pt.y,
+    orig: { ...selectedRegion },
+  };
+});
+
 window.addEventListener('mousemove', (event) => {
+  if (adjustState && selectedRegion) {
+    const pt = cssToPhys(event.clientX, event.clientY);
+    const dx = pt.x - adjustState.startPhysX;
+    const dy = pt.y - adjustState.startPhysY;
+    const b = activeBounds();
+    const o = adjustState.orig;
+    const minSize = 40;
+    let x = o.x;
+    let y = o.y;
+    let width = o.width;
+    let height = o.height;
+
+    if (!adjustState.handle) {
+      x = Math.max(b.x, Math.min(b.x + b.width - o.width, o.x + dx));
+      y = Math.max(b.y, Math.min(b.y + b.height - o.height, o.y + dy));
+    } else {
+      const h = adjustState.handle;
+      let left = o.x;
+      let top = o.y;
+      let right = o.x + o.width;
+      let bottom = o.y + o.height;
+      if (h.includes('w')) left = Math.max(b.x, Math.min(right - minSize, o.x + dx));
+      if (h.includes('e')) right = Math.min(b.x + b.width, Math.max(left + minSize, o.x + o.width + dx));
+      if (h.includes('n')) top = Math.max(b.y, Math.min(bottom - minSize, o.y + dy));
+      if (h.includes('s')) bottom = Math.min(b.y + b.height, Math.max(top + minSize, o.y + o.height + dy));
+      x = left;
+      y = top;
+      width = right - left;
+      height = bottom - top;
+    }
+
+    selectedRegion = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+    setHighlight(selectedRegion, `${selectedRegion.width} × ${selectedRegion.height}`, true);
+    showRegionActions(selectedRegion);
+    return;
+  }
+
   if (isUiElement(event.target) && !dragState) return;
   const pt = cssToPhys(event.clientX, event.clientY);
 
@@ -241,6 +342,7 @@ window.addEventListener('mousemove', (event) => {
       if (mode === 'window') {
         mode = 'region';
         document.body.className = 'mode-region';
+        el.toolbarHint.textContent = T('hintRegion');
         for (const btn of el.toolbar.querySelectorAll('.mode-btn')) {
           btn.classList.toggle('is-active', btn.dataset.mode === 'region');
         }
@@ -253,7 +355,7 @@ window.addEventListener('mousemove', (event) => {
       const height = Math.abs(pt.y - dragState.startPhysY);
       const rect = { x: left, y: top, width, height };
       dragState.currentRect = rect;
-      setHighlight(rect, `${width} × ${height}`);
+      setHighlight(rect, `${width} × ${height}`, false);
     }
     return;
   }
@@ -266,10 +368,11 @@ window.addEventListener('mousemove', (event) => {
       return;
     }
     const app = win.appName ? `${escapeHtml(win.appName)} · ` : '';
-    const warn = win.elevated ? '<span class="warn">⚠ 管理员窗口</span>' : '';
+    const warn = win.elevated ? `<span class="warn">${T('warnElevated')}</span>` : '';
     setHighlight(
       { x: win.x, y: win.y, width: win.width, height: win.height },
       `${app}${escapeHtml(win.title)} (${win.width}×${win.height})${warn}`,
+      false,
     );
   }
 });
@@ -290,13 +393,19 @@ window.addEventListener('mousedown', (event) => {
 });
 
 window.addEventListener('mouseup', (event) => {
-  if (event.button !== 0 || !dragState) return;
+  if (event.button !== 0) return;
+  if (adjustState) {
+    adjustState = null;
+    return;
+  }
+  if (!dragState) return;
   const finished = dragState;
   dragState = null;
 
   if (finished.dragging && finished.currentRect) {
     if (finished.currentRect.width >= 40 && finished.currentRect.height >= 40) {
       selectedRegion = finished.currentRect;
+      setHighlight(selectedRegion, `${selectedRegion.width} × ${selectedRegion.height}`, true);
       showRegionActions(selectedRegion);
     } else {
       setHighlight(null);
@@ -332,13 +441,20 @@ window.addEventListener('keydown', (event) => {
 
 async function boot() {
   try {
-    const res = await invoke?.('desktop_list_capture_targets');
-    if (res?.ok && res.targets) {
-      targets = res.targets;
+    const [settingsRes, targetsRes] = await Promise.all([
+      invoke?.('workspace_get_settings').catch(() => null),
+      invoke?.('desktop_list_capture_targets').catch(() => null),
+    ]);
+    if (settingsRes?.ok && (settingsRes.settings?.lang === 'en' || settingsRes.settings?.lang === 'zh')) {
+      lang = settingsRes.settings.lang;
+    }
+    if (targetsRes?.ok && targetsRes.targets) {
+      targets = targetsRes.targets;
     }
   } catch {
-    /* fallback to default viewport */
+    /* fallback to defaults */
   }
+  applyLocale();
   positionToolbarOnPrimaryMonitor();
   setMode(mode);
   listen?.('clickdemo://selector-mode', (event) => {

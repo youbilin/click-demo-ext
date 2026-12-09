@@ -249,6 +249,7 @@ export function createStep(input = {}) {
     calloutTitle: typeof input.calloutTitle === 'string' ? input.calloutTitle.slice(0, 120) : '',
     calloutBody: typeof input.calloutBody === 'string' ? input.calloutBody.slice(0, 360) : '',
     spotlight: input.spotlight !== false,
+    highlightEnabled: input.highlightEnabled !== false,
     selector: typeof input.selector === 'string' ? input.selector.slice(0, 400) : '',
     pageUrl: typeof input.pageUrl === 'string' ? input.pageUrl.slice(0, 500) : '',
     nx: point.x,

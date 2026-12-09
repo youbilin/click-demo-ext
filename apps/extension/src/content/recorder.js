@@ -393,7 +393,66 @@
     if (hoverTrail.length > HOVER_SAMPLES) hoverTrail.shift();
   }
 
-  /* -------------------------------- overlay -------------------------------- */
+  /* -------------------------------- overlay (Shadow DOM) ------------------- */
+
+  let hoverEnabled = true;
+  let hudOffset = null;
+  let hoverBoxEl = null;
+  let hoverTagEl = null;
+  let pulseEl = null;
+  let pillEl = null;
+  let countLabelEl = null;
+  let hoverToggleBtn = null;
+  let hoverRaf = 0;
+  let lastHoverEvent = null;
+
+  function resolveHoverTarget(raw) {
+    if (!(raw instanceof Element)) return null;
+    if (raw.closest('[data-clickdemo-overlay], [data-clickdemo-owned]')) return null;
+    const semantic = raw.closest(
+      'button, a, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [role="checkbox"], [role="switch"], input, textarea, select, label',
+    );
+    const candidate = semantic || raw;
+    const rect = rectOf(candidate);
+    if (!rect || rect.width < 6 || rect.height < 6) return null;
+    const vp = viewport();
+    if (rect.width * rect.height > vp.width * vp.height * 0.65) return null;
+    return { el: candidate, rect };
+  }
+
+  function updateHoverHighlight(event) {
+    if (!active || !hoverEnabled || !hoverBoxEl) return;
+    if (overlay && overlay.style.visibility === 'hidden') return;
+    const resolved = resolveHoverTarget(event?.target);
+    if (!resolved) {
+      hoverBoxEl.style.opacity = '0';
+      return;
+    }
+    const { el: targetEl, rect } = resolved;
+    const pad = 3;
+    hoverBoxEl.style.left = `${Math.round(rect.left - pad)}px`;
+    hoverBoxEl.style.top = `${Math.round(rect.top - pad)}px`;
+    hoverBoxEl.style.width = `${Math.round(rect.width + pad * 2)}px`;
+    hoverBoxEl.style.height = `${Math.round(rect.height + pad * 2)}px`;
+    hoverBoxEl.style.opacity = '1';
+
+    if (hoverTagEl) {
+      const sensitive = isSensitiveInput(targetEl) || Boolean(targetEl.closest?.('input[type="password"]'));
+      const tag = targetEl.tagName.toLowerCase();
+      const label = sensitive ? 'Protected field' : describeTarget(targetEl);
+      hoverTagEl.textContent = `${tag} · ${label}`.slice(0, 44);
+      hoverTagEl.style.top = rect.top < 32 ? `${Math.round(rect.height + pad * 2 + 6)}px` : '-24px';
+    }
+  }
+
+  function triggerCapturePulse(x, y) {
+    if (!pulseEl || !active) return;
+    pulseEl.style.left = `${Math.round(x)}px`;
+    pulseEl.style.top = `${Math.round(y)}px`;
+    pulseEl.classList.remove('is-firing');
+    void pulseEl.offsetWidth;
+    pulseEl.classList.add('is-firing');
+  }
 
   function ensureOverlay() {
     if (overlay && document.documentElement.contains(overlay)) return overlay;
@@ -401,49 +460,205 @@
     overlay.setAttribute('data-clickdemo-overlay', '');
     Object.assign(overlay.style, {
       position: 'fixed',
-      right: '16px',
-      bottom: '16px',
+      inset: '0',
       zIndex: '2147483647',
-      display: 'flex',
-      alignItems: 'center',
-      gap: '8px',
-      padding: '6px 8px 6px 12px',
-      borderRadius: '999px',
-      font: '600 12px/1 ui-sans-serif, system-ui, sans-serif',
-      color: '#e0f2fe',
-      background: 'rgba(8,15,30,0.9)',
-      boxShadow: '0 8px 28px -12px rgba(2,6,23,0.9)',
-      border: '1px solid rgba(56,189,248,0.45)',
-      pointerEvents: 'auto',
-      userSelect: 'none',
+      pointerEvents: 'none',
+      margin: '0',
+      padding: '0',
+      border: '0',
+      background: 'transparent',
     });
 
+    const shadow = overlay.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = `
+      * { box-sizing: border-box; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      .cd-hover-box {
+        position: fixed;
+        pointer-events: none;
+        border-radius: 8px;
+        border: 2px solid #3b82f6;
+        box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.92), 0 0 0 1px rgba(255,255,255,0.35), 0 6px 20px rgba(59,130,246,0.32);
+        opacity: 0;
+        transition: opacity 90ms ease, left 70ms ease, top 70ms ease, width 70ms ease, height 70ms ease;
+      }
+      .cd-hover-tag {
+        position: absolute;
+        left: 0;
+        top: -24px;
+        max-width: 240px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        padding: 3px 7px;
+        border-radius: 6px;
+        background: rgba(17,19,24,0.92);
+        border: 1px solid rgba(255,255,255,0.16);
+        color: #f1f3f7;
+        font-size: 10.5px;
+        font-weight: 600;
+        box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+      }
+      .cd-pulse {
+        position: fixed;
+        width: 20px;
+        height: 20px;
+        margin: -10px 0 0 -10px;
+        border-radius: 999px;
+        border: 2.5px solid #3b82f6;
+        background: rgba(59,130,246,0.2);
+        opacity: 0;
+        pointer-events: none;
+      }
+      .cd-pulse.is-firing {
+        animation: cd-rec-pulse 420ms cubic-bezier(0.22,1,0.36,1) forwards;
+      }
+      @keyframes cd-rec-pulse {
+        0% { opacity: 0.95; transform: scale(0.5); }
+        100% { opacity: 0; transform: scale(2.8); }
+      }
+      .cd-pill {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        pointer-events: auto;
+        user-select: none;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 7px 5px 10px;
+        border-radius: 999px;
+        color: #f1f3f7;
+        background: rgba(20,22,28,0.94);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255,255,255,0.14);
+        box-shadow: 0 12px 32px -8px rgba(0,0,0,0.68);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .cd-grip {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        cursor: grab;
+        padding: 2px 3px 2px 0;
+      }
+      .cd-grip:active { cursor: grabbing; }
+      .cd-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #f43f5e;
+        box-shadow: 0 0 0 3px rgba(244,63,94,0.26);
+        animation: cd-dot-pulse 1.4s ease-in-out infinite;
+      }
+      @keyframes cd-dot-pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.45; }
+      }
+      .cd-icon-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.14);
+        background: rgba(255,255,255,0.06);
+        color: #cbd5e1;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        padding: 0;
+      }
+      .cd-icon-btn.is-on {
+        background: rgba(59,130,246,0.22);
+        border-color: rgba(59,130,246,0.6);
+        color: #93c5fd;
+      }
+      .cd-stop {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border: 0;
+        border-radius: 999px;
+        padding: 5px 10px;
+        font-size: 11.5px;
+        font-weight: 650;
+        color: #ffffff;
+        background: #e11d48;
+        cursor: pointer;
+      }
+      .cd-stop:hover { filter: brightness(1.08); }
+    `;
+
+    hoverBoxEl = document.createElement('div');
+    hoverBoxEl.className = 'cd-hover-box';
+    hoverTagEl = document.createElement('div');
+    hoverTagEl.className = 'cd-hover-tag';
+    hoverBoxEl.appendChild(hoverTagEl);
+
+    pulseEl = document.createElement('div');
+    pulseEl.className = 'cd-pulse';
+
+    pillEl = document.createElement('div');
+    pillEl.className = 'cd-pill';
+    if (hudOffset) {
+      pillEl.style.left = `${hudOffset.x}px`;
+      pillEl.style.top = `${hudOffset.y}px`;
+      pillEl.style.right = 'auto';
+      pillEl.style.bottom = 'auto';
+    }
+
+    const grip = document.createElement('div');
+    grip.className = 'cd-grip';
+    grip.title = 'Drag recorder bar';
     const dot = document.createElement('span');
-    Object.assign(dot.style, {
-      width: '8px',
-      height: '8px',
-      borderRadius: '50%',
-      background: '#f43f5e',
-      boxShadow: '0 0 0 3px rgba(244,63,94,0.25)',
-      flex: 'none',
+    dot.className = 'cd-dot';
+    countLabelEl = document.createElement('span');
+    countLabelEl.textContent = 'ClickVideo · 0 steps';
+    grip.append(dot, countLabelEl);
+
+    let dragHud = null;
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = pillEl.getBoundingClientRect();
+      dragHud = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      grip.setPointerCapture?.(e.pointerId);
     });
-    const label = document.createElement('span');
-    label.textContent = 'ClickDemo · 0 steps';
-    label.setAttribute('data-clickdemo-overlay-label', '');
+    grip.addEventListener('pointermove', (e) => {
+      if (!dragHud) return;
+      const vp = viewport();
+      const x = Math.max(8, Math.min(vp.width - pillEl.offsetWidth - 8, e.clientX - dragHud.dx));
+      const y = Math.max(8, Math.min(vp.height - pillEl.offsetHeight - 8, e.clientY - dragHud.dy));
+      hudOffset = { x, y };
+      pillEl.style.left = `${x}px`;
+      pillEl.style.top = `${y}px`;
+      pillEl.style.right = 'auto';
+      pillEl.style.bottom = 'auto';
+    });
+    grip.addEventListener('pointerup', (e) => {
+      if (!dragHud) return;
+      dragHud = null;
+      grip.releasePointerCapture?.(e.pointerId);
+    });
+
+    hoverToggleBtn = document.createElement('button');
+    hoverToggleBtn.type = 'button';
+    hoverToggleBtn.className = 'cd-icon-btn is-on';
+    hoverToggleBtn.title = 'Toggle hover highlight preview';
+    hoverToggleBtn.innerHTML = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/></svg>';
+    hoverToggleBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hoverEnabled = !hoverEnabled;
+      hoverToggleBtn.classList.toggle('is-on', hoverEnabled);
+      if (!hoverEnabled && hoverBoxEl) hoverBoxEl.style.opacity = '0';
+    });
 
     const stopBtn = document.createElement('button');
     stopBtn.type = 'button';
-    stopBtn.textContent = 'Stop';
-    Object.assign(stopBtn.style, {
-      border: '0',
-      borderRadius: '999px',
-      padding: '4px 9px',
-      marginLeft: '2px',
-      font: '700 11px/1 ui-sans-serif, system-ui, sans-serif',
-      color: '#fff',
-      background: '#f43f5e',
-      cursor: 'pointer',
-    });
+    stopBtn.className = 'cd-stop';
+    stopBtn.innerHTML = '<svg viewBox="0 0 20 20" width="10" height="10" fill="currentColor"><rect x="4" y="4" width="12" height="12" rx="2"/></svg><span>Stop</span>';
     stopBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -454,30 +669,45 @@
       }
     });
 
-    overlay.appendChild(dot);
-    overlay.appendChild(label);
-    overlay.appendChild(stopBtn);
+    pillEl.append(grip, hoverToggleBtn, stopBtn);
+    shadow.append(style, hoverBoxEl, pulseEl, pillEl);
     document.documentElement.appendChild(overlay);
     return overlay;
   }
 
   function setOverlayCount(count) {
-    const el = ensureOverlay();
-    const label = el.querySelector('[data-clickdemo-overlay-label]');
-    if (label) label.textContent = `ClickDemo · ${count} step${count === 1 ? '' : 's'}`;
+    ensureOverlay();
+    if (countLabelEl) countLabelEl.textContent = `ClickVideo · ${count} step${count === 1 ? '' : 's'}`;
   }
 
   function removeOverlay() {
+    if (hoverRaf) {
+      cancelAnimationFrame(hoverRaf);
+      hoverRaf = 0;
+    }
     if (overlay && overlay.parentElement) overlay.remove();
     overlay = null;
+    hoverBoxEl = null;
+    hoverTagEl = null;
+    pulseEl = null;
+    pillEl = null;
+    countLabelEl = null;
+    hoverToggleBtn = null;
   }
 
   function hideOverlayForCapture() {
-    if (overlay) overlay.style.visibility = 'hidden';
+    if (hoverBoxEl) hoverBoxEl.style.opacity = '0';
+    if (overlay) {
+      overlay.style.visibility = 'hidden';
+      overlay.style.opacity = '0';
+    }
   }
 
   function showOverlayAfterCapture() {
-    if (overlay && active) overlay.style.visibility = 'visible';
+    if (overlay && active) {
+      overlay.style.visibility = 'visible';
+      overlay.style.opacity = '1';
+    }
   }
 
   /* ------------------------------- messaging ------------------------------- */
@@ -583,6 +813,9 @@
       if (restored) return;
       restored = true;
       showOverlayAfterCapture();
+      if (Number.isFinite(payload?.x) && Number.isFinite(payload?.y)) {
+        triggerCapturePulse(payload.x, payload.y);
+      }
     };
     // Safety fallback in case the worker takes unusually long or the tab navigates.
     const safety = window.setTimeout(restore, 1200);
@@ -837,6 +1070,13 @@
 
   function onPointerMove(event) {
     if (!active) return;
+    lastHoverEvent = event;
+    if (!hoverRaf && hoverEnabled) {
+      hoverRaf = requestAnimationFrame(() => {
+        hoverRaf = 0;
+        if (lastHoverEvent) updateHoverHighlight(lastHoverEvent);
+      });
+    }
     const now = performance.now();
     if (now - (onPointerMove.last || 0) < 90) return;
     onPointerMove.last = now;

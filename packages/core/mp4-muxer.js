@@ -11,7 +11,7 @@
  */
 
 import { sampleTimelineState, sceneAtTime } from './motion-engine.js';
-import { hexToRgba, normalizeDirector, resolveBackdrop, resolveCursorStyle } from './director.js';
+import { hexToRgba, normalizeDirector, resolveBackdrop, resolveCursorStyle, resolveHighlightStyle } from './director.js';
 import { drawStepAnnotations, drawKeystrokeBadge } from './blog-exporter.js';
 
 const TIMESCALE = 1_000_000; // microseconds, matches WebCodecs timestamps
@@ -551,36 +551,33 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
   }
   ctx.restore();
 
-  // Target DOM element spotlight dimming + glowing highlight box.
+  // Target DOM element spotlight dimming + 5-style highlight box.
   if (st.showCursor && st.targetRectStage && st.targetHighlightAlpha > 0.01) {
+    const hl = resolveHighlightStyle(director);
+    const scale = Math.max(0.65, vpW / 1280);
+    const pad = Math.round(hl.padding * scale);
+    const pulseBoost = hl.pulse && st.cursorPhase === 'click' ? Math.max(1, Math.round(1.5 * scale)) : 0;
     const tr = st.targetRectStage;
-    const rx = vpX + tr.x * vpW - 3;
-    const ry = vpY + tr.y * vpH - 3;
-    const rw = tr.w * vpW + 6;
-    const rh = tr.h * vpH + 6;
+    const rx = vpX + tr.x * vpW - pad - pulseBoost;
+    const ry = vpY + tr.y * vpH - pad - pulseBoost;
+    const rw = tr.w * vpW + (pad + pulseBoost) * 2;
+    const rh = tr.h * vpH + (pad + pulseBoost) * 2;
     const a = st.targetHighlightAlpha;
-    const boxR = Math.min(10, Math.max(4, Math.min(rw, rh) * 0.25));
+    const boxR = Math.min(Math.round(hl.radius * scale), Math.max(2, Math.min(rw, rh) * 0.45));
 
     if (director.spotlight.enabled && scene.spotlight !== false && director.spotlight.dimOpacity > 0.01) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(vpX, vpY, vpW, vpH);
       traceRoundedRectSubpath(ctx, rx, ry, rw, rh, boxR);
-      ctx.fillStyle = `rgba(2,6,23,${(a * director.spotlight.dimOpacity).toFixed(3)})`;
+      ctx.fillStyle = `rgba(8,10,14,${(a * director.spotlight.dimOpacity).toFixed(3)})`;
       ctx.fill('evenodd');
       ctx.restore();
     }
 
-    ctx.save();
-    drawRoundedRect(ctx, rx, ry, rw, rh, boxR);
-    ctx.fillStyle = `rgba(56,189,248,${(a * 0.12).toFixed(3)})`;
-    ctx.strokeStyle = `rgba(56,189,248,${(a * 0.85).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.5, width / 560);
-    ctx.shadowColor = `rgba(56,189,248,${(a * 0.5).toFixed(3)})`;
-    ctx.shadowBlur = Math.max(6, width * 0.01);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    if (scene.highlightEnabled !== false && hl.style !== 'none') {
+      drawTargetHighlight(ctx, rx, ry, rw, rh, boxR, hl, a, scale);
+    }
   }
 
   // Double concentric click ripples + crafted Screen-Studio cursor.
@@ -692,6 +689,89 @@ function traceRoundedRectSubpath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function drawTargetHighlight(ctx, rx, ry, rw, rh, boxR, hl, alpha, scale) {
+  const sw = Math.max(1.2, hl.strokeWidth * scale);
+  ctx.save();
+  if (hl.style === 'halo') {
+    // Inner crisp white stroke + outer theme-color stroke + soft ambient glow (no muddy fill).
+    ctx.shadowColor = hexToRgba(hl.color, alpha * 0.48);
+    ctx.shadowBlur = Math.max(8, Math.round(14 * scale));
+    drawRoundedRect(ctx, rx, ry, rw, rh, boxR);
+    ctx.strokeStyle = `rgba(255,255,255,${(alpha * 0.92).toFixed(3)})`;
+    ctx.lineWidth = sw + Math.max(1.2, 1.5 * scale);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    const expand = Math.max(0.8, 1.1 * scale);
+    drawRoundedRect(ctx, rx - expand, ry - expand, rw + expand * 2, rh + expand * 2, boxR + expand);
+    ctx.strokeStyle = hexToRgba(hl.color, alpha * 0.96);
+    ctx.lineWidth = sw;
+    ctx.stroke();
+  } else if (hl.style === 'brackets') {
+    const leg = Math.max(8, Math.min(22 * scale, Math.min(rw, rh) * 0.28));
+    const cr = Math.min(boxR, leg * 0.45);
+    const traceCorners = () => {
+      ctx.beginPath();
+      // Top-left
+      ctx.moveTo(rx, ry + leg);
+      ctx.lineTo(rx, ry + cr);
+      ctx.quadraticCurveTo(rx, ry, rx + cr, ry);
+      ctx.lineTo(rx + leg, ry);
+      // Top-right
+      ctx.moveTo(rx + rw - leg, ry);
+      ctx.lineTo(rx + rw - cr, ry);
+      ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + cr);
+      ctx.lineTo(rx + rw, ry + leg);
+      // Bottom-right
+      ctx.moveTo(rx + rw, ry + rh - leg);
+      ctx.lineTo(rx + rw, ry + rh - cr);
+      ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - cr, ry + rh);
+      ctx.lineTo(rx + rw - leg, ry + rh);
+      // Bottom-left
+      ctx.moveTo(rx + leg, ry + rh);
+      ctx.lineTo(rx + cr, ry + rh);
+      ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - cr);
+      ctx.lineTo(rx, ry + rh - leg);
+    };
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    traceCorners();
+    ctx.strokeStyle = `rgba(255,255,255,${(alpha * 0.88).toFixed(3)})`;
+    ctx.lineWidth = sw + Math.max(1.6, 2 * scale);
+    ctx.stroke();
+
+    ctx.shadowColor = hexToRgba(hl.color, alpha * 0.42);
+    ctx.shadowBlur = Math.max(4, Math.round(8 * scale));
+    traceCorners();
+    ctx.strokeStyle = hexToRgba(hl.color, alpha * 0.96);
+    ctx.lineWidth = sw + 0.4;
+    ctx.stroke();
+  } else if (hl.style === 'lift') {
+    ctx.shadowColor = `rgba(2,6,23,${(alpha * 0.36).toFixed(3)})`;
+    ctx.shadowBlur = Math.max(12, Math.round(20 * scale));
+    ctx.shadowOffsetY = Math.max(3, Math.round(5 * scale));
+    drawRoundedRect(ctx, rx, ry, rw, rh, boxR);
+    ctx.strokeStyle = `rgba(255,255,255,${(alpha * 0.55).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1, 1.2 * scale);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    drawRoundedRect(ctx, rx - 1, ry - 1, rw + 2, rh + 2, boxR + 1);
+    ctx.strokeStyle = hexToRgba(hl.color, alpha * 0.65);
+    ctx.lineWidth = Math.max(1, sw * 0.75);
+    ctx.stroke();
+  } else {
+    drawRoundedRect(ctx, rx, ry, rw, rh, boxR);
+    ctx.fillStyle = hexToRgba(hl.color, alpha * 0.06);
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(hl.color, alpha * 0.94);
+    ctx.lineWidth = sw;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawFloatingCallout(ctx, scene, tr, vpX, vpY, vpW, vpH, alpha, cfg = {}) {
   const titleText = String(scene.calloutTitle || scene.label || '').slice(0, 64);
   const bodyText = String(scene.calloutBody || scene.note || '').slice(0, 120);
@@ -702,7 +782,7 @@ function drawFloatingCallout(ctx, scene, tr, vpX, vpY, vpW, vpH, alpha, cfg = {}
   const padX = Math.round(14 * scale);
   const padY = Math.round(10 * scale);
   const maxCardW = Math.min(Math.round((Number(cfg.maxWidth) || 320) * scale), vpW - 24);
-  const accent = cfg.accentColor || '#38bdf8';
+  const accent = cfg.accentColor || '#3b82f6';
   const isLight = cfg.theme === 'light-frosted';
   const isAccent = cfg.theme === 'accent';
 
@@ -714,7 +794,7 @@ function drawFloatingCallout(ctx, scene, tr, vpX, vpY, vpW, vpH, alpha, cfg = {}
   const bodyW = bodyText && typeof ctx.measureText === 'function' ? ctx.measureText(bodyText).width : bodyText.length * bodySize * 0.54;
 
   const badgeW = Math.round(24 * scale);
-  const cardW = Math.min(maxCardW, Math.max(Math.round(140 * scale), Math.ceil(Math.max(titleW + badgeW + 10, bodyW)) + padX * 2));
+  const cardW = Math.min(maxCardW, Math.max(Math.round(148 * scale), Math.ceil(Math.max(titleW + badgeW + 12, bodyW)) + padX * 2));
   const cardH = Math.round(padY * 2 + titleSize * 1.35 + (bodyText ? bodySize * 1.45 + 4 : 0));
 
   const targetCx = vpX + (tr.x + tr.w / 2) * vpW;
@@ -723,56 +803,103 @@ function drawFloatingCallout(ctx, scene, tr, vpX, vpY, vpW, vpH, alpha, cfg = {}
   const targetRight = vpX + (tr.x + tr.w) * vpW;
   const targetTop = vpY + tr.y * vpH;
   const targetBot = vpY + (tr.y + tr.h) * vpH;
-  const gap = Math.round(14 * scale);
+  const gap = Math.round(16 * scale);
+  const margin = 12;
+  const safeBottomY = vpY + vpH - Math.round(68 * scale);
 
-  const placement = cfg.placement || 'auto';
+  const rawPlacement = cfg.placement || 'auto';
+  let chosenDir = rawPlacement;
+  if (rawPlacement === 'auto') {
+    const spaceBelow = safeBottomY - (targetBot + gap);
+    const spaceAbove = (targetTop - gap) - (vpY + margin);
+    const spaceRight = (vpX + vpW - margin) - (targetRight + gap);
+    const spaceLeft = (targetLeft - gap) - (vpX + margin);
+    if (spaceBelow >= cardH) chosenDir = 'bottom';
+    else if (spaceAbove >= cardH) chosenDir = 'top';
+    else if (spaceRight >= cardW) chosenDir = 'right';
+    else if (spaceLeft >= cardW) chosenDir = 'left';
+    else chosenDir = spaceAbove > spaceBelow ? 'top' : 'bottom';
+  }
+
   let cardX;
   let cardY;
-  if (placement === 'left') {
+  if (chosenDir === 'left') {
     cardX = targetLeft - gap - cardW;
     cardY = targetCy - cardH / 2;
-  } else if (placement === 'right') {
+  } else if (chosenDir === 'right') {
     cardX = targetRight + gap;
     cardY = targetCy - cardH / 2;
-  } else if (placement === 'top') {
+  } else if (chosenDir === 'top') {
     cardX = targetCx - cardW / 2;
     cardY = targetTop - gap - cardH;
-  } else if (placement === 'bottom') {
+  } else {
+    chosenDir = 'bottom';
     cardX = targetCx - cardW / 2;
     cardY = targetBot + gap;
-  } else {
-    const placeBelow = targetBot + gap + cardH <= vpY + vpH - 12 || targetTop - gap - cardH < vpY + 12;
-    cardX = targetCx - cardW / 2;
-    cardY = placeBelow ? targetBot + gap : targetTop - gap - cardH;
   }
-  cardX = Math.max(vpX + 12, Math.min(vpX + vpW - cardW - 12, cardX));
+  cardX = Math.max(vpX + margin, Math.min(vpX + vpW - cardW - margin, cardX));
   cardY = Math.max(vpY + 10, Math.min(vpY + vpH - cardH - 10, cardY));
 
-  ctx.shadowColor = isLight ? 'rgba(15,23,42,0.22)' : 'rgba(2,6,23,0.55)';
-  ctx.shadowBlur = Math.round(20 * scale);
-  ctx.shadowOffsetY = Math.round(6 * scale);
-  ctx.fillStyle = isLight ? 'rgba(255,255,255,0.95)' : isAccent ? hexToRgba(accent, 0.94) : 'rgba(11,17,32,0.92)';
+  const fillBg = isLight ? 'rgba(255,255,255,0.96)' : isAccent ? hexToRgba(accent, 0.94) : 'rgba(20,22,28,0.94)';
+  const strokeCol = isLight ? 'rgba(17,19,24,0.12)' : isAccent ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.14)';
+
+  ctx.shadowColor = isLight ? 'rgba(17,19,24,0.18)' : 'rgba(2,6,23,0.52)';
+  ctx.shadowBlur = Math.round(22 * scale);
+  ctx.shadowOffsetY = Math.round(7 * scale);
+  ctx.fillStyle = fillBg;
   drawRoundedRect(ctx, cardX, cardY, cardW, cardH, Math.round(11 * scale));
   ctx.fill();
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.14)' : hexToRgba(accent, 0.55);
-  ctx.lineWidth = 1.2;
+  ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = strokeCol;
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // Directional pointer caret anchored toward the highlighted target box.
+  const arrowSz = Math.round(7 * scale);
+  ctx.beginPath();
+  if (chosenDir === 'bottom') {
+    const ax = Math.max(cardX + 16, Math.min(cardX + cardW - 16, targetCx));
+    ctx.moveTo(ax - arrowSz, cardY + 0.5);
+    ctx.lineTo(ax, cardY - arrowSz);
+    ctx.lineTo(ax + arrowSz, cardY + 0.5);
+  } else if (chosenDir === 'top') {
+    const ax = Math.max(cardX + 16, Math.min(cardX + cardW - 16, targetCx));
+    ctx.moveTo(ax - arrowSz, cardY + cardH - 0.5);
+    ctx.lineTo(ax, cardY + cardH + arrowSz);
+    ctx.lineTo(ax + arrowSz, cardY + cardH - 0.5);
+  } else if (chosenDir === 'right') {
+    const ay = Math.max(cardY + 14, Math.min(cardY + cardH - 14, targetCy));
+    ctx.moveTo(cardX + 0.5, ay - arrowSz);
+    ctx.lineTo(cardX - arrowSz, ay);
+    ctx.lineTo(cardX + 0.5, ay + arrowSz);
+  } else {
+    const ay = Math.max(cardY + 14, Math.min(cardY + cardH - 14, targetCy));
+    ctx.moveTo(cardX + cardW - 0.5, ay - arrowSz);
+    ctx.lineTo(cardX + cardW + arrowSz, ay);
+    ctx.lineTo(cardX + cardW - 0.5, ay + arrowSz);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fillBg;
+  ctx.fill();
+  ctx.strokeStyle = strokeCol;
+  ctx.lineWidth = 1;
   ctx.stroke();
 
   // Step badge
   const bx = cardX + padX;
   const by = cardY + padY + Math.round(titleSize * 0.12);
-  ctx.fillStyle = isAccent ? '#06202f' : accent;
+  ctx.fillStyle = isAccent ? '#111318' : accent;
   drawRoundedRect(ctx, bx, by, Math.round(20 * scale), Math.round(18 * scale), Math.round(9 * scale));
   ctx.fill();
-  ctx.fillStyle = isAccent ? '#ffffff' : '#06202f';
+  ctx.fillStyle = '#ffffff';
   ctx.font = `700 ${Math.max(9, Math.round(10.5 * scale))}px ui-sans-serif, system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(String(scene.index + 1), bx + Math.round(10 * scale), by + Math.round(9 * scale));
 
   // Title
-  ctx.fillStyle = isLight || isAccent ? '#0f172a' : '#f8fafc';
+  ctx.fillStyle = isLight ? '#111318' : '#f8fafc';
   ctx.font = `650 ${titleSize}px ui-sans-serif, system-ui, sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -780,7 +907,7 @@ function drawFloatingCallout(ctx, scene, tr, vpX, vpY, vpW, vpH, alpha, cfg = {}
 
   // Body
   if (bodyText) {
-    ctx.fillStyle = isLight ? 'rgba(51,65,85,0.9)' : isAccent ? 'rgba(6,32,47,0.88)' : 'rgba(203,213,225,0.88)';
+    ctx.fillStyle = isLight ? 'rgba(51,65,85,0.9)' : isAccent ? 'rgba(255,255,255,0.9)' : 'rgba(203,213,225,0.86)';
     ctx.font = `400 ${bodySize}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillText(bodyText.slice(0, 48), cardX + padX, cardY + padY + titleSize * 1.45 + bodySize * 0.55);
   }
@@ -960,21 +1087,28 @@ function drawCaptionOverlay(ctx, scene, width, height, bottomPad = 0, cap = {}) 
     y = Math.max(margin, Math.min(height - barH - margin, ((Number(cap.customY) || 88) / 100) * height - barH / 2));
   }
 
-  ctx.fillStyle = hexToRgba(cap.bgColor || '#020617', cap.bgOpacity ?? 0.82);
-  ctx.strokeStyle = 'rgba(148,163,184,0.28)';
+  ctx.save();
+  ctx.shadowColor = 'rgba(2,6,23,0.42)';
+  ctx.shadowBlur = Math.round(18 * scale);
+  ctx.shadowOffsetY = Math.round(5 * scale);
+  ctx.fillStyle = hexToRgba(cap.bgColor || '#12141a', cap.bgOpacity ?? 0.86);
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
   ctx.lineWidth = 1;
   drawRoundedRect(ctx, x, y, w, barH, Math.min(Number(cap.radius ?? 11) * scale, barH / 2));
   ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   ctx.stroke();
+  ctx.restore();
 
   const bx = x + padX + badgeR;
   const by = y + barH / 2;
   ctx.beginPath();
   ctx.arc(bx, by, badgeR, 0, Math.PI * 2);
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = '#3b82f6';
   ctx.fill();
 
-  ctx.fillStyle = '#08111f';
+  ctx.fillStyle = '#ffffff';
   ctx.font = `700 ${Math.max(10, Math.round(fontSize * 0.82))}px ui-sans-serif, system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

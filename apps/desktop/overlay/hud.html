@@ -9,16 +9,33 @@
 <body>
   <div id="capsule" class="capsule">
     <div id="drag-grip" class="drag-grip" title="按住拖动悬浮条">
+      <svg class="grip-dots" viewBox="0 0 12 16" width="10" height="14" fill="currentColor" aria-hidden="true">
+        <circle cx="3" cy="3" r="1.3"/><circle cx="9" cy="3" r="1.3"/>
+        <circle cx="3" cy="8" r="1.3"/><circle cx="9" cy="8" r="1.3"/>
+        <circle cx="3" cy="13" r="1.3"/><circle cx="9" cy="13" r="1.3"/>
+      </svg>
       <span id="status-dot" class="status-dot"></span>
       <span id="step-badge" class="step-badge">0 步</span>
     </div>
 
     <div class="divider"></div>
 
-    <button id="snap-btn" class="hud-btn" type="button" title="手动补拍结果图 (Alt+Shift+S)">📷 补拍</button>
-    <button id="undo-btn" class="hud-btn" type="button" title="撤回上一步误点" disabled>↩ 撤回</button>
-    <button id="pause-btn" class="hud-btn" type="button" title="暂停 / 继续录制">⏸ 暂停</button>
-    <button id="stop-btn" class="hud-btn stop" type="button" title="停止录制并返回工作台 (Alt+Shift+R)">■ 停止</button>
+    <button id="snap-btn" class="hud-btn" type="button" title="手动补拍结果图 (Alt+Shift+S)">
+      <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h12a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 15V9A1.5 1.5 0 0 1 4 7.5z"/><path d="M7 7.5 8.2 5h3.6L13 7.5"/><circle cx="10" cy="12" r="2.2"/></svg>
+      <span id="snap-label">补拍</span>
+    </button>
+    <button id="undo-btn" class="hud-btn" type="button" title="撤回上一步误点" disabled>
+      <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 6 4 9.5 7.5 13"/><path d="M4.5 9.5H12a4 4 0 0 1 0 8H9.5"/></svg>
+      <span id="undo-label">撤回</span>
+    </button>
+    <button id="pause-btn" class="hud-btn" type="button" title="暂停 / 继续录制">
+      <svg id="pause-icon" viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="5" y="4.5" width="3.2" height="11" rx="1"/><rect x="11.8" y="4.5" width="3.2" height="11" rx="1"/></svg>
+      <span id="pause-label">暂停</span>
+    </button>
+    <button id="stop-btn" class="hud-btn stop" type="button" title="停止录制并返回工作台 (Alt+Shift+R)">
+      <svg viewBox="0 0 20 20" width="11" height="11" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2.2"/></svg>
+      <span id="stop-label">停止</span>
+    </button>
   </div>
 
   <script type="module" src="hud.js"></script>

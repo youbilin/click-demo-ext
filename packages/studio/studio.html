@@ -8,318 +8,690 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 2.5 19.5 12l-6.6 1.5L9.7 21z" fill="currentColor"/></svg>
-      </span>
-      <strong data-i18n="studioTitle">ClickVideo Studio</strong>
-      <span class="tag" data-i18n="localTag">100% local</span>
+    <div class="topbar-left">
+      <button id="drawer-toggle-btn" class="btn small icon-label-btn" type="button" aria-expanded="false" data-i18n-title="btnProjects" title="Demos">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8.5 4v12"/>
+        </svg>
+        <span data-i18n="btnProjects">Demos</span>
+      </button>
+      <div class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 2.5 19.5 12l-6.6 1.5L9.7 21z" fill="currentColor"/></svg>
+        </span>
+        <strong class="brand-name" data-i18n="studioTitle">ClickVideo Studio</strong>
+        <span class="tag" data-i18n="localTag">100% local</span>
+      </div>
+      <div id="topbar-doc" class="topbar-doc" hidden>
+        <span class="topbar-sep" aria-hidden="true"></span>
+        <input id="demo-title" class="title-input" type="text" maxlength="120" aria-label="Demo title" />
+        <span id="demo-meta" class="meta-inline muted"></span>
+        <span id="save-status" class="save-pill" hidden></span>
+      </div>
     </div>
+
+    <div class="topbar-center">
+      <div id="view-switcher" class="view-switcher" role="tablist" aria-label="Editor view" hidden>
+        <button type="button" class="view-tab is-active" data-view-mode="demo" role="tab" aria-selected="true">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4.5" width="14" height="11" rx="2"/><polygon points="8.8,7.8 12.8,10 8.8,12.2" fill="currentColor" stroke="none"/>
+          </svg>
+          <span data-i18n="viewDemo">Demo</span>
+        </button>
+        <button type="button" class="view-tab" data-view-mode="blog" role="tab" aria-selected="false">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="3" width="12" height="14" rx="2"/><path d="M7 7h6M7 10h6M7 13h4"/>
+          </svg>
+          <span data-i18n="viewBlog">Blog Article</span>
+        </button>
+      </div>
+    </div>
+
     <div class="topbar-actions">
-      <button id="desktop-settings-btn" class="btn small" type="button" hidden data-i18n="btnDesktopSettings">Workspace</button>
-      <button id="theme-btn" class="btn small" type="button" data-i18n-title="themeToggleTitle" title="Switch theme">☀/☾ Auto</button>
-      <button id="lang-btn" class="btn small" type="button" data-i18n="langToggle" data-i18n-title="langToggleTitle">中文</button>
       <div class="record-split">
-        <button id="new-demo-btn" class="btn" type="button" data-i18n="btnNewRecording">New recording</button>
+        <button id="new-demo-btn" class="btn small" type="button" data-i18n="btnNewRecording">New recording</button>
         <select id="record-mode-select" class="mode-select-compact" hidden aria-label="Recording mode">
-          <option value="window" data-i18n="modeOptWindow">🪟 Window</option>
-          <option value="region" data-i18n="modeOptRegion">✂️ Region</option>
-          <option value="display" data-i18n="modeOptDisplay">🖥️ Display</option>
+          <option value="window" data-i18n="modeOptWindow">Window</option>
+          <option value="region" data-i18n="modeOptRegion">Region</option>
+          <option value="display" data-i18n="modeOptDisplay">Display</option>
         </select>
       </div>
-      <button id="import-btn" class="btn" type="button" data-i18n="btnImportJson">Import project</button>
-      <input id="import-input" type="file" accept="application/json,.json" hidden />
-      <span id="storage-pill" class="pill"></span>
+
+      <div id="editor-top-controls" class="editor-top-controls" hidden>
+        <div class="icon-group">
+          <button id="undo-btn" class="icon-btn" type="button" data-i18n-title="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7.5 6 4 9.5 7.5 13"/><path d="M4.5 9.5H12a4 4 0 0 1 0 8H9.5"/>
+            </svg>
+          </button>
+          <button id="redo-btn" class="icon-btn" type="button" data-i18n-title="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12.5 6 16 9.5 12.5 13"/><path d="M15.5 9.5H8a4 4 0 0 0 0 8h2.5"/>
+            </svg>
+          </button>
+        </div>
+
+        <button id="ai-director-btn" class="btn small ai-btn icon-label-btn" type="button">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m10 3 1.4 3.6L15 8l-3.6 1.4L10 13l-1.4-3.6L5 8l3.6-1.4L10 3z"/><path d="M15.5 13.5 16.2 15.3 18 16l-1.8.7-.7 1.8-.7-1.8L13 16l1.8-.7.7-1.8z"/>
+          </svg>
+          <span data-i18n="btnAiDirector">AI Director</span>
+        </button>
+
+        <div class="export-split">
+          <button id="export-html-btn" class="btn small primary" type="button" data-i18n="btnExportHtml">Export HTML</button>
+          <div class="menu-wrap">
+            <button id="export-more-btn" class="btn small icon-label-btn" type="button" aria-haspopup="true" aria-expanded="false">
+              <span data-i18n="btnMore">Export</span>
+              <svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m5.5 7.5 4.5 5 4.5-5"/>
+              </svg>
+            </button>
+            <div id="export-menu" class="menu menu-grid" hidden>
+              <div class="menu-col">
+                <div class="menu-heading" data-i18n="exportGroupDemo">Interactive &amp; Video</div>
+                <button type="button" data-export="mp4" data-i18n="menuMp4">MP4 (WebCodecs)</button>
+                <button type="button" data-export="gif" data-i18n="menuGif">Animated GIF</button>
+                <button type="button" data-export="html-embed" data-i18n="menuEmbedHtml">Embeddable card (HTML)</button>
+                <button type="button" data-export="batch" aria-haspopup="dialog" data-i18n="batchExport">Batch export ZIP</button>
+
+                <div class="menu-heading" data-i18n="exportGroupBlog">Blog &amp; Docs</div>
+                <button type="button" data-export="blog-md" data-i18n="menuBlogMd">Markdown Blog Bundle (.md + assets)</button>
+                <button type="button" data-export="blog-copy" data-i18n="menuBlogCopy">Copy Rich Blog Article (WeChat / Zhihu / Notion)</button>
+                <button type="button" data-export="blog-png" data-i18n="menuBlogPng">Vertical Long Guide (PNG)</button>
+
+                <div class="menu-heading" data-i18n="exportGroupProject">Project &amp; Snippets</div>
+                <button type="button" data-export="presets" aria-haspopup="dialog" data-i18n="brandPresets">Brand presets</button>
+                <button type="button" data-export="bundle" data-i18n="menuBundle">Transfer project (.clickdemo.json)</button>
+                <button type="button" data-export="json" data-i18n="menuJson">Session metadata (JSON)</button>
+                <button type="button" data-export="copy-embed" data-i18n="menuCopyEmbed">Copy &lt;iframe&gt; embed code</button>
+                <button type="button" data-export="copy-md" data-i18n="menuCopyMd">Copy README Markdown</button>
+              </div>
+
+              <div class="menu-col menu-col-opts">
+                <div class="menu-heading" data-i18n="exportGroupOptions">Export Settings</div>
+                <label class="menu-field">
+                  <span data-i18n="labelMotion">Motion</span>
+                  <select id="export-motion">
+                    <option value="smooth" data-i18n="motionSmooth">Smooth</option>
+                    <option value="spring" data-i18n="motionSpring">Spring</option>
+                    <option value="glide" data-i18n="motionGlide">Glide</option>
+                    <option value="snap" data-i18n="motionSnap">Snap</option>
+                    <option value="linear" data-i18n="motionLinear">Linear</option>
+                  </select>
+                </label>
+                <label class="menu-field">
+                  <span data-i18n="labelQuality">Media quality</span>
+                  <select id="export-preset">
+                    <option value="compact" data-i18n="presetCompact">Compact</option>
+                    <option value="balanced" selected data-i18n="presetBalanced">Balanced</option>
+                    <option value="high" data-i18n="presetHigh">High</option>
+                  </select>
+                </label>
+                <label class="menu-field">
+                  <span data-i18n="labelStage">Stage</span>
+                  <select id="export-stage-style">
+                    <option value="framed" selected data-i18n="stageFramed">Framed backdrop</option>
+                    <option value="bleed" data-i18n="stageBleed">Full bleed</option>
+                  </select>
+                </label>
+                <label class="menu-field">
+                  <span data-i18n="labelTheme">Theme</span>
+                  <select id="export-theme">
+                    <option value="auto" data-i18n="themeAuto">Auto</option>
+                    <option value="dark" data-i18n="themeDark">Dark</option>
+                    <option value="light" data-i18n="themeLight">Light</option>
+                  </select>
+                </label>
+                <label class="menu-check"><input id="export-autoplay" type="checkbox" /> <span data-i18n="checkAutoplay">Autoplay</span></label>
+                <label class="menu-check"><input id="export-labels" type="checkbox" checked /> <span data-i18n="checkLabels">Show captions</span></label>
+                <label class="menu-check"><input id="export-verify" type="checkbox" checked /> <span data-i18n="checkVerify">Verify pixel redaction</span></label>
+                <label class="menu-check"><input id="export-hide-footer" type="checkbox" /> <span data-i18n="checkHideFooter">Hide footer (no watermark)</span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="util-group">
+        <button id="import-btn" class="btn small" type="button" data-i18n="btnImportJson">Import project</button>
+        <input id="import-input" type="file" accept="application/json,.json" hidden />
+        <button id="desktop-settings-btn" class="icon-btn" type="button" hidden data-i18n-title="btnDesktopSettings" data-i18n-aria="btnDesktopSettings" title="Workspace">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="2.6"/><path d="M10 3v2m0 10v2M3 10h2m10 0h2M5 5l1.4 1.4m7.2 7.2L15 15M15 5l-1.4 1.4m-7.2 7.2L5 15"/>
+          </svg>
+        </button>
+        <button id="theme-btn" class="btn small icon-label-btn" type="button" data-i18n-title="themeToggleTitle" title="Switch theme">Auto</button>
+        <button id="lang-btn" class="btn small" type="button" data-i18n="langToggle" data-i18n-title="langToggleTitle">中文</button>
+      </div>
     </div>
   </header>
 
-  <div id="welcome" class="welcome" hidden>
-    <div class="welcome-inner">
-      <div id="welcome-extension">
-        <h2 data-i18n="welcomeTitle">Record your first demo</h2>
-        <ol>
-          <li data-i18n="welcomeStep1">Open the site you want to explain in a normal tab.</li>
-          <li data-i18n-html="welcomeStep2">Click the ClickVideo toolbar icon → <em>Start recording</em> (or press <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd>).</li>
-          <li data-i18n-html="welcomeStep3">Click through the flow, then press <em>Stop</em>.</li>
-          <li data-i18n="welcomeStep4">Come back here to blur anything private and export.</li>
-        </ol>
-      </div>
-      <div id="welcome-desktop" class="welcome-desktop" hidden>
-        <h2 data-i18n="welcomeDesktopTitle">Record a desktop tutorial</h2>
-        <p class="welcome-sub" data-i18n="welcomeDesktopSub">Pick any Windows app, screen region, or full display. Clicks, shortcuts, and Enter keys are captured automatically.</p>
-        <div class="welcome-modes">
-          <button class="mode-card" type="button" data-record-mode="window">
-            <span class="mode-icon" aria-hidden="true">🪟</span>
-            <strong data-i18n="modeWindowTitle">Lock App Window</strong>
-            <span data-i18n="modeWindowDesc">Hover any app window and click to lock — follows window moves and captures popups.</span>
-          </button>
-          <button class="mode-card" type="button" data-record-mode="region">
-            <span class="mode-icon" aria-hidden="true">✂️</span>
-            <strong data-i18n="modeRegionTitle">Select Screen Region</strong>
-            <span data-i18n="modeRegionDesc">Drag any rectangle on screen to record focused tutorials or multi-app areas.</span>
-          </button>
-          <button class="mode-card" type="button" data-record-mode="display">
-            <span class="mode-icon" aria-hidden="true">🖥️</span>
-            <strong data-i18n="modeDisplayTitle">Full Display / Multi-App</strong>
-            <span data-i18n="modeDisplayDesc">Record an entire monitor to capture seamless cross-app workflows.</span>
-          </button>
-        </div>
-        <p class="muted welcome-shortcut" data-i18n-html="welcomeDesktopShortcut">Or press <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd> anytime from any app to start or stop.</p>
-      </div>
-      <p class="muted" data-i18n="welcomeNote">Nothing is uploaded. Sessions live in this browser's IndexedDB only.</p>
-      <div class="welcome-actions">
-        <button id="load-sample-btn" class="btn primary" type="button" data-i18n="btnLoadSample">Load interactive sample</button>
-      </div>
-    </div>
-  </div>
-
   <main class="workspace">
-    <aside class="sidebar">
+    <aside id="sidebar" class="sidebar">
       <div class="sidebar-head">
         <h2 data-i18n="sidebarDemos">Demos</h2>
-        <button id="refresh-btn" class="icon-btn" type="button" data-i18n-title="refreshList" data-i18n-aria="refreshList" title="Refresh list" aria-label="Refresh list">⟳</button>
+        <div class="sidebar-head-tools">
+          <button id="refresh-btn" class="icon-btn" type="button" data-i18n-title="refreshList" data-i18n-aria="refreshList" title="Refresh list" aria-label="Refresh list">
+            <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 10a6 6 0 1 1-1.8-4.3"/><path d="M16 4v3.8h-3.8"/>
+            </svg>
+          </button>
+          <button id="drawer-close-btn" class="icon-btn" type="button" title="Collapse" aria-label="Collapse">
+            <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12.5 5 7.5 10l5 5"/>
+            </svg>
+          </button>
+        </div>
       </div>
       <ul id="session-list" class="session-list"></ul>
       <p id="empty-state" class="empty" hidden data-i18n="emptyDemos">No demos yet.</p>
+      <div class="sidebar-foot">
+        <span id="storage-pill" class="pill"></span>
+      </div>
     </aside>
 
-    <section class="editor" id="editor" hidden>
-      <div class="editor-head">
-        <div class="title-block">
-          <input id="demo-title" class="title-input" type="text" maxlength="120" aria-label="Demo title" />
-          <div class="meta">
-            <span id="demo-meta" class="muted"></span>
-            <span id="save-status" class="save-pill" hidden></span>
+    <div class="main-surface">
+      <div id="welcome" class="welcome" hidden>
+        <div class="welcome-inner">
+          <div id="welcome-extension">
+            <h2 data-i18n="welcomeTitle">Record your first demo</h2>
+            <ol>
+              <li data-i18n="welcomeStep1">Open the site you want to explain in a normal tab.</li>
+              <li data-i18n-html="welcomeStep2">Click the ClickVideo toolbar icon → <em>Start recording</em> (or press <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd>).</li>
+              <li data-i18n-html="welcomeStep3">Click through the flow, then press <em>Stop</em>.</li>
+              <li data-i18n="welcomeStep4">Come back here to blur anything private and export.</li>
+            </ol>
           </div>
-        </div>
-        <div class="editor-actions">
-          <div id="view-switcher" class="view-switcher" role="tablist" aria-label="Editor view">
-            <button type="button" class="view-tab is-active" data-view-mode="demo" role="tab" aria-selected="true" data-i18n="viewDemo">🎬 Demo</button>
-            <button type="button" class="view-tab" data-view-mode="blog" role="tab" aria-selected="false" data-i18n="viewBlog">📝 Blog Article</button>
-          </div>
-          <button id="undo-btn" class="icon-btn" type="button" data-i18n-title="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
-          <button id="redo-btn" class="icon-btn" type="button" data-i18n-title="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>↷</button>
-          <button id="ai-director-btn" class="btn ai-btn" type="button" data-i18n="btnAiDirector">✨ AI Director</button>
-          <button id="project-history-btn" class="btn" type="button" aria-haspopup="dialog" data-i18n="projectHistory">Versions</button>
-          <button id="project-append-btn" class="btn" type="button" aria-haspopup="dialog" data-i18n="projectAppend">Append recording</button>
-          <button id="delete-btn" class="btn danger-ghost" type="button" data-i18n="btnDelete">Delete</button>
-          <button id="export-html-btn" class="btn primary" type="button" data-i18n="btnExportHtml">Export HTML</button>
-          <div class="menu-wrap">
-            <button id="export-more-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="btnMore">More ▾</button>
-            <div id="export-menu" class="menu" hidden>
-              <button type="button" data-export="batch" aria-haspopup="dialog" data-i18n="batchExport">Batch export ZIP</button>
-              <button type="button" data-export="presets" aria-haspopup="dialog" data-i18n="brandPresets">Brand presets</button>
-              <hr />
-              <button type="button" data-export="blog-md" data-i18n="menuBlogMd">Markdown Blog Bundle (.md + assets)</button>
-              <button type="button" data-export="blog-copy" data-i18n="menuBlogCopy">Copy Rich Blog Article (WeChat / Zhihu / Notion)</button>
-              <button type="button" data-export="blog-png" data-i18n="menuBlogPng">Vertical Long Guide (PNG)</button>
-              <hr />
-              <button type="button" data-export="html-embed" data-i18n="menuEmbedHtml">Embeddable card (HTML)</button>
-              <button type="button" data-export="gif" data-i18n="menuGif">Animated GIF</button>
-              <button type="button" data-export="mp4" data-i18n="menuMp4">MP4 (WebCodecs)</button>
-              <button type="button" data-export="bundle" data-i18n="menuBundle">Transfer project (.clickdemo.json)</button>
-              <button type="button" data-export="json" data-i18n="menuJson">Session metadata (JSON)</button>
-              <hr />
-              <button type="button" data-export="copy-embed" data-i18n="menuCopyEmbed">Copy &lt;iframe&gt; embed code</button>
-              <button type="button" data-export="copy-md" data-i18n="menuCopyMd">Copy README Markdown</button>
-              <hr />
-              <label class="menu-field">
-                <span data-i18n="labelMotion">Motion</span>
-                <select id="export-motion">
-                  <option value="smooth" data-i18n="motionSmooth">Smooth</option>
-                  <option value="spring" data-i18n="motionSpring">Spring</option>
-                  <option value="glide" data-i18n="motionGlide">Glide</option>
-                  <option value="snap" data-i18n="motionSnap">Snap</option>
-                  <option value="linear" data-i18n="motionLinear">Linear</option>
-                </select>
-              </label>
-              <label class="menu-field">
-                <span data-i18n="labelQuality">Media quality</span>
-                <select id="export-preset">
-                  <option value="compact" data-i18n="presetCompact">Compact</option>
-                  <option value="balanced" selected data-i18n="presetBalanced">Balanced</option>
-                  <option value="high" data-i18n="presetHigh">High</option>
-                </select>
-              </label>
-              <label class="menu-field">
-                <span data-i18n="labelStage">Stage</span>
-                <select id="export-stage-style">
-                  <option value="framed" selected data-i18n="stageFramed">Framed backdrop</option>
-                  <option value="bleed" data-i18n="stageBleed">Full bleed</option>
-                </select>
-              </label>
-              <label class="menu-field">
-                <span data-i18n="labelTheme">Theme</span>
-                <select id="export-theme">
-                  <option value="auto" data-i18n="themeAuto">Auto</option>
-                  <option value="dark" data-i18n="themeDark">Dark</option>
-                  <option value="light" data-i18n="themeLight">Light</option>
-                </select>
-              </label>
-              <label class="menu-check"><input id="export-autoplay" type="checkbox" /> <span data-i18n="checkAutoplay">Autoplay</span></label>
-              <label class="menu-check"><input id="export-labels" type="checkbox" checked /> <span data-i18n="checkLabels">Show captions</span></label>
-              <label class="menu-check"><input id="export-verify" type="checkbox" checked /> <span data-i18n="checkVerify">Verify pixel redaction</span></label>
-              <label class="menu-check"><input id="export-hide-footer" type="checkbox" /> <span data-i18n="checkHideFooter">Hide footer (no watermark)</span></label>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="stage-wrap">
-        <div id="stage-shell" class="stage-shell is-framed">
-        <div id="stage-window" class="stage-window">
-        <div id="stage-chrome" class="stage-chrome">
-          <span class="stage-dots"><i></i><i></i><i></i></span>
-          <span id="stage-win-title" class="stage-win-title"></span>
-        </div>
-        <div id="stage" class="stage">
-          <canvas id="stage-canvas" class="stage-frame"></canvas>
-          <div id="stage-empty" class="stage-empty" hidden data-i18n="stageEmpty">No frame for this step.</div>
-          <div id="target-glow" class="target-glow"></div>
-          <div id="stage-ripple" class="stage-ripple"></div>
-          <div id="stage-ripple-outer" class="stage-ripple-outer"></div>
-          <div id="stage-callout" class="stage-callout">
-            <div class="stage-callout-head">
-              <span id="stage-callout-badge" class="stage-callout-badge">1</span>
-              <span id="stage-callout-title" class="stage-callout-title"></span>
-            </div>
-            <div id="stage-callout-body" class="stage-callout-body"></div>
-          </div>
-          <svg id="stage-cursor" class="stage-cursor" data-shape="classic" data-gesture="arrow" viewBox="0 0 30 30" aria-hidden="true">
-            <circle class="cur-shape cur-ring" cx="4" cy="4" r="10" fill="none" stroke="var(--cur-click, #38bdf8)" stroke-width="2" opacity="0.85"/>
-            <g class="cur-shape cur-dot">
-              <circle class="cur-dot-fill" cx="15" cy="15" r="8.5" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.4"/>
-            </g>
-            <path class="cur-shape cur-arrow" d="M2 2 L2 23.5 L7.6 18.6 L11.8 27.2 L15.4 25.5 L11.2 16.9 L18.8 16.2 Z" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
-            <path class="cur-shape cur-hover-hand" d="M9 2 L12.6 3 L13.4 11.4 L17 10.4 L20.6 11.8 L23.6 13.8 L24 21.2 L20.2 27.4 L12 27.4 L7 20.8 L4.4 16 L7 13.8 L9.2 16 L8.8 3.6 Z" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
-            <g class="cur-shape cur-click-hand">
-              <circle cx="9.5" cy="3.5" r="4.5" fill="var(--cur-click, #0284c7)" opacity="0.4"/>
-              <path d="M9 3.5 L12.8 4.2 L13.8 9.8 L17.6 9.2 L21.4 11 L23.2 14 L22.2 21.4 L18.6 25.6 L10.8 25.6 L6.2 19.6 L4.6 14.8 L7.4 12.8 L9 14.4 L8.4 5 Z" fill="var(--cur-click, #0284c7)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-            </g>
-            <g class="cur-shape cur-hover-text" stroke-linecap="round">
-              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-stroke, #ffffff)" stroke-width="4.6"/>
-              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-fill, #0f172a)" stroke-width="2.1"/>
-            </g>
-            <g class="cur-shape cur-click-text" stroke-linecap="round">
-              <circle cx="15" cy="15" r="6" fill="var(--cur-click, #0284c7)" opacity="0.32"/>
-              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-stroke, #ffffff)" stroke-width="4.8"/>
-              <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-click, #0284c7)" stroke-width="2.3"/>
-            </g>
-          </svg>
-          <div id="region-layer" class="region-layer"></div>
-          <svg id="ann-preview-svg" class="ann-preview-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" hidden aria-hidden="true"></svg>
-          <div id="draw-preview" class="draw-preview" hidden></div>
-          <div id="draw-hint" class="draw-hint" hidden></div>
-          <div id="caption" class="caption" data-pos="bottom-center"><span class="caption-badge">1</span><span id="caption-text"></span></div>
-        </div>
-        </div>
-        </div>
-
-        <div class="transport">
-          <button id="play-btn" class="btn" type="button" data-i18n="btnPlay">Play</button>
-          <button id="prev-btn" class="icon-btn" type="button" data-i18n-aria="btnPrev" aria-label="Previous step">◀</button>
-          <span id="step-counter" class="counter">0 / 0</span>
-          <button id="next-btn" class="icon-btn" type="button" data-i18n-aria="btnNext" aria-label="Next step">▶</button>
-          <div id="scrub" class="scrub" data-i18n-title="playerScrubTitle" title="Click to jump to a step"><div id="scrub-fill" class="scrub-fill"></div></div>
-          <span id="duration" class="muted"></span>
-          <div class="stage-tools" role="group" aria-label="Stage tool">
-            <button class="btn tiny tool-btn is-active" type="button" data-tool="select" title="Inspect (V)" data-i18n="toolSelect">Select</button>
-            <button class="btn tiny tool-btn" type="button" data-tool="hotspot" title="Click stage to reposition click target (T)" data-i18n="toolHotspot">Target</button>
-            <button class="btn tiny tool-btn" type="button" data-tool="redact" title="Drag to redact private pixels (B)" data-i18n="toolRedact">Redact</button>
-            <span class="tools-sep" aria-hidden="true"></span>
-            <button class="btn tiny tool-btn" type="button" data-tool="ann-rect" title="Draw box (R)" data-i18n="toolAnnRect">Box</button>
-            <button class="btn tiny tool-btn" type="button" data-tool="ann-arrow" title="Draw arrow (A)" data-i18n="toolAnnArrow">Arrow</button>
-            <button class="btn tiny tool-btn" type="button" data-tool="ann-badge" title="Place number badge (N)" data-i18n="toolAnnBadge">Badge</button>
-            <button class="btn tiny tool-btn" type="button" data-tool="ann-highlight" title="Highlight area (H)" data-i18n="toolAnnHighlight">Highlight</button>
-            <button class="btn tiny tool-btn" type="button" data-tool="ann-text" title="Place text label (X)" data-i18n="toolAnnText">Text</button>
-            <div id="ann-colors" class="ann-colors" role="group" aria-label="Annotation color">
-              <button type="button" class="ann-color-btn is-active" data-ann-color="#ef4444" style="background:#ef4444" aria-label="Red"></button>
-              <button type="button" class="ann-color-btn" data-ann-color="#f59e0b" style="background:#f59e0b" aria-label="Amber"></button>
-              <button type="button" class="ann-color-btn" data-ann-color="#22c55e" style="background:#22c55e" aria-label="Green"></button>
-              <button type="button" class="ann-color-btn" data-ann-color="#38bdf8" style="background:#38bdf8" aria-label="Sky"></button>
-              <button type="button" class="ann-color-btn" data-ann-color="#a855f7" style="background:#a855f7" aria-label="Violet"></button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="panels">
-        <div class="panel">
-          <div class="panel-head">
-            <h3 data-i18n="panelSteps">Steps</h3>
-            <div class="panel-tools">
-              <button id="add-blur-btn" class="btn tiny" type="button" data-i18n="btnAddBlur">+ Blur region</button>
-              <button id="zoom-in-btn" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-              <button id="zoom-out-btn" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-            </div>
-          </div>
-          <ol id="timeline" class="timeline"></ol>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <h3 data-i18n="panelDetails">Step details</h3>
-          </div>
-          <div id="inspector" class="inspector">
-            <button id="confirm-redaction-btn" type="button" class="btn" hidden data-i18n="btnConfirmRedaction">Confirm frame reviewed</button>
-            <label class="field">
-              <span data-i18n="fieldCaption">Caption</span>
-              <input id="step-label" type="text" maxlength="240" />
-            </label>
-            <label class="field">
-              <span data-i18n="fieldNote">Note (optional)</span>
-              <textarea id="step-note" rows="2" maxlength="600"></textarea>
-            </label>
-            <div class="field-row">
-              <div class="field">
-                <span class="zoom-head">
-                  <label class="zoom-toggle"><input id="step-zoom-enabled" type="checkbox" checked /> <span data-i18n="fieldFocusZoom">Focus zoom</span></label>
-                  <strong id="step-scale-val" class="val-pill">1.55×</strong>
-                  <span id="step-transition-pill" class="transition-pill"></span>
+          <div id="welcome-desktop" class="welcome-desktop" hidden>
+            <h2 data-i18n="welcomeDesktopTitle">Record a desktop tutorial</h2>
+            <p class="welcome-sub" data-i18n="welcomeDesktopSub">Pick any Windows app, screen region, or full display. Clicks, shortcuts, and Enter keys are captured automatically.</p>
+            <div class="welcome-modes">
+              <button class="mode-card" type="button" data-record-mode="window">
+                <span class="mode-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 8.5h18"/>
+                  </svg>
                 </span>
-                <div class="range-row">
-                  <input id="step-scale" type="range" min="1" max="2.6" step="0.05" />
-                  <button id="auto-zoom-btn" class="btn tiny" type="button" data-i18n="btnAutoZoom">Auto</button>
-                </div>
-              </div>
-              <label class="field">
-                <span data-i18n="fieldTiming">Action / Hold (ms)</span>
-                <div class="dual-num">
-                  <input id="step-duration" type="number" min="200" max="6000" step="50" />
-                  <input id="step-hold" type="number" min="400" max="12000" step="100" placeholder="1400" />
-                </div>
-              </label>
+                <strong data-i18n="modeWindowTitle">Lock App Window</strong>
+                <span data-i18n="modeWindowDesc">Hover any app window and click to lock — follows window moves and captures popups.</span>
+              </button>
+              <button class="mode-card" type="button" data-record-mode="region">
+                <span class="mode-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/><rect x="8" y="8" width="8" height="8" rx="1"/>
+                  </svg>
+                </span>
+                <strong data-i18n="modeRegionTitle">Select Screen Region</strong>
+                <span data-i18n="modeRegionDesc">Drag any rectangle on screen to record focused tutorials or multi-app areas.</span>
+              </button>
+              <button class="mode-card" type="button" data-record-mode="display">
+                <span class="mode-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8.5 20h7M12 17v3"/>
+                  </svg>
+                </span>
+                <strong data-i18n="modeDisplayTitle">Full Display / Multi-App</strong>
+                <span data-i18n="modeDisplayDesc">Record an entire monitor to capture seamless cross-app workflows.</span>
+              </button>
             </div>
-            <div class="field-row">
-              <button id="regen-btn" class="btn small" type="button" data-i18n="btnReplaceFrame">Replace frame…</button>
-              <input id="frame-upload-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-              <button id="duplicate-step-btn" class="btn small" type="button" data-i18n="btnDuplicateStep">Duplicate step</button>
-            </div>
-            <div class="regions">
-              <div class="regions-head">
-                <h4><span data-i18n="headingRegions">Redaction regions</span> <span id="region-count" class="muted"></span></h4>
-                <button id="reset-redaction-btn" class="btn tiny" type="button" data-i18n="btnClearManual">Clear manual</button>
-              </div>
-              <div class="region-actions">
-                <button class="btn tiny" type="button" data-add-region="pixelate" data-i18n="btnPixelate">+ Pixelate</button>
-                <button class="btn tiny" type="button" data-add-region="blur" data-i18n="btnBlur">+ Blur</button>
-                <button class="btn tiny" type="button" data-add-region="solid" data-i18n="btnSolid">+ Solid</button>
-              </div>
-              <ul id="region-list" class="region-list"></ul>
-            </div>
-            <div class="regions">
-              <div class="regions-head">
-                <h4><span data-i18n="headingAnnotations">Annotations</span> <span id="ann-count" class="muted"></span></h4>
-                <button id="clear-ann-btn" class="btn tiny" type="button" data-i18n="btnClearAll" disabled>Clear all</button>
-              </div>
-              <ul id="ann-list" class="region-list"></ul>
-            </div>
+            <p class="muted welcome-shortcut" data-i18n-html="welcomeDesktopShortcut">Or press <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd> anytime from any app to start or stop.</p>
+          </div>
+          <p class="muted" data-i18n="welcomeNote">Nothing is uploaded. Sessions live in this browser's IndexedDB only.</p>
+          <div class="welcome-actions">
+            <button id="load-sample-btn" class="btn primary" type="button" data-i18n="btnLoadSample">Load interactive sample</button>
           </div>
         </div>
       </div>
 
-      <div id="blog-view" class="blog-view" hidden></div>
-    </section>
+      <section class="editor" id="editor" hidden>
+        <div class="demo-workspace" id="demo-workspace">
+          <div class="stage-column">
+            <div class="stage-canvas-area">
+              <div class="stage-wrap">
+                <div id="stage-shell" class="stage-shell is-framed">
+                  <div id="stage-window" class="stage-window">
+                    <div id="stage-chrome" class="stage-chrome">
+                      <span class="stage-dots"><i></i><i></i><i></i></span>
+                      <span id="stage-win-title" class="stage-win-title"></span>
+                    </div>
+                    <div id="stage" class="stage">
+                      <canvas id="stage-canvas" class="stage-frame"></canvas>
+                      <div id="stage-empty" class="stage-empty" hidden data-i18n="stageEmpty">No frame for this step.</div>
+                      <div id="stage-spotlight" class="stage-spotlight" aria-hidden="true"></div>
+                      <div id="target-glow" class="target-glow" data-hl-style="halo">
+                        <i class="hl-corner" data-c="tl" aria-hidden="true"></i>
+                        <i class="hl-corner" data-c="tr" aria-hidden="true"></i>
+                        <i class="hl-corner" data-c="br" aria-hidden="true"></i>
+                        <i class="hl-corner" data-c="bl" aria-hidden="true"></i>
+                      </div>
+                      <div id="target-editor" class="target-editor" hidden>
+                        <div class="target-editor-box" data-drag="box"></div>
+                        <button type="button" class="te-handle" data-resize="nw" aria-label="Resize top-left"></button>
+                        <button type="button" class="te-handle" data-resize="n" aria-label="Resize top"></button>
+                        <button type="button" class="te-handle" data-resize="ne" aria-label="Resize top-right"></button>
+                        <button type="button" class="te-handle" data-resize="e" aria-label="Resize right"></button>
+                        <button type="button" class="te-handle" data-resize="se" aria-label="Resize bottom-right"></button>
+                        <button type="button" class="te-handle" data-resize="s" aria-label="Resize bottom"></button>
+                        <button type="button" class="te-handle" data-resize="sw" aria-label="Resize bottom-left"></button>
+                        <button type="button" class="te-handle" data-resize="w" aria-label="Resize left"></button>
+                      </div>
+                      <button type="button" id="target-pin" class="target-pin" hidden aria-label="Drag click target point">
+                        <span></span>
+                      </button>
+                      <div id="stage-ripple" class="stage-ripple"></div>
+                      <div id="stage-ripple-outer" class="stage-ripple-outer"></div>
+                      <div id="stage-callout" class="stage-callout" data-caret="top">
+                        <span class="stage-callout-arrow" aria-hidden="true"></span>
+                        <div class="stage-callout-head">
+                          <span id="stage-callout-badge" class="stage-callout-badge">1</span>
+                          <span id="stage-callout-title" class="stage-callout-title"></span>
+                        </div>
+                        <div id="stage-callout-body" class="stage-callout-body"></div>
+                      </div>
+                      <svg id="stage-cursor" class="stage-cursor" data-shape="classic" data-gesture="arrow" viewBox="0 0 30 30" aria-hidden="true">
+                        <circle class="cur-shape cur-ring" cx="4" cy="4" r="10" fill="none" stroke="var(--cur-click, #3b82f6)" stroke-width="2" opacity="0.85"/>
+                        <g class="cur-shape cur-dot">
+                          <circle class="cur-dot-fill" cx="15" cy="15" r="8.5" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.4"/>
+                        </g>
+                        <path class="cur-shape cur-arrow" d="M2 2 L2 23.5 L7.6 18.6 L11.8 27.2 L15.4 25.5 L11.2 16.9 L18.8 16.2 Z" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
+                        <path class="cur-shape cur-hover-hand" d="M9 2 L12.6 3 L13.4 11.4 L17 10.4 L20.6 11.8 L23.6 13.8 L24 21.2 L20.2 27.4 L12 27.4 L7 20.8 L4.4 16 L7 13.8 L9.2 16 L8.8 3.6 Z" fill="var(--cur-fill, #0f172a)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
+                        <g class="cur-shape cur-click-hand">
+                          <circle cx="9.5" cy="3.5" r="4.5" fill="var(--cur-click, #0284c7)" opacity="0.4"/>
+                          <path d="M9 3.5 L12.8 4.2 L13.8 9.8 L17.6 9.2 L21.4 11 L23.2 14 L22.2 21.4 L18.6 25.6 L10.8 25.6 L6.2 19.6 L4.6 14.8 L7.4 12.8 L9 14.4 L8.4 5 Z" fill="var(--cur-click, #0284c7)" stroke="var(--cur-stroke, #ffffff)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+                        </g>
+                        <g class="cur-shape cur-hover-text" stroke-linecap="round">
+                          <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-stroke, #ffffff)" stroke-width="4.6"/>
+                          <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-fill, #0f172a)" stroke-width="2.1"/>
+                        </g>
+                        <g class="cur-shape cur-click-text" stroke-linecap="round">
+                          <circle cx="15" cy="15" r="6" fill="var(--cur-click, #0284c7)" opacity="0.32"/>
+                          <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-stroke, #ffffff)" stroke-width="4.8"/>
+                          <path d="M9.5 4.5 H20.5 M15 4.5 V25.5 M9.5 25.5 H20.5" fill="none" stroke="var(--cur-click, #0284c7)" stroke-width="2.3"/>
+                        </g>
+                      </svg>
+                      <div id="region-layer" class="region-layer"></div>
+                      <svg id="ann-preview-svg" class="ann-preview-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" hidden aria-hidden="true"></svg>
+                      <div id="ann-selection-layer" class="ann-selection-layer" hidden></div>
+                      <div id="ann-inline-editor" class="ann-inline-editor" hidden>
+                        <input id="ann-inline-input" type="text" maxlength="80" data-i18n-placeholder="annInlinePlaceholder" placeholder="Type annotation text, press Enter…" />
+                        <span class="ann-inline-hint" data-i18n="annInlineHint">Enter to save · Esc to cancel</span>
+                      </div>
+                      <div id="draw-preview" class="draw-preview" hidden></div>
+                      <div id="draw-hint" class="draw-hint" hidden></div>
+                      <div id="caption" class="caption" data-pos="bottom-center"><span class="caption-badge">1</span><span id="caption-text"></span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tool-dock-wrap">
+              <div class="stage-tools" role="group" aria-label="Stage tool">
+                <button class="btn tiny tool-btn is-active" type="button" data-tool="select" title="Select (V)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 3.5 15 10l-4.6 1.2-2.2 4.3-3.7-12z"/></svg>
+                  <span data-i18n="toolSelect">Select</span>
+                </button>
+                <button class="btn tiny tool-btn" type="button" data-tool="hotspot" title="Target &amp; Highlight Box (T)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2"/></svg>
+                  <span data-i18n="toolHotspot">Target</span>
+                </button>
+                <button class="btn tiny tool-btn" type="button" data-tool="redact" title="Drag to redact private pixels (B)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="11" rx="2"/><path d="M6.5 8h7M6.5 12h4.5"/></svg>
+                  <span data-i18n="toolRedact">Redact</span>
+                </button>
+                <span class="tools-sep" aria-hidden="true"></span>
+                <button class="btn tiny tool-btn" type="button" data-tool="ann-rect" title="Draw box (R)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="12" height="10" rx="2"/></svg>
+                  <span data-i18n="toolAnnRect">Box</span>
+                </button>
+                <button class="btn tiny tool-btn" type="button" data-tool="ann-arrow" title="Draw arrow (A)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 15 15 5M9 5h6v6"/></svg>
+                  <span data-i18n="toolAnnArrow">Arrow</span>
+                </button>
+                <button class="btn tiny tool-btn" type="button" data-tool="ann-badge" title="Place number badge (N)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.2"/><path d="M9.8 7.4v5.2"/></svg>
+                  <span data-i18n="toolAnnBadge">Badge</span>
+                </button>
+                <button class="btn tiny tool-btn" type="button" data-tool="ann-highlight" title="Highlight area (H)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12.5 4.2 3.3 3.3-7.6 7.6-3.8.5.5-3.8 7.6-7.6z"/></svg>
+                  <span data-i18n="toolAnnHighlight">Highlight</span>
+                </button>
+                <button class="btn tiny tool-btn" type="button" data-tool="ann-text" title="Place text label (X)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5.5h10M10 5.5v9.5"/></svg>
+                  <span data-i18n="toolAnnText">Text</span>
+                </button>
+                <div id="ann-colors" class="ann-colors" role="group" aria-label="Annotation color">
+                  <button type="button" class="ann-color-btn is-active" data-ann-color="#ef4444" style="background:#ef4444" aria-label="Red"></button>
+                  <button type="button" class="ann-color-btn" data-ann-color="#f59e0b" style="background:#f59e0b" aria-label="Amber"></button>
+                  <button type="button" class="ann-color-btn" data-ann-color="#22c55e" style="background:#22c55e" aria-label="Green"></button>
+                  <button type="button" class="ann-color-btn" data-ann-color="#3b82f6" style="background:#3b82f6" aria-label="Blue"></button>
+                  <button type="button" class="ann-color-btn" data-ann-color="#a855f7" style="background:#a855f7" aria-label="Violet"></button>
+                </div>
+                <span class="tools-sep" aria-hidden="true"></span>
+                <button id="clean-preview-btn" class="btn tiny tool-btn" type="button" aria-pressed="false" data-i18n-title="cleanPreviewTitle" title="Toggle clean preview (P)">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10s2.8-4.8 7.5-4.8S17.5 10 17.5 10s-2.8 4.8-7.5 4.8S2.5 10 2.5 10z"/><circle cx="10" cy="10" r="2.2"/></svg>
+                  <span data-i18n="btnCleanPreview">Clean preview</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="timeline-dock">
+              <div class="transport">
+                <button id="play-btn" class="btn small primary icon-label-btn" type="button" data-i18n="btnPlay">Play</button>
+                <button id="prev-btn" class="icon-btn" type="button" data-i18n-aria="btnPrev" aria-label="Previous step">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>
+                </button>
+                <span id="step-counter" class="counter">0 / 0</span>
+                <button id="next-btn" class="icon-btn" type="button" data-i18n-aria="btnNext" aria-label="Next step">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4.5 13 10l-5.5 5.5"/></svg>
+                </button>
+                <div id="scrub" class="scrub" data-i18n-title="playerScrubTitle" title="Click to jump to a step"><div id="scrub-fill" class="scrub-fill"></div></div>
+                <span id="duration" class="muted"></span>
+                <div class="transport-quick">
+                  <button id="add-blur-btn" class="btn tiny" type="button" data-i18n="btnAddBlur">+ Blur region</button>
+                  <button id="zoom-out-btn" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+                  <button id="zoom-in-btn" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                </div>
+              </div>
+              <ol id="timeline" class="timeline-filmstrip"></ol>
+            </div>
+          </div>
+
+          <aside class="inspector-rail">
+            <div class="insp-tabs" role="tablist" aria-label="Inspector sections">
+              <button type="button" class="insp-tab is-active" data-insp-tab="step" role="tab" aria-selected="true" data-i18n="tabStep">Step</button>
+              <button type="button" class="insp-tab" data-insp-tab="style" role="tab" aria-selected="false" data-i18n="tabStyle">Style</button>
+              <button type="button" class="insp-tab" data-insp-tab="annotate" role="tab" aria-selected="false" data-i18n="tabAnnotate">Annotate</button>
+            </div>
+
+            <div class="insp-body">
+              <div class="insp-pane" data-insp-pane="step">
+                <div id="inspector" class="inspector">
+                  <button id="confirm-redaction-btn" type="button" class="btn" hidden data-i18n="btnConfirmRedaction">Confirm frame reviewed</button>
+                  <label class="field">
+                    <span data-i18n="fieldCaption">Caption</span>
+                    <input id="step-label" type="text" maxlength="240" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="fieldNote">Note (optional)</span>
+                    <textarea id="step-note" rows="2" maxlength="600"></textarea>
+                  </label>
+
+                  <div class="insp-card">
+                    <div class="field">
+                      <span class="zoom-head">
+                        <label class="zoom-toggle"><input id="step-zoom-enabled" type="checkbox" checked /> <span data-i18n="fieldFocusZoom">Focus zoom</span></label>
+                        <strong id="step-scale-val" class="val-pill">1.55×</strong>
+                        <span id="step-transition-pill" class="transition-pill"></span>
+                      </span>
+                      <div class="range-row">
+                        <input id="step-scale" type="range" min="1" max="2.6" step="0.05" />
+                        <button id="auto-zoom-btn" class="btn tiny" type="button" data-i18n="btnAutoZoom">Auto</button>
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span data-i18n="fieldTiming">Action / Hold (ms)</span>
+                      <div class="dual-num">
+                        <input id="step-duration" type="number" min="200" max="6000" step="50" />
+                        <input id="step-hold" type="number" min="400" max="12000" step="100" placeholder="1400" />
+                      </div>
+                    </label>
+                  </div>
+
+                  <div class="insp-card">
+                    <h4 class="insp-card-title" data-i18n="headingTargetStep">Click Target &amp; Highlight</h4>
+                    <label class="menu-check"><input id="step-highlight-enabled" type="checkbox" checked /> <span data-i18n="checkStepHighlight">Show highlight box on this step</span></label>
+                    <label class="menu-check"><input id="step-spotlight-enabled" type="checkbox" checked /> <span data-i18n="checkStepSpotlight">Dim background on this step</span></label>
+                    <div class="field-row">
+                      <button id="reset-target-rect-btn" class="btn tiny" type="button" data-i18n="btnResetTargetRect">Fit box</button>
+                      <button id="clear-target-rect-btn" class="btn tiny" type="button" data-i18n="btnClearTargetRect">Clear box</button>
+                    </div>
+                  </div>
+
+                  <div class="field-row">
+                    <button id="regen-btn" class="btn small" type="button" data-i18n="btnReplaceFrame">Replace frame…</button>
+                    <input id="frame-upload-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+                    <button id="duplicate-step-btn" class="btn small" type="button" data-i18n="btnDuplicateStep">Duplicate step</button>
+                  </div>
+
+                  <div class="insp-project-bar">
+                    <button id="project-history-btn" class="btn tiny" type="button" aria-haspopup="dialog" data-i18n="projectHistory">Versions</button>
+                    <button id="project-append-btn" class="btn tiny" type="button" aria-haspopup="dialog" data-i18n="projectAppend">Append recording</button>
+                    <button id="delete-btn" class="btn tiny danger-ghost" type="button" data-i18n="btnDelete">Delete</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="insp-pane" data-insp-pane="style" hidden>
+                <div class="inspector">
+                  <div class="insp-card">
+                    <h4 class="insp-card-title" data-i18n="headingHighlight">Click Highlight &amp; Spotlight</h4>
+                    <div class="field">
+                      <span data-i18n="labelHighlightStyle">Highlight style</span>
+                      <div id="highlight-presets" class="preset-pills">
+                        <button type="button" class="btn tiny preset-pill" data-highlight-style="halo" data-i18n="hlHalo">Dual Halo</button>
+                        <button type="button" class="btn tiny preset-pill" data-highlight-style="brackets" data-i18n="hlBrackets">Corner Frame</button>
+                        <button type="button" class="btn tiny preset-pill" data-highlight-style="lift" data-i18n="hlLift">Soft Lift</button>
+                        <button type="button" class="btn tiny preset-pill" data-highlight-style="outline" data-i18n="hlOutline">Clean Outline</button>
+                        <button type="button" class="btn tiny preset-pill" data-highlight-style="none" data-i18n="hlNone">Ripple Only</button>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <span data-i18n="labelHighlightColor">Highlight color</span>
+                      <div class="hl-color-row">
+                        <input id="dir-hl-color" type="color" value="#3b82f6" />
+                        <div class="hl-swatches">
+                          <button type="button" class="ann-color-btn" data-hl-swatch="#3b82f6" style="background:#3b82f6" aria-label="Blue"></button>
+                          <button type="button" class="ann-color-btn" data-hl-swatch="#0ea5e9" style="background:#0ea5e9" aria-label="Sky"></button>
+                          <button type="button" class="ann-color-btn" data-hl-swatch="#8b5cf6" style="background:#8b5cf6" aria-label="Violet"></button>
+                          <button type="button" class="ann-color-btn" data-hl-swatch="#10b981" style="background:#10b981" aria-label="Emerald"></button>
+                          <button type="button" class="ann-color-btn" data-hl-swatch="#f59e0b" style="background:#f59e0b" aria-label="Amber"></button>
+                          <button type="button" class="ann-color-btn" data-hl-swatch="#f43f5e" style="background:#f43f5e" aria-label="Rose"></button>
+                        </div>
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span><span data-i18n="labelHighlightWidth">Stroke width</span> <strong id="dir-hl-width-val" class="val-pill">2.0px</strong></span>
+                      <input id="dir-hl-width" type="range" min="1" max="5" step="0.5" value="2" />
+                    </label>
+                    <div class="field-row">
+                      <label class="field">
+                        <span><span data-i18n="labelHighlightPad">Padding</span> <strong id="dir-hl-pad-val" class="val-pill">4px</strong></span>
+                        <input id="dir-hl-pad" type="range" min="0" max="14" step="1" value="4" />
+                      </label>
+                      <label class="field">
+                        <span><span data-i18n="labelHighlightRadius">Corner radius</span> <strong id="dir-hl-radius-val" class="val-pill">10px</strong></span>
+                        <input id="dir-hl-radius" type="range" min="0" max="22" step="1" value="10" />
+                      </label>
+                    </div>
+                    <label class="menu-check"><input id="dir-hl-pulse" type="checkbox" checked /> <span data-i18n="checkHighlightPulse">Pulse on click</span></label>
+                    <label class="menu-check"><input id="dir-spotlight" type="checkbox" checked /> <span data-i18n="aiSpotlight">Spotlight dim background</span></label>
+                    <label class="field">
+                      <span><span data-i18n="labelSpotlightDim">Spotlight dim</span> <strong id="dir-spot-dim-val" class="val-pill">30%</strong></span>
+                      <input id="dir-spot-dim" type="range" min="0" max="0.75" step="0.05" value="0.30" />
+                    </label>
+                  </div>
+
+                  <div class="insp-card">
+                    <h4 class="insp-card-title" data-i18n="tabStage">Backdrop &amp; Stage</h4>
+                    <div class="field">
+                      <span data-i18n="aiWallpaper">Wallpaper backdrop</span>
+                      <div id="wallpaper-swatches" class="swatches">
+                        <button type="button" class="swatch" data-backdrop="aurora" title="Aurora"></button>
+                        <button type="button" class="swatch" data-backdrop="midnight" title="Midnight"></button>
+                        <button type="button" class="swatch" data-backdrop="sunset" title="Sunset"></button>
+                        <button type="button" class="swatch" data-backdrop="ocean" title="Ocean"></button>
+                        <button type="button" class="swatch" data-backdrop="emerald" title="Emerald"></button>
+                        <button type="button" class="swatch" data-backdrop="pearl" title="Pearl"></button>
+                        <button type="button" class="swatch" data-backdrop="none" title="None">∅</button>
+                      </div>
+                    </div>
+                    <label class="menu-check"><input id="dir-window-chrome" type="checkbox" checked /> <span data-i18n="aiWindowChrome">macOS window frame</span></label>
+                    <div class="field-row">
+                      <label class="field">
+                        <span data-i18n="aiIntroTitle">Intro title card (optional)</span>
+                        <input id="dir-intro-title" type="text" maxlength="120" />
+                      </label>
+                      <label class="field">
+                        <span data-i18n="aiOutroTitle">Outro title card (optional)</span>
+                        <input id="dir-outro-title" type="text" maxlength="120" />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="insp-card">
+                    <h4 class="insp-card-title" data-i18n="tabCursorMotion">Cursor &amp; Motion</h4>
+                    <div class="field">
+                      <span data-i18n="labelCursorPreset">Cursor style</span>
+                      <div id="cursor-presets" class="preset-pills">
+                        <button type="button" class="btn tiny preset-pill" data-cursor-preset="macos-dark" data-i18n="curMacosDark">macOS Dark</button>
+                        <button type="button" class="btn tiny preset-pill" data-cursor-preset="macos-light" data-i18n="curMacosLight">macOS Light</button>
+                        <button type="button" class="btn tiny preset-pill" data-cursor-preset="neon-cyan" data-i18n="curNeonCyan">Neon Cyan</button>
+                        <button type="button" class="btn tiny preset-pill" data-cursor-preset="minimal-dot" data-i18n="curMinimalDot">Minimal Dot</button>
+                        <button type="button" class="btn tiny preset-pill" data-cursor-preset="ring-pointer" data-i18n="curRingPointer">Ring Pointer</button>
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span><span data-i18n="labelCursorSize">Cursor size</span> <strong id="dir-cur-size-val" class="val-pill">1.00×</strong></span>
+                      <input id="dir-cur-size" type="range" min="0.75" max="1.8" step="0.05" value="1" />
+                    </label>
+                    <div class="field">
+                      <span data-i18n="labelCursorColors">Fill / Stroke / Click color</span>
+                      <div class="color-row">
+                        <input id="dir-cur-fill" type="color" value="#0f172a" />
+                        <input id="dir-cur-stroke" type="color" value="#ffffff" />
+                        <input id="dir-cur-click" type="color" value="#3b82f6" />
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span data-i18n="labelRippleStyle">Click ripple</span>
+                      <select id="dir-cur-ripple">
+                        <option value="double" data-i18n="rippleDouble">Double ring</option>
+                        <option value="pulse" data-i18n="ripplePulse">Single pulse</option>
+                        <option value="none" data-i18n="rippleNone">None</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span data-i18n="labelMotionTemplate">Motion &amp; zoom template</span>
+                      <select id="dir-motion-preset">
+                        <option value="apple-keynote" data-i18n="motAppleKeynote">Apple Keynote · smooth &amp; refined</option>
+                        <option value="snappy-saas" data-i18n="motSnappySaas">Snappy SaaS · crisp &amp; springy</option>
+                        <option value="cinematic" data-i18n="motCinematic">Cinematic · slow lush glide</option>
+                        <option value="tutorial-calm" data-i18n="motTutorialCalm">Tutorial · calm long holds</option>
+                        <option value="punchy-social" data-i18n="motPunchySocial">Punchy Social · fast &amp; dynamic</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span><span data-i18n="labelPlaybackSpeed">Global speed</span> <strong id="dir-speed-val" class="val-pill">1.00×</strong></span>
+                      <input id="dir-speed" type="range" min="0.5" max="2.0" step="0.1" value="1" />
+                    </label>
+                  </div>
+
+                  <div class="insp-card">
+                    <h4 class="insp-card-title" data-i18n="tabCaptionCallout">Captions &amp; Callouts</h4>
+                    <label class="field">
+                      <span data-i18n="aiCalloutStyle">Callout style</span>
+                      <select id="dir-callout-style">
+                        <option value="floating" data-i18n="calloutFloating">Floating card</option>
+                        <option value="bar" data-i18n="calloutBar">Bottom bar</option>
+                        <option value="both" data-i18n="calloutBoth">Both</option>
+                        <option value="none" data-i18n="calloutNone">Hidden</option>
+                      </select>
+                    </label>
+                    <div class="field-row">
+                      <label class="field">
+                        <span data-i18n="labelCalloutPlace">Callout placement</span>
+                        <select id="dir-callout-placement">
+                          <option value="auto" data-i18n="placeAuto">Auto</option>
+                          <option value="top" data-i18n="placeTop">Above target</option>
+                          <option value="bottom" data-i18n="placeBottom">Below target</option>
+                          <option value="left" data-i18n="placeLeft">Left of target</option>
+                          <option value="right" data-i18n="placeRight">Right of target</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span data-i18n="labelCalloutTheme">Callout theme</span>
+                        <select id="dir-callout-theme">
+                          <option value="dark-glass" data-i18n="themeDarkGlass">Dark glass</option>
+                          <option value="light-frosted" data-i18n="themeLightFrosted">Light frosted</option>
+                          <option value="accent" data-i18n="themeAccent">Accent highlight</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label class="field">
+                      <span data-i18n="labelCaptionPos">Subtitle position</span>
+                      <select id="dir-cap-pos">
+                        <option value="bottom-center" data-i18n="posBottomCenter">Bottom center</option>
+                        <option value="top-center" data-i18n="posTopCenter">Top center</option>
+                        <option value="bottom-left" data-i18n="posBottomLeft">Bottom left</option>
+                        <option value="bottom-right" data-i18n="posBottomRight">Bottom right</option>
+                        <option value="top-left" data-i18n="posTopLeft">Top left</option>
+                        <option value="top-right" data-i18n="posTopRight">Top right</option>
+                        <option value="custom" data-i18n="posCustom">Custom (X / Y %)</option>
+                      </select>
+                    </label>
+                    <div id="dir-cap-custom-row" class="field-row" hidden>
+                      <label class="field"><span>X %</span><input id="dir-cap-x" type="number" min="5" max="95" value="50" /></label>
+                      <label class="field"><span>Y %</span><input id="dir-cap-y" type="number" min="5" max="95" value="88" /></label>
+                    </div>
+                    <div class="field-row">
+                      <label class="field">
+                        <span><span data-i18n="labelCaptionFont">Font size</span> <strong id="dir-cap-fs-val" class="val-pill">13px</strong></span>
+                        <input id="dir-cap-fs" type="range" min="12" max="28" step="1" value="13" />
+                      </label>
+                      <label class="field">
+                        <span>Weight</span>
+                        <select id="dir-cap-fw">
+                          <option value="400">400</option>
+                          <option value="500">500</option>
+                          <option value="600" selected>600</option>
+                          <option value="700">700</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="field">
+                      <span data-i18n="labelCaptionColors">Text / Background / Opacity</span>
+                      <div class="color-row">
+                        <input id="dir-cap-fg" type="color" value="#f1f5f9" />
+                        <input id="dir-cap-bg" type="color" value="#12141a" />
+                        <input id="dir-cap-opacity" type="range" min="0" max="1" step="0.05" value="0.86" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="insp-pane" data-insp-pane="annotate" hidden>
+                <div class="inspector">
+                  <div class="regions" style="border-top:0;padding-top:0">
+                    <div class="regions-head">
+                      <h4><span data-i18n="headingRegions">Redaction regions</span> <span id="region-count" class="muted"></span></h4>
+                      <button id="reset-redaction-btn" class="btn tiny" type="button" data-i18n="btnClearManual">Clear manual</button>
+                    </div>
+                    <div class="region-actions">
+                      <button class="btn tiny" type="button" data-add-region="pixelate" data-i18n="btnPixelate">+ Pixelate</button>
+                      <button class="btn tiny" type="button" data-add-region="blur" data-i18n="btnBlur">+ Blur</button>
+                      <button class="btn tiny" type="button" data-add-region="solid" data-i18n="btnSolid">+ Solid</button>
+                    </div>
+                    <ul id="region-list" class="region-list"></ul>
+                  </div>
+                  <div class="regions">
+                    <div class="regions-head">
+                      <h4><span data-i18n="headingAnnotations">Annotations</span> <span id="ann-count" class="muted"></span></h4>
+                      <button id="clear-ann-btn" class="btn tiny" type="button" data-i18n="btnClearAll" disabled>Clear all</button>
+                    </div>
+                    <ul id="ann-list" class="region-list"></ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <div id="blog-view" class="blog-view" hidden></div>
+      </section>
+    </div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -335,199 +707,30 @@
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <h2 id="ai-modal-title" data-i18n="aiModalTitle">✨ AI Director &amp; Visual Stage</h2>
-          <p class="muted" data-i18n="aiModalSub">Style the backdrop, spotlight &amp; callouts — or hand the compact script to any AI.</p>
+          <h2 id="ai-modal-title" data-i18n="aiModalTitle">AI Director &amp; MCP</h2>
+          <p class="muted" data-i18n="aiModalSub">Hand the compact script to any AI to polish promo copy, subtitles &amp; pacing — or connect via MCP.</p>
         </div>
         <button id="ai-close-x" class="icon-btn" type="button" aria-label="Close">✕</button>
       </div>
 
-      <div class="modal-tabs" role="tablist">
-        <button type="button" class="tab-btn is-active" data-dir-tab="stage" data-i18n="tabStage">Backdrop &amp; Stage</button>
-        <button type="button" class="tab-btn" data-dir-tab="cursor" data-i18n="tabCursorMotion">Cursor &amp; Motion</button>
-        <button type="button" class="tab-btn" data-dir-tab="caption" data-i18n="tabCaptionCallout">Captions &amp; Callouts</button>
-        <button type="button" class="tab-btn" data-dir-tab="ai" data-i18n="tabAiMcp">AI &amp; MCP</button>
-      </div>
-
-      <div class="modal-pane" data-dir-pane="stage">
+      <div class="modal-grid">
         <div class="modal-section">
-          <div class="field">
-            <span data-i18n="aiWallpaper">Wallpaper backdrop</span>
-            <div id="wallpaper-swatches" class="swatches">
-              <button type="button" class="swatch" data-backdrop="aurora" title="Aurora"></button>
-              <button type="button" class="swatch" data-backdrop="midnight" title="Midnight"></button>
-              <button type="button" class="swatch" data-backdrop="sunset" title="Sunset"></button>
-              <button type="button" class="swatch" data-backdrop="ocean" title="Ocean"></button>
-              <button type="button" class="swatch" data-backdrop="emerald" title="Emerald"></button>
-              <button type="button" class="swatch" data-backdrop="pearl" title="Pearl"></button>
-              <button type="button" class="swatch" data-backdrop="none" title="None">∅</button>
-            </div>
-          </div>
-          <div class="modal-checks">
-            <label class="menu-check"><input id="dir-window-chrome" type="checkbox" checked /> <span data-i18n="aiWindowChrome">macOS window frame</span></label>
-            <label class="menu-check"><input id="dir-spotlight" type="checkbox" checked /> <span data-i18n="aiSpotlight">Spotlight dim background</span></label>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span data-i18n="aiIntroTitle">Intro title card (optional)</span>
-              <input id="dir-intro-title" type="text" maxlength="120" />
-            </label>
-            <label class="field">
-              <span data-i18n="aiOutroTitle">Outro title card (optional)</span>
-              <input id="dir-outro-title" type="text" maxlength="120" />
-            </label>
-          </div>
+          <h3 data-i18n="aiSectionPrompt">AI Post-Production (Zero API Key)</h3>
+          <label class="field">
+            <span data-i18n="aiGoalLabel">Promo goal / tone (optional)</span>
+            <input id="ai-goal" type="text" maxlength="200" data-i18n-placeholder="aiGoalPlaceholder" />
+          </label>
+          <button id="ai-copy-btn" class="btn primary" type="button" data-i18n="aiCopyBtn">1. Copy script &amp; prompt for AI</button>
+          <label class="field">
+            <span data-i18n="aiPasteLabel">2. Paste AI JSON response</span>
+            <textarea id="ai-json-input" rows="5" data-i18n-placeholder="aiPastePlaceholder"></textarea>
+          </label>
+          <button id="ai-apply-btn" class="btn primary" type="button" data-i18n="aiApplyBtn">Apply AI Director Script</button>
         </div>
-      </div>
-
-      <div class="modal-pane" data-dir-pane="cursor" hidden>
-        <div class="modal-grid">
-          <div class="modal-section">
-            <div class="field">
-              <span data-i18n="labelCursorPreset">Cursor style</span>
-              <div id="cursor-presets" class="preset-pills">
-                <button type="button" class="btn tiny preset-pill" data-cursor-preset="macos-dark" data-i18n="curMacosDark">macOS Dark</button>
-                <button type="button" class="btn tiny preset-pill" data-cursor-preset="macos-light" data-i18n="curMacosLight">macOS Light</button>
-                <button type="button" class="btn tiny preset-pill" data-cursor-preset="neon-cyan" data-i18n="curNeonCyan">Neon Cyan</button>
-                <button type="button" class="btn tiny preset-pill" data-cursor-preset="minimal-dot" data-i18n="curMinimalDot">Minimal Dot</button>
-                <button type="button" class="btn tiny preset-pill" data-cursor-preset="ring-pointer" data-i18n="curRingPointer">Ring Pointer</button>
-              </div>
-            </div>
-            <label class="field">
-              <span><span data-i18n="labelCursorSize">Cursor size</span> <strong id="dir-cur-size-val" class="val-pill">1.00×</strong></span>
-              <input id="dir-cur-size" type="range" min="0.75" max="1.8" step="0.05" value="1" />
-            </label>
-            <div class="field">
-              <span data-i18n="labelCursorColors">Fill / Stroke / Click color</span>
-              <div class="color-row">
-                <input id="dir-cur-fill" type="color" value="#0f172a" />
-                <input id="dir-cur-stroke" type="color" value="#ffffff" />
-                <input id="dir-cur-click" type="color" value="#0284c7" />
-              </div>
-            </div>
-            <label class="field">
-              <span data-i18n="labelRippleStyle">Click ripple</span>
-              <select id="dir-cur-ripple">
-                <option value="double" data-i18n="rippleDouble">Double ring</option>
-                <option value="pulse" data-i18n="ripplePulse">Single pulse</option>
-                <option value="none" data-i18n="rippleNone">None</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="modal-section">
-            <label class="field">
-              <span data-i18n="labelMotionTemplate">Motion &amp; zoom template</span>
-              <select id="dir-motion-preset">
-                <option value="apple-keynote" data-i18n="motAppleKeynote">Apple Keynote · smooth &amp; refined</option>
-                <option value="snappy-saas" data-i18n="motSnappySaas">Snappy SaaS · crisp &amp; springy</option>
-                <option value="cinematic" data-i18n="motCinematic">Cinematic · slow lush glide</option>
-                <option value="tutorial-calm" data-i18n="motTutorialCalm">Tutorial · calm long holds</option>
-                <option value="punchy-social" data-i18n="motPunchySocial">Punchy Social · fast &amp; dynamic</option>
-              </select>
-            </label>
-            <label class="field">
-              <span><span data-i18n="labelPlaybackSpeed">Global speed</span> <strong id="dir-speed-val" class="val-pill">1.00×</strong></span>
-              <input id="dir-speed" type="range" min="0.5" max="2.0" step="0.1" value="1" />
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-pane" data-dir-pane="caption" hidden>
-        <div class="modal-grid">
-          <div class="modal-section">
-            <label class="field">
-              <span data-i18n="aiCalloutStyle">Callout style</span>
-              <select id="dir-callout-style">
-                <option value="floating" data-i18n="calloutFloating">Floating card</option>
-                <option value="bar" data-i18n="calloutBar">Bottom bar</option>
-                <option value="both" data-i18n="calloutBoth">Both</option>
-                <option value="none" data-i18n="calloutNone">Hidden</option>
-              </select>
-            </label>
-            <label class="field">
-              <span data-i18n="labelCalloutPlace">Callout placement</span>
-              <select id="dir-callout-placement">
-                <option value="auto" data-i18n="placeAuto">Auto</option>
-                <option value="top" data-i18n="placeTop">Above target</option>
-                <option value="bottom" data-i18n="placeBottom">Below target</option>
-                <option value="left" data-i18n="placeLeft">Left of target</option>
-                <option value="right" data-i18n="placeRight">Right of target</option>
-              </select>
-            </label>
-            <label class="field">
-              <span data-i18n="labelCalloutTheme">Callout theme</span>
-              <select id="dir-callout-theme">
-                <option value="dark-glass" data-i18n="themeDarkGlass">Dark glass</option>
-                <option value="light-frosted" data-i18n="themeLightFrosted">Light frosted</option>
-                <option value="accent" data-i18n="themeAccent">Accent highlight</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="modal-section">
-            <label class="field">
-              <span data-i18n="labelCaptionPos">Subtitle position</span>
-              <select id="dir-cap-pos">
-                <option value="bottom-center" data-i18n="posBottomCenter">Bottom center</option>
-                <option value="top-center" data-i18n="posTopCenter">Top center</option>
-                <option value="bottom-left" data-i18n="posBottomLeft">Bottom left</option>
-                <option value="bottom-right" data-i18n="posBottomRight">Bottom right</option>
-                <option value="top-left" data-i18n="posTopLeft">Top left</option>
-                <option value="top-right" data-i18n="posTopRight">Top right</option>
-                <option value="custom" data-i18n="posCustom">Custom (X / Y %)</option>
-              </select>
-            </label>
-            <div id="dir-cap-custom-row" class="field-row" hidden>
-              <label class="field"><span>X %</span><input id="dir-cap-x" type="number" min="5" max="95" value="50" /></label>
-              <label class="field"><span>Y %</span><input id="dir-cap-y" type="number" min="5" max="95" value="88" /></label>
-            </div>
-            <div class="field-row">
-              <label class="field">
-                <span><span data-i18n="labelCaptionFont">Font size</span> <strong id="dir-cap-fs-val" class="val-pill">13px</strong></span>
-                <input id="dir-cap-fs" type="range" min="12" max="28" step="1" value="13" />
-              </label>
-              <label class="field">
-                <span>Weight</span>
-                <select id="dir-cap-fw">
-                  <option value="400">400</option>
-                  <option value="500">500</option>
-                  <option value="600" selected>600</option>
-                  <option value="700">700</option>
-                </select>
-              </label>
-            </div>
-            <div class="field">
-              <span data-i18n="labelCaptionColors">Text / Background / Opacity</span>
-              <div class="color-row">
-                <input id="dir-cap-fg" type="color" value="#f1f5f9" />
-                <input id="dir-cap-bg" type="color" value="#020617" />
-                <input id="dir-cap-opacity" type="range" min="0" max="1" step="0.05" value="0.82" />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-pane" data-dir-pane="ai" hidden>
-        <div class="modal-grid">
-          <div class="modal-section">
-            <h3 data-i18n="aiSectionPrompt">AI Post-Production (Zero API Key)</h3>
-            <label class="field">
-              <span data-i18n="aiGoalLabel">Promo goal / tone (optional)</span>
-              <input id="ai-goal" type="text" maxlength="200" data-i18n-placeholder="aiGoalPlaceholder" />
-            </label>
-            <button id="ai-copy-btn" class="btn primary" type="button" data-i18n="aiCopyBtn">1. Copy script &amp; prompt for AI</button>
-            <label class="field">
-              <span data-i18n="aiPasteLabel">2. Paste AI JSON response</span>
-              <textarea id="ai-json-input" rows="5" data-i18n-placeholder="aiPastePlaceholder"></textarea>
-            </label>
-            <button id="ai-apply-btn" class="btn primary" type="button" data-i18n="aiApplyBtn">Apply AI Director Script</button>
-          </div>
-          <div class="modal-section">
-            <h3>MCP Server (Claude / Gemini / Cursor)</h3>
-            <p class="muted" style="margin:0;font-size:12px" data-i18n="mcpHint">Connect Claude / Gemini directly to local .clickdemo.json files via our zero-dependency MCP server:</p>
-            <pre id="mcp-snippet" class="mcp-code">{
+        <div class="modal-section">
+          <h3>MCP Server (Claude / Gemini / Cursor)</h3>
+          <p class="muted" style="margin:0;font-size:12px" data-i18n="mcpHint">Connect Claude / Gemini directly to local .clickdemo.json files via our zero-dependency MCP server:</p>
+          <pre id="mcp-snippet" class="mcp-code">{
   "mcpServers": {
     "clickdemo": {
       "command": "node",
@@ -535,8 +738,7 @@
     }
   }
 }</pre>
-            <button id="mcp-copy-btn" class="btn" type="button" data-i18n="mcpCopyBtn">Copy MCP config JSON</button>
-          </div>
+          <button id="mcp-copy-btn" class="btn" type="button" data-i18n="mcpCopyBtn">Copy MCP config JSON</button>
         </div>
       </div>
 
@@ -546,7 +748,7 @@
     </div>
   </div>
 
-  <div id="desktop-settings-modal" class="modal-backdrop" hidden>
+  <div id="desktop-settings-modal" class="modal-backdrop modal" hidden>
     <div class="modal-card modal-card-compact" role="dialog" aria-modal="true" aria-labelledby="desktop-settings-title">
       <div class="modal-head">
         <div>

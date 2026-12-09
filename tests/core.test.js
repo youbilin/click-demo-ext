@@ -68,9 +68,11 @@ import {
   buildAiDirectorPrompt,
   CURSOR_PRESETS,
   extractCompactScript,
+  HIGHLIGHT_STYLES,
   MOTION_PRESETS,
   normalizeDirector,
   resolveCursorStyle,
+  resolveHighlightStyle,
   resolveMotionPacing,
 } from '../packages/core/director.js';
 import {
@@ -2067,6 +2069,85 @@ test('interactive HTML and Canvas renderers preserve vector annotations and keys
   // Result overview steps stay full-frame.
   const full = computeSmartCropRect({ kind: 'result', nx: 0.5, ny: 0.5 }, 1920, 1080);
   assert.deepEqual(full, { sx: 0, sy: 0, sw: 1, sh: 1 });
+});
+
+test('highlight styles normalize, patch, render across Canvas/HTML, and survive presets', () => {
+  assert.deepEqual(HIGHLIGHT_STYLES, ['halo', 'brackets', 'lift', 'outline', 'none']);
+
+  const normalized = normalizeDirector({
+    highlight: { style: 'brackets', color: '#10b981', strokeWidth: 9, radius: -2, padding: 20, pulse: false },
+    spotlight: { enabled: true, dimOpacity: 0.25 },
+  });
+  const hl = resolveHighlightStyle(normalized);
+  assert.equal(hl.style, 'brackets');
+  assert.equal(hl.color, '#10b981');
+  assert.equal(hl.strokeWidth, 5);
+  assert.equal(hl.radius, 0);
+  assert.equal(hl.padding, 16);
+  assert.equal(hl.pulse, false);
+
+  const session = createSession({
+    title: 'Highlight Verification',
+    director: normalized,
+    steps: [
+      {
+        id: 'h1',
+        kind: 'submit',
+        x: 320,
+        y: 220,
+        rect: { left: 260, top: 200, width: 120, height: 42 },
+        label: 'Confirm action',
+        calloutTitle: 'Focus target',
+        calloutBody: 'Clear dual-contrast highlight.',
+      },
+    ],
+  });
+
+  const patched = applyDirectorPatch(session, JSON.stringify({
+    director: { highlight: { style: 'lift', color: '#8b5cf6', padding: 6 } },
+    steps: [{ id: 'h1', highlightEnabled: false }],
+  }));
+  assert.equal(patched.ok, true);
+  assert.equal(patched.session.director.highlight.style, 'lift');
+  assert.equal(patched.session.director.highlight.color, '#8b5cf6');
+  assert.equal(patched.session.steps[0].highlightEnabled, false);
+
+  for (const style of HIGHLIGHT_STYLES) {
+    const s = createSession({
+      ...session,
+      director: { ...normalized, highlight: { ...normalized.highlight, style } },
+    });
+    const tl = buildTimeline(s);
+    const noop = () => {};
+    const stubCtx = {
+      save: noop,
+      restore: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      quadraticCurveTo: noop,
+      arc: noop,
+      rect: noop,
+      fillRect: noop,
+      fill: noop,
+      stroke: noop,
+      clip: noop,
+      translate: noop,
+      scale: noop,
+      rotate: noop,
+      fillText: noop,
+      measureText: (txt) => ({ width: String(txt).length * 7 }),
+    };
+    const tImpact = Math.round(tl.scenes[0].durationMs * 0.85);
+    drawTimelineFrame(stubCtx, tl, {}, tImpact, 1280, 800, { showLabels: true });
+
+    const html = exportInteractiveHtml(s, { lang: 'en' });
+    assert.ok(html.includes('cd-spotlight'));
+    assert.ok(html.includes(`data-hl-style="${style}"`));
+    assert.ok(html.includes('cd-callout-arrow'));
+    assert.ok(html.includes('--cd-hl-color:#10b981'));
+  }
 });
 
 test('createTauriAdapter routes EXPORT_MARKDOWN_BUNDLE to desktop_export_markdown_bundle', async () => {

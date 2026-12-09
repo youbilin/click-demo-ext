@@ -3,8 +3,9 @@
  *
  * Supports five annotation primitives stored in normalized 0..1 image coordinates
  * (`rect`, `arrow`, `badge`, `highlight`, `text`), color swatch selection,
- * interactive drag-to-move editing in Select mode, inline text editing,
- * live SVG drag preview, and full undo integration.
+ * interactive drag-to-move & resize editing in Select mode, on-canvas selection
+ * chrome, inline text input (zero `window.prompt`), Delete-key removal, live SVG
+ * drag preview, and full undo integration.
  */
 
 import { addAnnotation, clamp, removeAnnotation, updateAnnotation } from '../core/model.js';
@@ -15,7 +16,7 @@ export const ANNOTATION_COLORS = [
   { id: 'red', hex: '#ef4444' },
   { id: 'amber', hex: '#f59e0b' },
   { id: 'green', hex: '#22c55e' },
-  { id: 'sky', hex: '#38bdf8' },
+  { id: 'blue', hex: '#3b82f6' },
   { id: 'violet', hex: '#a855f7' },
 ];
 
@@ -62,6 +63,9 @@ function hitTestAnnotations(annotations, imgPt) {
 export function createAnnotationController({
   stage,
   previewSvg,
+  selectionLayer,
+  inlineEditor,
+  inlineInput,
   colorBar,
   listEl,
   countEl,
@@ -84,6 +88,7 @@ export function createAnnotationController({
   let draft = null;
   let selectedId = null;
   let moveDrag = null;
+  let inlineSession = null;
 
   function syncColorSwatches() {
     colorBar?.querySelectorAll('[data-ann-color]').forEach((btn) => {
@@ -96,7 +101,6 @@ export function createAnnotationController({
     if (!btn) return;
     color = btn.dataset.annColor || '#ef4444';
     syncColorSwatches();
-    // If an existing annotation is selected, recolor it live!
     const session = getSession();
     const step = getCurrentStep();
     if (selectedId && session && step?.annotations?.some((a) => a.id === selectedId)) {
@@ -114,6 +118,185 @@ export function createAnnotationController({
     if (!previewSvg) return;
     previewSvg.innerHTML = '';
     previewSvg.hidden = true;
+  }
+
+  function closeInlineEditor() {
+    inlineSession = null;
+    if (inlineEditor) inlineEditor.hidden = true;
+    if (inlineInput) inlineInput.value = '';
+  }
+
+  function openInlineTextEditor({ stagePt, imgPt, existing = null }) {
+    if (!inlineEditor || !inlineInput) return;
+    inlineSession = { imgPt, existingId: existing?.id || null };
+    inlineEditor.style.left = `${(clamp(stagePt.x, 0.16, 0.84) * 100).toFixed(2)}%`;
+    inlineEditor.style.top = `${(clamp(stagePt.y, 0.14, 0.86) * 100).toFixed(2)}%`;
+    inlineEditor.hidden = false;
+    inlineInput.value = existing?.label || '';
+    setTimeout(() => {
+      inlineInput.focus();
+      inlineInput.select();
+    }, 0);
+  }
+
+  async function submitInlineText() {
+    if (!inlineSession) return;
+    const current = inlineSession;
+    const text = (inlineInput?.value || '').trim().slice(0, 80);
+    closeInlineEditor();
+    if (!text) return;
+
+    const session = getSession();
+    const step = getCurrentStep();
+    if (!session || !step) return;
+
+    if (current.existingId) {
+      pushUndo();
+      const next = updateAnnotation(session, step.id, current.existingId, { label: text });
+      setSession(next.session);
+      await persistSession();
+      await renderStage();
+      renderInspectorList();
+      renderTimeline();
+      return;
+    }
+
+    await commitAnnotation({
+      type: 'text',
+      x: current.imgPt.x,
+      y: current.imgPt.y,
+      color,
+      label: text,
+    });
+    toast(tr('toastAnnotationAdded'));
+  }
+
+  inlineInput?.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void submitInlineText();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeInlineEditor();
+    }
+  });
+
+  inlineInput?.addEventListener('blur', () => {
+    if (inlineSession) void submitInlineText();
+  });
+
+  function renderSelection(camera = getActiveCamera()) {
+    if (!selectionLayer) return;
+    const step = getCurrentStep();
+    const ann = step?.annotations?.find((a) => a.id === selectedId);
+    if (!ann) {
+      selectionLayer.innerHTML = '';
+      selectionLayer.hidden = true;
+      return;
+    }
+    selectionLayer.hidden = false;
+    selectionLayer.innerHTML = '';
+
+    const proj = (ix, iy) => ({
+      x: (camera.tx + camera.scale * ix) * 100,
+      y: (camera.ty + camera.scale * iy) * 100,
+    });
+
+    if (ann.type === 'arrow') {
+      const p1 = proj(ann.x1 ?? ann.x ?? 0, ann.y1 ?? ann.y ?? 0);
+      const p2 = proj(ann.x2 ?? 0, ann.y2 ?? 0);
+      const minX = Math.min(p1.x, p2.x);
+      const minY = Math.min(p1.y, p2.y);
+      const w = Math.max(2, Math.abs(p2.x - p1.x));
+      const h = Math.max(2, Math.abs(p2.y - p1.y));
+      const box = document.createElement('div');
+      box.className = 'ann-sel-box';
+      box.style.left = `calc(${minX}% - 6px)`;
+      box.style.top = `calc(${minY}% - 6px)`;
+      box.style.width = `calc(${w}% + 12px)`;
+      box.style.height = `calc(${h}% + 12px)`;
+      const del = makeDelBtn();
+      box.appendChild(del);
+      selectionLayer.appendChild(box);
+      selectionLayer.appendChild(makeHandle('p1', p1.x, p1.y));
+      selectionLayer.appendChild(makeHandle('p2', p2.x, p2.y));
+      return;
+    }
+
+    if (ann.type === 'badge' || ann.type === 'text') {
+      const p = proj(ann.x || 0.5, ann.y || 0.5);
+      const box = document.createElement('div');
+      box.className = 'ann-sel-box';
+      const padW = ann.type === 'text' ? 80 : 22;
+      const padH = ann.type === 'text' ? 20 : 22;
+      box.style.left = `calc(${p.x}% - ${padW}px)`;
+      box.style.top = `calc(${p.y}% - ${padH}px)`;
+      box.style.width = `${padW * 2}px`;
+      box.style.height = `${padH * 2}px`;
+      box.appendChild(makeDelBtn());
+      selectionLayer.appendChild(box);
+      return;
+    }
+
+    const tl = proj(ann.x || 0, ann.y || 0);
+    const br = proj((ann.x || 0) + (ann.w || 0.1), (ann.y || 0) + (ann.h || 0.1));
+    const box = document.createElement('div');
+    box.className = 'ann-sel-box';
+    box.style.left = `${tl.x}%`;
+    box.style.top = `${tl.y}%`;
+    box.style.width = `${Math.max(1, br.x - tl.x)}%`;
+    box.style.height = `${Math.max(1, br.y - tl.y)}%`;
+    box.appendChild(makeDelBtn());
+    box.appendChild(makeHandle('nw', 0, 0));
+    box.appendChild(makeHandle('ne', 100, 0));
+    box.appendChild(makeHandle('se', 100, 100));
+    box.appendChild(makeHandle('sw', 0, 100));
+    selectionLayer.appendChild(box);
+  }
+
+  function makeDelBtn() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ann-sel-del';
+    btn.textContent = '×';
+    btn.title = tr('btnDelete');
+    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (selectedId) void deleteAnnotationAt(selectedId);
+    });
+    return btn;
+  }
+
+  function makeHandle(role, leftPct, topPct) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ann-sel-handle';
+    btn.dataset.annHandle = role;
+    btn.style.left = `${leftPct}%`;
+    btn.style.top = `${topPct}%`;
+    btn.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      const step = getCurrentStep();
+      const ann = step?.annotations?.find((a) => a.id === selectedId);
+      if (!ann) return;
+      const camera = getActiveCamera();
+      const imgPt = stageToImage(stagePointFromEvent(event), camera);
+      pushUndo();
+      moveDrag = {
+        mode: 'handle',
+        handle: role,
+        annId: ann.id,
+        startImg: imgPt,
+        orig: { ...ann },
+        camera,
+        moved: false,
+      };
+      stage.setPointerCapture(event.pointerId);
+    });
+    return btn;
   }
 
   function renderDraftPreview() {
@@ -236,6 +419,7 @@ export function createAnnotationController({
           syncColorSwatches();
         }
         renderInspectorList();
+        renderSelection();
       });
 
       const swatch = document.createElement('span');
@@ -283,11 +467,11 @@ export function createAnnotationController({
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'mini-btn';
-      del.textContent = '✕';
+      del.textContent = '×';
       del.title = tr('btnDelete');
       del.addEventListener('click', (e) => {
         e.stopPropagation();
-        deleteAnnotationAt(ann.id);
+        void deleteAnnotationAt(ann.id);
       });
 
       li.append(spacer, del);
@@ -309,9 +493,23 @@ export function createAnnotationController({
     toast(tr('toastAnnotationsCleared'));
   });
 
+  stage?.addEventListener('dblclick', (event) => {
+    if (getTool() !== 'select') return;
+    const step = getCurrentStep();
+    if (!step) return;
+    const pt = stagePointFromEvent(event);
+    const camera = getActiveCamera();
+    const imgPt = stageToImage(pt, camera);
+    const hit = hitTestAnnotations(step.annotations, imgPt);
+    if (hit?.type === 'text') {
+      selectedId = hit.id;
+      openInlineTextEditor({ stagePt: pt, imgPt, existing: hit });
+    }
+  });
+
   stage?.addEventListener('pointerdown', async (event) => {
     if (event.button !== 0) return;
-    if (event.target.closest?.('.region-box')) return;
+    if (event.target.closest?.('.region-box, #target-editor, #target-pin, #ann-inline-editor, .ann-selection-layer')) return;
     const tool = getTool();
     const step = getCurrentStep();
     if (!step) return;
@@ -319,7 +517,6 @@ export function createAnnotationController({
     const pt = stagePointFromEvent(event);
     const camera = getActiveCamera();
 
-    // In Select mode, clicking an existing annotation selects & starts dragging to move it!
     if (tool === 'select') {
       const imgPt = stageToImage(pt, camera);
       const hit = hitTestAnnotations(step.annotations, imgPt);
@@ -327,6 +524,7 @@ export function createAnnotationController({
         if (selectedId) {
           selectedId = null;
           renderInspectorList();
+          renderSelection(camera);
         }
         return;
       }
@@ -336,8 +534,10 @@ export function createAnnotationController({
         syncColorSwatches();
       }
       renderInspectorList();
+      renderSelection(camera);
       pushUndo();
       moveDrag = {
+        mode: 'move',
         annId: hit.id,
         startImg: imgPt,
         orig: { ...hit },
@@ -366,16 +566,7 @@ export function createAnnotationController({
 
     if (tool === 'ann-text') {
       const imgPt = stageToImage(pt, camera);
-      const text = window.prompt(tr('annTextPrompt'), tr('annTextDefault'));
-      if (!text || !text.trim()) return;
-      await commitAnnotation({
-        type: 'text',
-        x: imgPt.x,
-        y: imgPt.y,
-        color,
-        label: text.trim().slice(0, 80),
-      });
-      toast(tr('toastAnnotationAdded'));
+      openInlineTextEditor({ stagePt: pt, imgPt });
       return;
     }
 
@@ -406,7 +597,24 @@ export function createAnnotationController({
       if (!session || !step) return;
       const o = moveDrag.orig;
       let patch;
-      if (o.type === 'arrow') {
+      if (moveDrag.mode === 'handle') {
+        if (o.type === 'arrow') {
+          patch = moveDrag.handle === 'p1'
+            ? { x1: clamp(imgPt.x, 0, 1), y1: clamp(imgPt.y, 0, 1) }
+            : { x2: clamp(imgPt.x, 0, 1), y2: clamp(imgPt.y, 0, 1) };
+        } else {
+          let left = o.x || 0;
+          let top = o.y || 0;
+          let right = left + (o.w || 0.1);
+          let bottom = top + (o.h || 0.1);
+          const h = moveDrag.handle || '';
+          if (h.includes('w')) left = clamp(imgPt.x, 0, right - 0.015);
+          if (h.includes('e')) right = clamp(imgPt.x, left + 0.015, 1);
+          if (h.includes('n')) top = clamp(imgPt.y, 0, bottom - 0.015);
+          if (h.includes('s')) bottom = clamp(imgPt.y, top + 0.015, 1);
+          patch = { x: left, y: top, w: right - left, h: bottom - top };
+        }
+      } else if (o.type === 'arrow') {
         const x1 = o.x1 ?? o.x ?? 0;
         const y1 = o.y1 ?? o.y ?? 0;
         const x2 = o.x2 ?? 0;
@@ -508,6 +716,17 @@ export function createAnnotationController({
 
   return {
     getColor: () => color,
+    getSelectedId: () => selectedId,
+    deleteSelected() {
+      if (!selectedId) return false;
+      void deleteAnnotationAt(selectedId);
+      return true;
+    },
+    clearSelection() {
+      selectedId = null;
+      renderInspectorList();
+      renderSelection();
+    },
     setColor(nextColor) {
       color = nextColor || '#ef4444';
       syncColorSwatches();
@@ -516,7 +735,9 @@ export function createAnnotationController({
       draft = null;
       moveDrag = null;
       clearDraftPreview();
+      closeInlineEditor();
     },
     renderInspectorList,
+    renderSelection,
   };
 }

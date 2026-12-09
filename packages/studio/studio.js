@@ -39,6 +39,7 @@ import {
   normalizeDirector,
   resolveBackdrop,
   resolveCursorStyle,
+  resolveHighlightStyle,
 } from '../core/director.js';
 import { exportInteractiveHtml, exportSessionJson, estimateExportSize, redactProjectText } from '../core/html-exporter.js';
 import {
@@ -62,6 +63,8 @@ import { createAnnotationController } from './annotations.js';
 import { createBlogViewController } from './blog-view.js';
 import { createDesktopSettingsModalController } from './desktop-modal.js';
 import { createDirectorModalController } from './director-modal.js';
+import { createTargetEditorController } from './target-editor.js';
+import { setIconButtonContent } from './icons.js';
 
 /* ------------------------------- element map ------------------------------ */
 
@@ -70,9 +73,16 @@ const $ = (id) => document.getElementById(id);
 const el = {
   welcome: $('welcome'),
   loadSample: $('load-sample-btn'),
+  sidebar: $('sidebar'),
+  drawerToggleBtn: $('drawer-toggle-btn'),
+  drawerCloseBtn: $('drawer-close-btn'),
+  topbarDoc: $('topbar-doc'),
+  editorTopControls: $('editor-top-controls'),
   sessionList: $('session-list'),
   emptyState: $('empty-state'),
   editor: $('editor'),
+  demoWorkspace: $('demo-workspace'),
+  stageCanvasArea: document.querySelector('.stage-canvas-area'),
   title: $('demo-title'),
   meta: $('demo-meta'),
   saveStatus: $('save-status'),
@@ -104,7 +114,10 @@ const el = {
   stage: $('stage'),
   canvas: $('stage-canvas'),
   stageEmpty: $('stage-empty'),
+  stageSpotlight: $('stage-spotlight'),
   targetGlow: $('target-glow'),
+  targetEditor: $('target-editor'),
+  targetPin: $('target-pin'),
   ripple: $('stage-ripple'),
   rippleOuter: $('stage-ripple-outer'),
   callout: $('stage-callout'),
@@ -129,6 +142,7 @@ const el = {
   addBlur: $('add-blur-btn'),
   zoomIn: $('zoom-in-btn'),
   zoomOut: $('zoom-out-btn'),
+  cleanPreviewBtn: $('clean-preview-btn'),
   confirmRedaction: $('confirm-redaction-btn'),
   stepLabel: $('step-label'),
   stepNote: $('step-note'),
@@ -139,6 +153,10 @@ const el = {
   autoZoom: $('auto-zoom-btn'),
   stepDuration: $('step-duration'),
   stepHold: $('step-hold'),
+  stepHighlightEnabled: $('step-highlight-enabled'),
+  stepSpotlightEnabled: $('step-spotlight-enabled'),
+  resetTargetRectBtn: $('reset-target-rect-btn'),
+  clearTargetRectBtn: $('clear-target-rect-btn'),
   regen: $('regen-btn'),
   frameUploadInput: $('frame-upload-input'),
   duplicateStep: $('duplicate-step-btn'),
@@ -157,6 +175,17 @@ const el = {
   aiCopyBtn: $('ai-copy-btn'),
   aiJsonInput: $('ai-json-input'),
   aiApplyBtn: $('ai-apply-btn'),
+  highlightPresets: $('highlight-presets'),
+  dirHlColor: $('dir-hl-color'),
+  dirHlWidth: $('dir-hl-width'),
+  dirHlWidthVal: $('dir-hl-width-val'),
+  dirHlPad: $('dir-hl-pad'),
+  dirHlPadVal: $('dir-hl-pad-val'),
+  dirHlRadius: $('dir-hl-radius'),
+  dirHlRadiusVal: $('dir-hl-radius-val'),
+  dirHlPulse: $('dir-hl-pulse'),
+  dirSpotDim: $('dir-spot-dim'),
+  dirSpotDimVal: $('dir-spot-dim-val'),
   wallpaperSwatches: $('wallpaper-swatches'),
   dirWindowChrome: $('dir-window-chrome'),
   dirSpotlight: $('dir-spotlight'),
@@ -205,10 +234,11 @@ const el = {
   welcomeDesktop: $('welcome-desktop'),
   themeBtn: $('theme-btn'),
   viewSwitcher: $('view-switcher'),
-  stageWrap: document.querySelector('.stage-wrap'),
-  panels: document.querySelector('.panels'),
   blogView: $('blog-view'),
   annPreviewSvg: $('ann-preview-svg'),
+  annSelectionLayer: $('ann-selection-layer'),
+  annInlineEditor: $('ann-inline-editor'),
+  annInlineInput: $('ann-inline-input'),
   annColors: $('ann-colors'),
   annList: $('ann-list'),
   annCount: $('ann-count'),
@@ -238,6 +268,10 @@ const state = {
   tool: 'select', // 'select' | 'hotspot' | 'redact'
   drawing: null, // {startX, startY, x, y, camera}
   drawMode: 'pixelate', // 'pixelate' | 'blur' | 'solid'
+  selectedRegionIndex: -1,
+  cleanPreview: false,
+  drawerOpen: false,
+  inspTab: 'step',
   cancelExport: false,
   dirty: false,
   undoStack: [],
@@ -280,6 +314,46 @@ function resolveEffectiveTheme(mode = state.theme) {
   return 'dark';
 }
 
+function setDrawerOpen(open) {
+  state.drawerOpen = Boolean(open);
+  el.sidebar?.classList.toggle('is-collapsed', !state.drawerOpen);
+  el.drawerToggleBtn?.setAttribute('aria-expanded', state.drawerOpen ? 'true' : 'false');
+  requestAnimationFrame(() => {
+    if (state.session && state.viewMode === 'demo') void renderStage();
+  });
+}
+
+el.drawerToggleBtn?.addEventListener('click', () => setDrawerOpen(!state.drawerOpen));
+el.drawerCloseBtn?.addEventListener('click', () => setDrawerOpen(false));
+
+function setInspectorTab(tab) {
+  state.inspTab = tab || 'step';
+  document.querySelectorAll('[data-insp-tab]').forEach((btn) => {
+    const active = btn.dataset.inspTab === state.inspTab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-insp-pane]').forEach((pane) => {
+    pane.hidden = pane.dataset.inspPane !== state.inspTab;
+  });
+  if (state.inspTab === 'style') directorModalCtrl?.sync();
+}
+
+document.querySelectorAll('[data-insp-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => setInspectorTab(btn.dataset.inspTab));
+});
+
+function setCleanPreview(enabled) {
+  state.cleanPreview = Boolean(enabled);
+  el.stage?.classList.toggle('is-clean-preview', state.cleanPreview);
+  if (el.cleanPreviewBtn) {
+    el.cleanPreviewBtn.classList.toggle('is-active', state.cleanPreview);
+    el.cleanPreviewBtn.setAttribute('aria-pressed', state.cleanPreview ? 'true' : 'false');
+  }
+}
+
+el.cleanPreviewBtn?.addEventListener('click', () => setCleanPreview(!state.cleanPreview));
+
 function applyStudioTheme(mode = state.theme) {
   const valid = mode === 'light' || mode === 'dark' ? mode : 'system';
   state.theme = valid;
@@ -287,7 +361,8 @@ function applyStudioTheme(mode = state.theme) {
   document.documentElement.dataset.theme = resolved;
   if (el.themeBtn) {
     const key = valid === 'light' ? 'themeModeLight' : valid === 'dark' ? 'themeModeDark' : 'themeModeSystem';
-    el.themeBtn.textContent = tr(key);
+    const icon = valid === 'light' ? 'themeLight' : valid === 'dark' ? 'themeDark' : 'themeAuto';
+    setIconButtonContent(el.themeBtn, icon, tr(key), 14);
   }
 }
 
@@ -313,8 +388,7 @@ function setViewMode(mode) {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
-  if (el.stageWrap) el.stageWrap.hidden = next === 'blog';
-  if (el.panels) el.panels.hidden = next === 'blog';
+  if (el.demoWorkspace) el.demoWorkspace.hidden = next === 'blog';
   if (el.blogView) el.blogView.hidden = next !== 'blog';
   if (next === 'blog' && state.session) {
     blogViewCtrl.render().catch(() => {});
@@ -518,8 +592,12 @@ async function loadSessionList() {
 
 function showEmpty() {
   el.editor.hidden = true;
+  if (el.topbarDoc) el.topbarDoc.hidden = true;
+  if (el.viewSwitcher) el.viewSwitcher.hidden = true;
+  if (el.editorTopControls) el.editorTopControls.hidden = true;
   el.welcome.hidden = false;
   el.emptyState.hidden = false;
+  setDrawerOpen(true);
 }
 
 function renderSessionList() {
@@ -575,10 +653,14 @@ async function selectSession(id) {
 
   el.welcome.hidden = true;
   el.editor.hidden = false;
+  if (el.topbarDoc) el.topbarDoc.hidden = false;
+  if (el.viewSwitcher) el.viewSwitcher.hidden = false;
+  if (el.editorTopControls) el.editorTopControls.hidden = false;
+  setDrawerOpen(false);
   if (el.exportMotion) el.exportMotion.value = state.session.motion || 'smooth';
   if (el.exportStageStyle) el.exportStageStyle.value = state.session.stageStyle || 'framed';
   syncStageShell();
-  renderSessionList();
+  directorModalCtrl?.sync();
   renderEditor();
   await renderStage();
   renderTimeline();
@@ -795,15 +877,21 @@ function syncStageShell() {
   const dir = activeDirector();
   const bd = resolveBackdrop(dir, stageStyle);
   const curStyle = resolveCursorStyle(dir);
+  const hlStyle = resolveHighlightStyle(dir);
   const cap = dir.caption;
   const co = dir.callout;
-  const coBg = co.theme === 'light-frosted' ? 'rgba(255,255,255,0.95)' : co.theme === 'accent' ? hexToRgba(co.accentColor, 0.94) : 'rgba(11,17,32,0.92)';
-  const coFg = co.theme === 'light-frosted' || co.theme === 'accent' ? '#0f172a' : '#f8fafc';
-  const coBorder = co.theme === 'light-frosted' ? 'rgba(15,23,42,0.14)' : hexToRgba(co.accentColor, 0.52);
+  const coBg = co.theme === 'light-frosted' ? 'rgba(255,255,255,0.96)' : co.theme === 'accent' ? hexToRgba(co.accentColor, 0.94) : 'rgba(20,22,28,0.94)';
+  const coFg = co.theme === 'light-frosted' ? '#111318' : '#f8fafc';
+  const coBorder = co.theme === 'light-frosted' ? 'rgba(17,19,24,0.12)' : co.theme === 'accent' ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.14)';
 
   el.stageShell.classList.toggle('is-framed', bd.framed);
   el.stageShell.style.setProperty('--stage-backdrop', bd.preset.css);
   el.stage.style.setProperty('--stage-spot-dim', String(dir.spotlight.dimOpacity));
+  el.stage.style.setProperty('--hl-color', hlStyle.color);
+  el.stage.style.setProperty('--hl-width', `${hlStyle.strokeWidth}px`);
+  el.stage.style.setProperty('--hl-radius', `${hlStyle.radius}px`);
+  el.stage.style.setProperty('--hl-pad', `${hlStyle.padding}px`);
+  if (el.targetGlow) el.targetGlow.dataset.hlStyle = hlStyle.style;
   el.stage.style.setProperty('--cur-fill', curStyle.fillColor);
   el.stage.style.setProperty('--cur-stroke', curStyle.strokeColor);
   el.stage.style.setProperty('--cur-click', curStyle.clickColor);
@@ -847,19 +935,19 @@ function syncCanvasSize() {
   const step = currentStep();
   const frame = frameSize(step);
   const aspect = frame.height ? frame.width / frame.height : 1.6;
+  const dir = activeDirector();
   const framed = (state.session?.stageStyle || el.exportStageStyle?.value || 'framed') !== 'bleed';
-  const shellPad = framed ? 32 : 0;
+  const hasChrome = framed && dir.backdrop?.windowChrome !== false;
+  const shellPad = framed ? 30 : 0;
+  const chromeH = hasChrome ? 26 : 0;
 
-  // A 1280x800 recording is 1.6:1; at full panel width that is taller than the
-  // viewport and pushes the step list below the fold. Cap the height and derive the
-  // width from the aspect ratio instead of letting `width: 100%` decide.
-  const wrap = el.stageShell?.parentElement || el.stage.parentElement;
-  const available = Math.max(320, (wrap?.clientWidth || 900) - shellPad);
-  const maxHeight = Math.max(STAGE_MIN_HEIGHT, window.innerHeight * STAGE_MAX_HEIGHT_RATIO - shellPad);
-  let width = available;
+  const wrap = el.stageCanvasArea || el.stageShell?.parentElement || el.stage.parentElement;
+  const availableW = Math.max(320, (wrap?.clientWidth || 880) - 40 - shellPad);
+  const availableH = Math.max(STAGE_MIN_HEIGHT, (wrap?.clientHeight || window.innerHeight * 0.62) - 26 - shellPad - chromeH);
+  let width = availableW;
   let height = width / aspect;
-  if (height > maxHeight) {
-    height = maxHeight;
+  if (height > availableH) {
+    height = availableH;
     width = height * aspect;
   }
 
@@ -903,8 +991,10 @@ async function renderStage() {
   drawStage(step, camera);
 
   placeMarkers(step, camera);
-  placeTargetGlow(step, camera, step.kind === 'result' ? 0 : 0.72);
+  placeTargetGlow(step, camera, step.kind === 'result' ? 0 : 0.92);
+  targetEditorCtrl.syncOverlay(step, camera, !state.playing && !state.cleanPreview);
   renderRegionBoxes(step, camera);
+  annotationsCtrl.renderSelection(camera);
 
   const dir = activeDirector();
   const calloutStyle = dir.callout.style || 'floating';
@@ -969,53 +1059,93 @@ function placeStageCallout(step, camera, visible) {
   const ry = camera.ty + camera.scale * r.y;
   const rw = r.w * camera.scale;
   const rh = r.h * camera.scale;
-  const cx = clamp(rx + rw / 2, 0.22, 0.78);
-  const cy = clamp(ry + rh / 2, 0.16, 0.84);
-  const belowY = ry + rh + 0.032;
-  const aboveY = ry - 0.032;
+  const targetCx = rx + rw / 2;
+  const targetCy = ry + rh / 2;
+  const cx = clamp(targetCx, 0.22, 0.78);
+  const cy = clamp(targetCy, 0.16, 0.84);
+  const gap = 0.044;
+  const belowY = ry + rh + gap;
+  const aboveY = ry - gap;
   const placement = dir.callout.placement || 'auto';
+  let chosen = placement;
+  if (placement === 'auto') {
+    const spaceBelow = 0.82 - belowY;
+    const spaceAbove = aboveY - 0.06;
+    const spaceRight = 0.94 - (rx + rw + gap);
+    const spaceLeft = (rx - gap) - 0.06;
+    if (spaceBelow >= 0.16) chosen = 'bottom';
+    else if (spaceAbove >= 0.16) chosen = 'top';
+    else if (spaceRight >= 0.26) chosen = 'right';
+    else if (spaceLeft >= 0.26) chosen = 'left';
+    else chosen = spaceAbove > spaceBelow ? 'top' : 'bottom';
+  }
+
   el.callout.classList.remove('is-side');
   el.callout.style.right = 'auto';
-  if (placement === 'left') {
+  if (chosen === 'left') {
     el.callout.classList.add('is-side');
     el.callout.style.left = 'auto';
-    el.callout.style.right = `${(clamp(1 - rx + 0.025, 0.06, 0.76) * 100).toFixed(2)}%`;
+    el.callout.style.right = `${(clamp(1 - rx + 0.036, 0.06, 0.76) * 100).toFixed(2)}%`;
     el.callout.style.top = `${(cy * 100).toFixed(2)}%`;
     el.callout.style.bottom = 'auto';
-  } else if (placement === 'right') {
+    el.callout.dataset.caret = 'right';
+    el.callout.style.setProperty('--callout-caret-pos', '50%');
+  } else if (chosen === 'right') {
     el.callout.classList.add('is-side');
-    el.callout.style.left = `${(clamp(rx + rw + 0.025, 0.06, 0.72) * 100).toFixed(2)}%`;
+    el.callout.style.left = `${(clamp(rx + rw + 0.036, 0.06, 0.72) * 100).toFixed(2)}%`;
     el.callout.style.top = `${(cy * 100).toFixed(2)}%`;
     el.callout.style.bottom = 'auto';
-  } else if (placement === 'top' || (placement === 'auto' && !(belowY < 0.74 || aboveY < 0.2))) {
+    el.callout.dataset.caret = 'left';
+    el.callout.style.setProperty('--callout-caret-pos', '50%');
+  } else if (chosen === 'top') {
     el.callout.style.left = `${(cx * 100).toFixed(2)}%`;
     el.callout.style.top = 'auto';
     el.callout.style.bottom = `${(clamp(1 - aboveY, 0.08, 0.8) * 100).toFixed(2)}%`;
+    el.callout.dataset.caret = 'bottom';
+    el.callout.style.setProperty('--callout-caret-pos', `${clamp(50 + (targetCx - cx) * 160, 18, 82).toFixed(1)}%`);
   } else {
     el.callout.style.left = `${(cx * 100).toFixed(2)}%`;
     el.callout.style.top = `${(clamp(belowY, 0.08, 0.78) * 100).toFixed(2)}%`;
     el.callout.style.bottom = 'auto';
+    el.callout.dataset.caret = 'top';
+    el.callout.style.setProperty('--callout-caret-pos', `${clamp(50 + (targetCx - cx) * 160, 18, 82).toFixed(1)}%`);
   }
   el.callout.classList.add('is-visible');
 }
 
-function placeTargetGlow(step, camera, alpha = 0.72) {
+function placeTargetGlow(step, camera, alpha = 0.92) {
   if (!el.targetGlow) return;
   if (!step || !step.nRect || step.kind === 'result' || alpha <= 0.01) {
     el.targetGlow.style.opacity = '0';
-    el.targetGlow.classList.remove('is-spotlight');
+    if (el.stageSpotlight) el.stageSpotlight.style.opacity = '0';
     placeStageCallout(step, camera, false);
     return;
   }
   const dir = activeDirector();
-  const useSpot = Boolean(dir.spotlight.enabled) && step.spotlight !== false && alpha > 0.08;
-  el.targetGlow.classList.toggle('is-spotlight', useSpot);
+  const hl = resolveHighlightStyle(dir);
+  const pad = hl.padding;
   const r = step.nRect;
-  el.targetGlow.style.left = `calc(${(camera.tx + camera.scale * r.x) * 100}% - 3px)`;
-  el.targetGlow.style.top = `calc(${(camera.ty + camera.scale * r.y) * 100}% - 3px)`;
-  el.targetGlow.style.width = `calc(${r.w * camera.scale * 100}% + 6px)`;
-  el.targetGlow.style.height = `calc(${r.h * camera.scale * 100}% + 6px)`;
-  el.targetGlow.style.opacity = String(alpha);
+  const leftCss = `calc(${(camera.tx + camera.scale * r.x) * 100}% - ${pad}px)`;
+  const topCss = `calc(${(camera.ty + camera.scale * r.y) * 100}% - ${pad}px)`;
+  const widthCss = `calc(${r.w * camera.scale * 100}% + ${pad * 2}px)`;
+  const heightCss = `calc(${r.h * camera.scale * 100}% + ${pad * 2}px)`;
+
+  const useSpot = Boolean(dir.spotlight.enabled) && step.spotlight !== false && alpha > 0.08;
+  if (el.stageSpotlight) {
+    el.stageSpotlight.style.left = leftCss;
+    el.stageSpotlight.style.top = topCss;
+    el.stageSpotlight.style.width = widthCss;
+    el.stageSpotlight.style.height = heightCss;
+    el.stageSpotlight.style.opacity = useSpot ? String(alpha) : '0';
+  }
+
+  const showHl = step.highlightEnabled !== false && hl.style !== 'none';
+  el.targetGlow.dataset.hlStyle = showHl ? hl.style : 'none';
+  el.targetGlow.style.left = leftCss;
+  el.targetGlow.style.top = topCss;
+  el.targetGlow.style.width = widthCss;
+  el.targetGlow.style.height = heightCss;
+  el.targetGlow.style.opacity = showHl ? String(alpha) : '0';
   placeStageCallout(step, camera, alpha > 0.25);
 }
 
@@ -1072,26 +1202,40 @@ function positionRegionBoxes(step, camera) {
 
 function renderRegionBoxes(step, camera) {
   el.regionLayer.innerHTML = '';
-  const boxes = (step.regions || []).map((region, index) => {
+  const regions = step.regions || [];
+  if (state.selectedRegionIndex >= regions.length) state.selectedRegionIndex = -1;
+  const boxes = regions.map((region, index) => {
     const box = document.createElement('div');
     box.className = 'region-box';
+    if (index === state.selectedRegionIndex) box.classList.add('is-selected');
     box.dataset.index = String(index);
     box.dataset.mode = region.mode;
-    box.dataset.label = region.baked ? `${region.mode} · baked` : region.mode;
     box.style.left = `${(camera.tx + camera.scale * region.x) * 100}%`;
     box.style.top = `${(camera.ty + camera.scale * region.y) * 100}%`;
     box.style.width = `${region.w * camera.scale * 100}%`;
     box.style.height = `${region.h * camera.scale * 100}%`;
     box.title = region.baked
-      ? `Auto-detected ${region.mode} (already burned into captured pixels)`
-      : `Manual ${region.mode} — click to remove`;
-    box.addEventListener('click', async (event) => {
+      ? `Auto-detected ${region.mode} (burned into captured pixels)`
+      : `Manual ${region.mode} — click to select, × to remove`;
+
+    if (!region.baked) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'region-box-del';
+      del.textContent = '×';
+      del.title = tr('btnDelete');
+      del.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        await dropRegion(index);
+      });
+      box.appendChild(del);
+    }
+
+    box.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (region.baked) {
-        toast('Auto-redacted pixels were already destroyed at capture time for privacy.', 'ok', 3600);
-        return;
-      }
-      await dropRegion(index);
+      state.selectedRegionIndex = state.selectedRegionIndex === index ? -1 : index;
+      renderRegionBoxes(step, camera);
+      renderInspector();
     });
     el.regionLayer.appendChild(box);
     return box;
@@ -1160,13 +1304,13 @@ function setTool(tool, mode = null) {
     btn.classList.toggle('is-active', tool === 'redact' && btn.dataset.addRegion === state.drawMode);
   });
 
-  if (tool === 'redact') {
-    el.drawHint.hidden = false;
-    el.drawHint.textContent = tr('hintRedact', { mode: state.drawMode });
-  } else if (tool === 'hotspot') {
-    el.drawHint.hidden = false;
-    el.drawHint.textContent = tr('hintHotspot');
-  } else if (tool === 'ann-rect') {
+    if (tool === 'redact') {
+      el.drawHint.hidden = false;
+      el.drawHint.textContent = tr('hintRedact', { mode: state.drawMode });
+    } else if (tool === 'hotspot') {
+      el.drawHint.hidden = false;
+      el.drawHint.textContent = tr('hintTargetDrag');
+    } else if (tool === 'ann-rect') {
     el.drawHint.hidden = false;
     el.drawHint.textContent = tr('hintAnnRect');
   } else if (tool === 'ann-arrow') {
@@ -1273,27 +1417,6 @@ el.stage?.addEventListener('pointerdown', async (event) => {
   // own listener, so a drag must not start from it.
   if (event.target.closest?.('.region-box')) return;
 
-  if (state.tool === 'hotspot') {
-    const step = currentStep();
-    if (!step) return;
-    const camera = activeCamera();
-    const imgPt = stageToImage(stagePointFromEvent(event), camera);
-    const vp = step.viewport || state.session?.viewport || { width: 1280, height: 800 };
-    pushUndo();
-    const { session } = updateStep(state.session, step.id, {
-      nx: imgPt.x,
-      ny: imgPt.y,
-      x: imgPt.x * vp.width,
-      y: imgPt.y * vp.height,
-    });
-    state.session = session;
-    markDirty();
-    await persistSession();
-    await renderStage();
-    toast(tr('toastTargetMoved'));
-    return;
-  }
-
   if (state.tool !== 'redact') return;
 
   const point = stagePointFromEvent(event);
@@ -1346,6 +1469,10 @@ el.stage?.addEventListener('pointerup', async (event) => {
 document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape') {
+    if (el.exportMenu && !el.exportMenu.hidden) {
+      el.exportMenu.hidden = true;
+      el.exportMore?.setAttribute('aria-expanded', 'false');
+    }
     if (state.drawing) {
       state.drawing = null;
       el.drawPreview.hidden = true;
@@ -1399,9 +1526,27 @@ function renderTimeline() {
       el.timeline.querySelectorAll('.is-drop-target').forEach((n) => n.classList.remove('is-drop-target'));
     });
 
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'step-thumb-wrap';
+    const frameUrl = state.frames[step.id];
+    if (frameUrl) {
+      const thumb = document.createElement('img');
+      thumb.className = 'step-thumb';
+      thumb.src = frameUrl;
+      thumb.alt = '';
+      thumb.loading = 'lazy';
+      thumbWrap.appendChild(thumb);
+    } else {
+      const ph = document.createElement('div');
+      ph.className = 'step-thumb-empty';
+      ph.textContent = `${index + 1}`;
+      thumbWrap.appendChild(ph);
+    }
+
     const idx = document.createElement('span');
     idx.className = 'step-index';
     idx.textContent = String(index + 1);
+    thumbWrap.appendChild(idx);
 
     const body = document.createElement('div');
     body.className = 'step-body';
@@ -1412,14 +1557,10 @@ function renderTimeline() {
     sub.className = 'step-sub';
     const bits = [
       `${scene?.camera?.scale ? scene.camera.scale.toFixed(2) : '1.00'}×`,
-      transitionLabel(scene?.transition),
     ];
-    if (step.source) bits.unshift(tr(step.source === 'desktop' ? 'sourceDesktop' : 'sourceBrowser'));
-    if (step.desktop?.appName) bits.push(step.desktop.appName);
-    if (step.keystroke?.display) bits.push(`⌨ ${step.keystroke.display}`);
-    if (step.piiTypes?.length) bits.push(step.piiTypes.join(', '));
+    if (step.desktop?.appName) bits.push(step.desktop.appName.replace(/\.exe$/i, ''));
+    if (step.keystroke?.display) bits.push(step.keystroke.display);
     if (step.regions?.length) bits.push(tr('regionsCount', { n: step.regions.length, s: pluralS(step.regions.length) }));
-    if (step.frameId) bits.push(tr('frameOk'));
     sub.textContent = bits.join(' · ');
     body.append(label, sub);
 
@@ -1432,19 +1573,23 @@ function renderTimeline() {
 
     const tools = document.createElement('div');
     tools.className = 'step-tools';
+    const delBtn = miniButton('×', 'Delete step', () => dropStep(step.id));
+    delBtn.dataset.act = 'delete';
     tools.append(
-      miniButton('↑', 'Move up', () => reorder(step.id, 'up')),
-      miniButton('↓', 'Move down', () => reorder(step.id, 'down')),
-      miniButton('✕', 'Delete step', () => dropStep(step.id)),
+      miniButton('←', 'Move earlier', () => reorder(step.id, 'up')),
+      miniButton('→', 'Move later', () => reorder(step.id, 'down')),
+      delBtn,
     );
 
-    li.append(idx, body, tools);
+    li.append(thumbWrap, body, tools);
     li.addEventListener('click', (event) => {
       if (event.target.closest('.step-tools')) return;
       goTo(index);
     });
     el.timeline.appendChild(li);
   });
+  const activeItem = el.timeline.querySelector('.step-item[aria-current="true"]');
+  activeItem?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
 
 function miniButton(label, title, handler) {
@@ -1640,6 +1785,10 @@ function renderInspector() {
     el.autoZoom,
     el.stepDuration,
     el.stepHold,
+    el.stepHighlightEnabled,
+    el.stepSpotlightEnabled,
+    el.resetTargetRectBtn,
+    el.clearTargetRectBtn,
     el.regen,
     el.duplicateStep,
     el.resetRedaction,
@@ -1670,12 +1819,27 @@ function renderInspector() {
   if (el.stepTransitionPill) el.stepTransitionPill.textContent = transitionLabel(scene?.transition);
   el.stepDuration.value = String(Math.round(step.durationMs ?? DEFAULT_MOTION.durationMs));
   if (el.stepHold) el.stepHold.value = step.holdMs ? String(Math.round(step.holdMs)) : '';
+  if (el.stepHighlightEnabled) {
+    el.stepHighlightEnabled.checked = step.highlightEnabled !== false;
+    el.stepHighlightEnabled.disabled = step.kind === 'result';
+  }
+  if (el.stepSpotlightEnabled) {
+    el.stepSpotlightEnabled.checked = step.spotlight !== false;
+    el.stepSpotlightEnabled.disabled = step.kind === 'result';
+  }
+  if (el.clearTargetRectBtn) {
+    el.clearTargetRectBtn.disabled = step.kind === 'result' || !step.nRect;
+  }
+  if (el.resetTargetRectBtn) {
+    el.resetTargetRectBtn.disabled = step.kind === 'result';
+  }
 
   el.regionCount.textContent = step.regions?.length ? `(${step.regions.length})` : '';
   el.regionList.innerHTML = '';
   (step.regions || []).forEach((region, index) => {
     const li = document.createElement('li');
     li.className = 'region-row';
+    if (index === state.selectedRegionIndex) li.classList.add('is-selected');
 
     const select = document.createElement('select');
     select.className = 'mode-select';
@@ -1776,6 +1940,36 @@ el.stepHold?.addEventListener('change', () => {
   const raw = el.stepHold.value.trim();
   patchStep({ holdMs: raw ? Number(raw) : null });
   persistSession();
+});
+el.stepHighlightEnabled?.addEventListener('change', async () => {
+  pushUndo();
+  await patchStep({ highlightEnabled: Boolean(el.stepHighlightEnabled.checked) });
+  await persistSession();
+});
+el.stepSpotlightEnabled?.addEventListener('change', async () => {
+  pushUndo();
+  await patchStep({ spotlight: Boolean(el.stepSpotlightEnabled.checked) });
+  await persistSession();
+});
+el.resetTargetRectBtn?.addEventListener('click', async () => {
+  const step = currentStep();
+  if (!step || step.kind === 'result') return;
+  const w = 0.14;
+  const h = 0.08;
+  const x = clamp((step.nx ?? 0.5) - w / 2, 0, 1 - w);
+  const y = clamp((step.ny ?? 0.5) - h / 2, 0, 1 - h);
+  pushUndo();
+  await patchStep({ nRect: { x, y, w, h }, highlightEnabled: true }, { rerenderInspector: true });
+  await persistSession();
+  toast(tr('toastTargetRectReset'));
+});
+el.clearTargetRectBtn?.addEventListener('click', async () => {
+  const step = currentStep();
+  if (!step || !step.nRect) return;
+  pushUndo();
+  await patchStep({ nRect: null, rect: null }, { rerenderInspector: true });
+  await persistSession();
+  toast(tr('toastTargetRectCleared'));
 });
 
 el.resetRedaction?.addEventListener('click', async () => {
@@ -1897,7 +2091,7 @@ function updateTransport() {
   el.prev.disabled = state.index <= 0;
   el.next.disabled = state.index >= total - 1;
   el.play.disabled = total === 0;
-  el.play.textContent = state.playing ? tr('btnPause') : tr('btnPlay');
+  if (el.play) setIconButtonContent(el.play, state.playing ? 'pause' : 'play', state.playing ? tr('btnPause') : tr('btnPlay'), 13);
   const timeline = buildTimeline(state.session || { steps: [] });
   el.duration.textContent = total ? formatDuration(timeline.totalMs) : '';
 }
@@ -1915,7 +2109,8 @@ async function startPlayback() {
   if (!state.session?.steps?.length) return;
   stopPlayback();
   state.playing = true;
-  if (el.play) el.play.textContent = tr('btnPause');
+  el.stage?.classList.add('is-playing');
+  if (el.play) setIconButtonContent(el.play, 'pause', tr('btnPause'), 13);
 
   // Pre-bake redacted canvases for every step so continuous 60fps playback never stutters.
   for (const s of state.session.steps) {
@@ -1989,9 +2184,13 @@ async function startPlayback() {
 
 function stopPlayback() {
   state.playing = false;
+  el.stage?.classList.remove('is-playing');
   clearTimeout(state.playTimer);
   cancelAnimationFrame(state.animHandle);
-  if (el.play) el.play.textContent = tr('btnPlay');
+  if (el.play) setIconButtonContent(el.play, 'play', tr('btnPlay'), 13);
+  if (state.session && !state.cleanPreview) {
+    targetEditorCtrl.syncOverlay(currentStep(), activeCamera(), true);
+  }
 }
 
 el.play?.addEventListener('click', () => {
@@ -2053,6 +2252,21 @@ document.addEventListener('keydown', (event) => {
     setTool('ann-text');
   } else if (event.key === 'v' || event.key === 'V') {
     setTool('select');
+  } else if (event.key === 'p' || event.key === 'P') {
+    setCleanPreview(!state.cleanPreview);
+  } else if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (annotationsCtrl.deleteSelected()) {
+      event.preventDefault();
+    } else if (state.selectedRegionIndex >= 0) {
+      const step = currentStep();
+      const region = step?.regions?.[state.selectedRegionIndex];
+      if (region && !region.baked) {
+        event.preventDefault();
+        const idx = state.selectedRegionIndex;
+        state.selectedRegionIndex = -1;
+        void dropRegion(idx);
+      }
+    }
   }
 });
 
@@ -2403,6 +2617,8 @@ async function buildAnnotatedBlogCanvases(session, frames, { crop = state.blogCr
     const canvas = renderAnnotatedFrameCanvas(img, step, {
       showHotspot: true,
       cropMode: crop || 'full',
+      director: session.director || activeDirector(),
+      stepNumber: i + 1,
     });
     if (keepCanvases) canvases.push(canvas);
     dataUrls[step.id] = canvas.toDataURL('image/webp', 0.88);
@@ -2572,6 +2788,9 @@ async function exportLongGuidePng() {
 const annotationsCtrl = createAnnotationController({
   stage: el.stage,
   previewSvg: el.annPreviewSvg,
+  selectionLayer: el.annSelectionLayer,
+  inlineEditor: el.annInlineEditor,
+  inlineInput: el.annInlineInput,
   colorBar: el.annColors,
   listEl: el.annList,
   countEl: el.annCount,
@@ -2594,6 +2813,28 @@ const annotationsCtrl = createAnnotationController({
   toast,
 });
 
+const targetEditorCtrl = createTargetEditorController({
+  stage: el.stage,
+  editorEl: el.targetEditor,
+  pinEl: el.targetPin,
+  drawPreviewEl: el.drawPreview,
+  getSession: () => state.session,
+  setSession: (next) => {
+    state.session = next;
+    markDirty();
+  },
+  getCurrentStep: currentStep,
+  getTool: () => state.tool,
+  getActiveCamera: activeCamera,
+  stagePointFromEvent,
+  stageToImage,
+  pushUndo,
+  persistSession,
+  renderStage,
+  tr,
+  toast,
+});
+
 const blogViewCtrl = createBlogViewController({
   container: el.blogView,
   getSession: () => state.session,
@@ -2602,6 +2843,7 @@ const blogViewCtrl = createBlogViewController({
     markDirty();
   },
   getLang: () => state.lang,
+  getDirector: () => activeDirector(),
   getCropMode: () => state.blogCropMode,
   setCropMode: (mode) => {
     state.blogCropMode = ['full', 'focus', 'loupe'].includes(mode) ? mode : 'full';
@@ -2688,7 +2930,7 @@ el.progressCancel?.addEventListener('click', () => {
 
 /* ------------------------------ AI Director UI ----------------------------- */
 
-createDirectorModalController({
+const directorModalCtrl = createDirectorModalController({
   el,
   getSession: () => state.session,
   setSession: (next) => {
@@ -2803,7 +3045,8 @@ async function createSampleDemo() {
       stageStyle: 'framed',
       director: {
         backdrop: { preset: 'aurora', padding: 24, radius: 14, shadow: true, windowChrome: true, windowTitle: 'app.acme.dev/settings/billing' },
-        spotlight: { enabled: true, dimOpacity: 0.4 },
+        spotlight: { enabled: true, dimOpacity: 0.30 },
+        highlight: { style: 'halo', color: '#3b82f6', strokeWidth: 2, radius: 10, padding: 4, pulse: true },
         callout: { style: 'floating' },
         intro: { enabled: false },
         outro: { enabled: false },
@@ -3124,6 +3367,14 @@ async function boot() {
 
   await loadSessionList();
   updateTransport();
+  if (typeof ResizeObserver === 'function' && el.stageCanvasArea) {
+    const ro = new ResizeObserver(() => {
+      if (state.session && state.viewMode === 'demo' && !state.playing) {
+        void renderStage();
+      }
+    });
+    ro.observe(el.stageCanvasArea);
+  }
 }
 
 boot().catch((error) => {

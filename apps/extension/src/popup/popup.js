@@ -17,8 +17,22 @@ const els = {
 };
 
 let currentLang = detectLang();
+let currentTheme = 'system';
 let lastState = { recording: false, stepCount: 0 };
 let lastUsage = null;
+
+function applyPopupTheme(mode = currentTheme) {
+  const valid = mode === 'light' || mode === 'dark' ? mode : 'system';
+  currentTheme = valid;
+  const resolved = valid === 'system'
+    ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+    : valid;
+  document.documentElement.dataset.theme = resolved;
+}
+
+window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+  if (currentTheme === 'system') applyPopupTheme('system');
+});
 
 function setLang(lang) {
   currentLang = detectLang(lang);
@@ -122,6 +136,7 @@ async function refresh() {
       currentLang = detectLang(res.settings.lang);
       applyI18n(document, currentLang);
     }
+    applyPopupTheme(res.settings?.theme || 'system');
     render(res);
     if (els.autoRedact && res.settings) els.autoRedact.checked = res.settings.autoRedact !== false;
     if (els.captureFrames && res.settings) els.captureFrames.checked = res.settings.captureFrames !== false;
@@ -207,6 +222,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+applyPopupTheme('system');
 applyI18n(document, currentLang);
 refresh();
 setInterval(refresh, 5000);

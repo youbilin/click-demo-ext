@@ -18,48 +18,49 @@ export const DIRECTOR_SCHEMA_VERSION = 1;
 export const BACKDROP_PRESETS = {
   aurora: {
     id: 'aurora',
-    css: 'radial-gradient(125% 110% at 12% 4%, #6366f1 0%, #3b82f6 34%, #0ea5e9 66%, #0f172a 100%)',
-    stops: ['#6366f1', '#2563eb', '#0ea5e9', '#0f172a'],
+    css: 'radial-gradient(125% 110% at 14% 6%, #4f46e5 0%, #2563eb 38%, #0284c7 70%, #0f172a 100%)',
+    stops: ['#4f46e5', '#2563eb', '#0284c7', '#0f172a'],
     light: false,
   },
   midnight: {
     id: 'midnight',
-    css: 'radial-gradient(120% 110% at 18% 0%, #1e293b 0%, #0f172a 55%, #071020 100%)',
-    stops: ['#1e293b', '#0f172a', '#071020'],
+    css: 'radial-gradient(120% 110% at 18% 0%, #242936 0%, #141720 55%, #0c0d10 100%)',
+    stops: ['#242936', '#141720', '#0c0d10'],
     light: false,
   },
   sunset: {
     id: 'sunset',
-    css: 'linear-gradient(135deg, #f97316 0%, #ec4899 48%, #4c1d95 100%)',
-    stops: ['#f97316', '#ec4899', '#4c1d95'],
+    css: 'linear-gradient(135deg, #f97316 0%, #db2777 50%, #4c1d95 100%)',
+    stops: ['#f97316', '#db2777', '#4c1d95'],
     light: false,
   },
   ocean: {
     id: 'ocean',
-    css: 'linear-gradient(135deg, #06b6d4 0%, #0284c7 46%, #0f172a 100%)',
-    stops: ['#06b6d4', '#0284c7', '#0f172a'],
+    css: 'linear-gradient(135deg, #0ea5e9 0%, #1d4ed8 52%, #0f172a 100%)',
+    stops: ['#0ea5e9', '#1d4ed8', '#0f172a'],
     light: false,
   },
   emerald: {
     id: 'emerald',
-    css: 'linear-gradient(135deg, #10b981 0%, #0d9488 48%, #0f172a 100%)',
-    stops: ['#10b981', '#0d9488', '#0f172a'],
+    css: 'linear-gradient(135deg, #10b981 0%, #0f766e 52%, #0f172a 100%)',
+    stops: ['#10b981', '#0f766e', '#0f172a'],
     light: false,
   },
   pearl: {
     id: 'pearl',
-    css: 'linear-gradient(135deg, #f8fafc 0%, #e0f2fe 52%, #cbd5e1 100%)',
-    stops: ['#f8fafc', '#e0f2fe', '#cbd5e1'],
+    css: 'linear-gradient(135deg, #ffffff 0%, #eef2f6 52%, #dce2ec 100%)',
+    stops: ['#ffffff', '#eef2f6', '#dce2ec'],
     light: true,
   },
   none: {
     id: 'none',
     css: 'transparent',
-    stops: ['#0f172a', '#0f172a'],
+    stops: ['#111318', '#111318'],
     light: false,
   },
 };
 
+export const HIGHLIGHT_STYLES = ['halo', 'brackets', 'lift', 'outline', 'none'];
 export const CALLOUT_STYLES = ['floating', 'bar', 'both', 'none'];
 export const CALLOUT_PLACEMENTS = ['auto', 'top', 'bottom', 'left', 'right'];
 export const CALLOUT_THEMES = ['dark-glass', 'light-frosted', 'accent'];
@@ -168,7 +169,15 @@ export const DEFAULT_DIRECTOR = Object.freeze({
   }),
   spotlight: Object.freeze({
     enabled: true,
-    dimOpacity: 0.42,
+    dimOpacity: 0.30,
+  }),
+  highlight: Object.freeze({
+    style: 'halo',
+    color: '#3b82f6',
+    strokeWidth: 2,
+    radius: 10,
+    padding: 4,
+    pulse: true,
   }),
   cursor: Object.freeze({
     preset: 'macos-dark',
@@ -190,8 +199,8 @@ export const DEFAULT_DIRECTOR = Object.freeze({
     fontSize: 13,
     fontWeight: 600,
     textColor: '#f1f5f9',
-    bgColor: '#020617',
-    bgOpacity: 0.82,
+    bgColor: '#12141a',
+    bgOpacity: 0.86,
     radius: 11,
     maxWidth: 680,
     animation: 'fade-up',
@@ -202,7 +211,7 @@ export const DEFAULT_DIRECTOR = Object.freeze({
     theme: 'dark-glass',
     fontSize: 13,
     maxWidth: 320,
-    accentColor: '#38bdf8',
+    accentColor: '#3b82f6',
   }),
   intro: Object.freeze({
     enabled: false,
@@ -281,10 +290,24 @@ export function resolveMotionPacing(director) {
   };
 }
 
+export function resolveHighlightStyle(director) {
+  const dir = normalizeDirector(director);
+  const hl = dir.highlight || DEFAULT_DIRECTOR.highlight;
+  return {
+    style: HIGHLIGHT_STYLES.includes(hl.style) ? hl.style : DEFAULT_DIRECTOR.highlight.style,
+    color: cleanColor(hl.color, DEFAULT_DIRECTOR.highlight.color),
+    strokeWidth: round(clamp(hl.strokeWidth ?? DEFAULT_DIRECTOR.highlight.strokeWidth, 1, 5), 2),
+    radius: Math.round(clamp(hl.radius ?? DEFAULT_DIRECTOR.highlight.radius, 0, 24)),
+    padding: Math.round(clamp(hl.padding ?? DEFAULT_DIRECTOR.highlight.padding, 0, 16)),
+    pulse: hl.pulse !== false,
+  };
+}
+
 export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const b = src.backdrop && typeof src.backdrop === 'object' ? src.backdrop : {};
   const sp = src.spotlight && typeof src.spotlight === 'object' ? src.spotlight : {};
+  const hl = src.highlight && typeof src.highlight === 'object' ? src.highlight : {};
   const cur = src.cursor && typeof src.cursor === 'object' ? src.cursor : {};
   const pac = src.pacing && typeof src.pacing === 'object' ? src.pacing : {};
   const cap = src.caption && typeof src.caption === 'object' ? src.caption : {};
@@ -338,6 +361,14 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
     spotlight: {
       enabled: sp.enabled !== undefined ? Boolean(sp.enabled) : DEFAULT_DIRECTOR.spotlight.enabled,
       dimOpacity: round(clamp(sp.dimOpacity ?? DEFAULT_DIRECTOR.spotlight.dimOpacity, 0, 0.8), 2),
+    },
+    highlight: {
+      style: HIGHLIGHT_STYLES.includes(hl.style) ? hl.style : DEFAULT_DIRECTOR.highlight.style,
+      color: cleanColor(hl.color, DEFAULT_DIRECTOR.highlight.color),
+      strokeWidth: round(clamp(hl.strokeWidth ?? DEFAULT_DIRECTOR.highlight.strokeWidth, 1, 5), 2),
+      radius: Math.round(clamp(hl.radius ?? DEFAULT_DIRECTOR.highlight.radius, 0, 24)),
+      padding: Math.round(clamp(hl.padding ?? DEFAULT_DIRECTOR.highlight.padding, 0, 16)),
+      pulse: hl.pulse !== undefined ? Boolean(hl.pulse) : DEFAULT_DIRECTOR.highlight.pulse,
     },
     cursor: {
       preset: cursorPreset,
@@ -423,6 +454,7 @@ export function extractCompactScript(session) {
     director: {
       backdrop: director.backdrop,
       spotlight: director.spotlight,
+      highlight: director.highlight,
       cursor: director.cursor,
       pacing: director.pacing,
       caption: director.caption,
@@ -446,6 +478,7 @@ export function extractCompactScript(session) {
         durationMs: step.durationMs ?? 1100,
         holdMs: step.holdMs ?? 1400,
         spotlight: step.spotlight !== false,
+        highlightEnabled: step.highlightEnabled !== false,
         hasTargetRect: Boolean(step.nRect),
       };
       if (step.desktop) {
@@ -480,7 +513,7 @@ export function buildAiDirectorPrompt(session, { lang = 'zh', goal = '' } = {}) 
       '要求：',
       '1. 只输出一个合法的 JSON 对象（可用 ```json 包裹），不要删减或改写步骤 `id`。',
       '2. 字幕 `label` 要短促有力（8~18字），悬浮气泡 `calloutTitle` 突出价值点，`calloutBody` 一句话说清好处（15~36字）。',
-      `3. \`director.backdrop.preset\` 可选：${presetList}；\`director.callout.style\` 可选：floating | bar | both | none。`,
+      '3. `director.backdrop.preset` 可选：' + presetList + '；`director.highlight.style` 可选：halo | brackets | lift | outline | none；`director.callout.style` 可选：floating | bar | both | none。',
       '4. 可开启 `director.intro`（片头标题卡）与 `director.outro`（片尾行动号召卡），按重点微调每步 `scale`（1.0~2.2）与 `holdMs`（1000~2800）。',
       '',
       '返回 JSON 结构示例：',
@@ -521,7 +554,7 @@ export function buildAiDirectorPrompt(session, { lang = 'zh', goal = '' } = {}) 
     'Rules:',
     '1. Return ONLY one valid JSON object (optionally wrapped in ```json fences). Keep step `id` values intact.',
     '2. Keep `label` concise (4–8 words), `calloutTitle` benefit-driven, and `calloutBody` a single crisp sentence.',
-    `3. Valid \`director.backdrop.preset\` values: ${presetList}. Valid \`director.callout.style\` values: floating | bar | both | none.`,
+    `3. Valid \`director.backdrop.preset\` values: ${presetList}. Valid \`director.highlight.style\` values: halo | brackets | lift | outline | none. Valid \`director.callout.style\` values: floating | bar | both | none.`,
     '4. Enable `director.intro` and `director.outro` cards as appropriate, and tune `scale` (1.0–2.2) and `holdMs` (1000–2800).',
     '',
     'Recorded timeline (input):',
@@ -593,6 +626,7 @@ export function applyDirectorPatch(session, patchOrText) {
     const merged = {
       backdrop: { ...currentDirector.backdrop, ...(d.backdrop || {}) },
       spotlight: { ...currentDirector.spotlight, ...(d.spotlight || {}) },
+      highlight: { ...currentDirector.highlight, ...(d.highlight || {}) },
       cursor: { ...currentDirector.cursor, ...(d.cursor || {}) },
       pacing: { ...currentDirector.pacing, ...(d.pacing || {}) },
       caption: { ...currentDirector.caption, ...(d.caption || {}) },
@@ -645,6 +679,7 @@ export function applyDirectorPatch(session, patchOrText) {
       if (typeof item.calloutTitle === 'string') target.calloutTitle = item.calloutTitle.trim().slice(0, 120);
       if (typeof item.calloutBody === 'string') target.calloutBody = item.calloutBody.trim().slice(0, 360);
       if (typeof item.spotlight === 'boolean') target.spotlight = item.spotlight;
+      if (typeof item.highlightEnabled === 'boolean') target.highlightEnabled = item.highlightEnabled;
       if (typeof item.zoomEnabled === 'boolean' && target.kind !== 'result') {
         target.zoomEnabled = item.zoomEnabled;
         if (!item.zoomEnabled) target.scale = 1;

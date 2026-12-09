@@ -6,19 +6,57 @@ const el = {
   dragGrip: document.getElementById('drag-grip'),
   stepBadge: document.getElementById('step-badge'),
   snapBtn: document.getElementById('snap-btn'),
+  snapLabel: document.getElementById('snap-label'),
   undoBtn: document.getElementById('undo-btn'),
+  undoLabel: document.getElementById('undo-label'),
   pauseBtn: document.getElementById('pause-btn'),
+  pauseIcon: document.getElementById('pause-icon'),
+  pauseLabel: document.getElementById('pause-label'),
   stopBtn: document.getElementById('stop-btn'),
+  stopLabel: document.getElementById('stop-label'),
 };
 
+const COPY = {
+  zh: {
+    step: (n) => `${n} 步`,
+    snap: '补拍',
+    undo: '撤回',
+    pause: '暂停',
+    resume: '继续',
+    stop: '停止',
+  },
+  en: {
+    step: (n) => `${n} step${n === 1 ? '' : 's'}`,
+    snap: 'Snap',
+    undo: 'Undo',
+    pause: 'Pause',
+    resume: 'Resume',
+    stop: 'Stop',
+  },
+};
+
+let lang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
 let paused = false;
 let stepCount = 0;
 let flashTimer = 0;
 
+function applyLocale() {
+  const c = COPY[lang] || COPY.en;
+  if (el.snapLabel) el.snapLabel.textContent = c.snap;
+  if (el.undoLabel) el.undoLabel.textContent = c.undo;
+  if (el.stopLabel) el.stopLabel.textContent = c.stop;
+}
+
 function render() {
-  el.stepBadge.textContent = `${stepCount} 步`;
+  const c = COPY[lang] || COPY.en;
+  el.stepBadge.textContent = c.step(stepCount);
   el.capsule.classList.toggle('is-paused', paused);
-  el.pauseBtn.textContent = paused ? '▶ 继续' : '⏸ 暂停';
+  if (el.pauseLabel) el.pauseLabel.textContent = paused ? c.resume : c.pause;
+  if (el.pauseIcon) {
+    el.pauseIcon.innerHTML = paused
+      ? '<polygon points="6.5,4.5 16,10 6.5,15.5"/>'
+      : '<rect x="5" y="4.5" width="3.2" height="11" rx="1"/><rect x="11.8" y="4.5" width="3.2" height="11" rx="1"/>';
+  }
   if (el.undoBtn) el.undoBtn.disabled = stepCount <= 0;
 }
 
@@ -57,12 +95,19 @@ el.stopBtn.addEventListener('click', () => {
 });
 
 async function boot() {
-  const statusRes = await invoke?.('desktop_get_recording_status').catch(() => null);
+  const [settingsRes, statusRes] = await Promise.all([
+    invoke?.('workspace_get_settings').catch(() => null),
+    invoke?.('desktop_get_recording_status').catch(() => null),
+  ]);
+  if (settingsRes?.ok && (settingsRes.settings?.lang === 'en' || settingsRes.settings?.lang === 'zh')) {
+    lang = settingsRes.settings.lang;
+  }
+  applyLocale();
   if (statusRes?.ok && statusRes.snapshot) {
     paused = Boolean(statusRes.snapshot.paused);
     stepCount = Number(statusRes.snapshot.stepCount) || 0;
-    render();
   }
+  render();
 
   listen?.('clickdemo://step-captured', (event) => {
     const payload = event?.payload || {};

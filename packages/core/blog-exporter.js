@@ -8,7 +8,7 @@
  */
 
 import { redactText } from './pii-redactor.js';
-import { hexToRgba } from './director.js';
+import { hexToRgba, resolveHighlightStyle } from './director.js';
 
 function clamp01(v) {
   const n = Number(v);
@@ -428,6 +428,102 @@ function drawClickLoupe(ctx, source, step, w, h) {
   ctx.restore();
 }
 
+function drawBlogTargetHighlight(ctx, rx, ry, rw, rh, boxR, hl, scale) {
+  const sw = Math.max(1.5, hl.strokeWidth * scale);
+  ctx.save();
+  if (hl.style === 'halo') {
+    ctx.shadowColor = hexToRgba(hl.color, 0.42);
+    ctx.shadowBlur = Math.max(8, Math.round(14 * scale));
+    roundedRectPath(ctx, rx, ry, rw, rh, boxR);
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.lineWidth = sw + Math.max(1.5, 1.8 * scale);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    const exp = Math.max(0.8, 1.2 * scale);
+    roundedRectPath(ctx, rx - exp, ry - exp, rw + exp * 2, rh + exp * 2, boxR + exp);
+    ctx.strokeStyle = hexToRgba(hl.color, 0.96);
+    ctx.lineWidth = sw;
+    ctx.stroke();
+  } else if (hl.style === 'brackets') {
+    const leg = Math.max(8, Math.min(22 * scale, Math.min(rw, rh) * 0.28));
+    const cr = Math.min(boxR, leg * 0.45);
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(rx, ry + leg);
+      ctx.lineTo(rx, ry + cr);
+      ctx.quadraticCurveTo(rx, ry, rx + cr, ry);
+      ctx.lineTo(rx + leg, ry);
+      ctx.moveTo(rx + rw - leg, ry);
+      ctx.lineTo(rx + rw - cr, ry);
+      ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + cr);
+      ctx.lineTo(rx + rw, ry + leg);
+      ctx.moveTo(rx + rw, ry + rh - leg);
+      ctx.lineTo(rx + rw, ry + rh - cr);
+      ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - cr, ry + rh);
+      ctx.lineTo(rx + rw - leg, ry + rh);
+      ctx.moveTo(rx + leg, ry + rh);
+      ctx.lineTo(rx + cr, ry + rh);
+      ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - cr);
+      ctx.lineTo(rx, ry + rh - leg);
+    };
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    trace();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = sw + Math.max(1.6, 2 * scale);
+    ctx.stroke();
+    trace();
+    ctx.strokeStyle = hexToRgba(hl.color, 0.96);
+    ctx.lineWidth = sw + 0.4;
+    ctx.stroke();
+  } else if (hl.style === 'lift') {
+    ctx.shadowColor = 'rgba(2,6,23,0.34)';
+    ctx.shadowBlur = Math.max(12, Math.round(18 * scale));
+    ctx.shadowOffsetY = Math.max(3, Math.round(5 * scale));
+    roundedRectPath(ctx, rx, ry, rw, rh, boxR);
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = Math.max(1.2, 1.4 * scale);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    roundedRectPath(ctx, rx - 1, ry - 1, rw + 2, rh + 2, boxR + 1);
+    ctx.strokeStyle = hexToRgba(hl.color, 0.72);
+    ctx.lineWidth = Math.max(1.2, sw * 0.85);
+    ctx.stroke();
+  } else {
+    roundedRectPath(ctx, rx, ry, rw, rh, boxR);
+    ctx.fillStyle = hexToRgba(hl.color, 0.08);
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(hl.color, 0.94);
+    ctx.lineWidth = sw;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCornerStepBadge(ctx, num, bx, by, color, scale) {
+  const r = Math.max(10, Math.round(12 * scale));
+  ctx.save();
+  ctx.shadowColor = 'rgba(2,6,23,0.36)';
+  ctx.shadowBlur = Math.round(8 * scale);
+  ctx.shadowOffsetY = Math.round(2 * scale);
+  ctx.beginPath();
+  ctx.arc(bx, by, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1.8, 2.2 * scale);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 ${Math.max(10, Math.round(11.5 * scale))}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(num), bx, by + 0.5);
+  ctx.restore();
+}
+
 /**
  * Composites a step screenshot with its vector annotations, optional click target ring,
  * optional smart crop / loupe detail lens (`cropMode: 'full' | 'focus' | 'loupe'`),
@@ -459,47 +555,59 @@ export function renderAnnotatedFrameCanvas(source, step, options = {}) {
       h,
     );
   } else {
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#111318';
     ctx.fillRect(0, 0, w, h);
   }
 
-  // Subtle click indicator ring for click/input steps in static blog screenshots.
+  // Click highlight box + non-obstructive outer-corner step badge for static blog screenshots.
   const showHotspot = options.showHotspot !== false && step && step.kind !== 'result' && step.kind !== 'shortcut';
+  const hl = resolveHighlightStyle(options.director);
   if (showHotspot && Number.isFinite(step.nx) && Number.isFinite(step.ny)) {
     const scale = Math.max(0.7, w / 1280);
     const nx = (clamp01(step.nx) - crop.sx) / crop.sw;
     const ny = (clamp01(step.ny) - crop.sy) / crop.sh;
     const cx = nx * w;
     const cy = ny * h;
-    ctx.save();
-    if (step.nRect && step.nRect.w > 0.004 && step.nRect.h > 0.004) {
-      const rx = ((clamp01(step.nRect.x) - crop.sx) / crop.sw) * w - 3;
-      const ry = ((clamp01(step.nRect.y) - crop.sy) / crop.sh) * h - 3;
-      const rw = (clamp01(step.nRect.w) / crop.sw) * w + 6;
-      const rh = (clamp01(step.nRect.h) / crop.sh) * h + 6;
-      roundedRectPath(ctx, rx, ry, rw, rh, Math.max(5, 8 * scale));
-      ctx.fillStyle = 'rgba(14,165,233,0.12)';
-      ctx.strokeStyle = 'rgba(14,165,233,0.92)';
-      ctx.lineWidth = Math.max(2, 2.4 * scale);
+    const hasRect = Boolean(step.nRect && step.nRect.w > 0.004 && step.nRect.h > 0.004);
+
+    if (hasRect && step.highlightEnabled !== false && hl.style !== 'none') {
+      const pad = Math.round(hl.padding * scale);
+      const rx = ((clamp01(step.nRect.x) - crop.sx) / crop.sw) * w - pad;
+      const ry = ((clamp01(step.nRect.y) - crop.sy) / crop.sh) * h - pad;
+      const rw = (clamp01(step.nRect.w) / crop.sw) * w + pad * 2;
+      const rh = (clamp01(step.nRect.h) / crop.sh) * h + pad * 2;
+      const boxR = Math.min(Math.round(hl.radius * scale), Math.max(3, Math.min(rw, rh) * 0.45));
+      drawBlogTargetHighlight(ctx, rx, ry, rw, rh, boxR, hl, scale);
+
+      if (options.stepNumber != null) {
+        const badgeR = Math.max(10, Math.round(12 * scale));
+        const bx = rx > badgeR + 10 ? rx - Math.round(badgeR * 0.35) : Math.min(w - badgeR - 6, rx + rw + Math.round(badgeR * 0.35));
+        const by = ry > badgeR + 10 ? ry - Math.round(badgeR * 0.35) : Math.min(h - badgeR - 6, ry + rh + Math.round(badgeR * 0.35));
+        drawCornerStepBadge(ctx, options.stepNumber, bx, by, hl.color, scale);
+      }
+    } else if (!hasRect || hl.style === 'none') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.round(13 * scale), 0, Math.PI * 2);
+      ctx.fillStyle = hexToRgba(hl.color, 0.16);
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = Math.max(2.5, 3.2 * scale);
       ctx.fill();
       ctx.stroke();
-    }
-    ctx.beginPath();
-    ctx.arc(cx, cy, Math.round(14 * scale), 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(14,165,233,0.22)';
-    ctx.strokeStyle = '#0ea5e9';
-    ctx.lineWidth = Math.max(2, 2.5 * scale);
-    ctx.fill();
-    ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, Math.round(4.5 * scale), 0, Math.PI * 2);
-    ctx.fillStyle = '#0ea5e9';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(1.5, 2 * scale);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+      ctx.strokeStyle = hl.color;
+      ctx.lineWidth = Math.max(1.8, 2 * scale);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.round(4 * scale), 0, Math.PI * 2);
+      ctx.fillStyle = hl.color;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.4, 1.8 * scale);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   if (cropMode === 'loupe' && source) {
@@ -771,16 +879,16 @@ export function renderLongGuideCanvas(session, stepMedia = [], options = {}) {
   const ctx = canvas.getContext('2d');
 
   // Background.
-  ctx.fillStyle = isDark ? '#0b1120' : '#f8fafc';
+  ctx.fillStyle = isDark ? '#0c0d10' : '#f4f5f7';
   ctx.fillRect(0, 0, width, totalH);
 
   // Subtle accent bar across top.
   const barGrad = ctx.createLinearGradient(0, 0, width, 0);
-  barGrad.addColorStop(0, '#0284c7');
-  barGrad.addColorStop(0.5, '#38bdf8');
+  barGrad.addColorStop(0, '#2563eb');
+  barGrad.addColorStop(0.5, '#3b82f6');
   barGrad.addColorStop(1, '#6366f1');
   ctx.fillStyle = barGrad;
-  ctx.fillRect(0, 0, width, 6);
+  ctx.fillRect(0, 0, width, 5);
 
   // Header text.
   let y = 56;
@@ -805,7 +913,7 @@ export function renderLongGuideCanvas(session, stepMedia = [], options = {}) {
 
   // Step count badge line.
   y += 10;
-  ctx.fillStyle = isDark ? '#38bdf8' : '#0284c7';
+  ctx.fillStyle = isDark ? '#60a5fa' : '#2563eb';
   ctx.font = '600 13px "Segoe UI", "PingFang SC", system-ui, sans-serif';
   ctx.fillText(
     lang === 'zh' ? `共 ${steps.length} 个步骤 · ClickVideo 图文教程` : `${steps.length} STEPS · CLICKVIDEO GUIDE`,
@@ -819,14 +927,14 @@ export function renderLongGuideCanvas(session, stepMedia = [], options = {}) {
     if (y + item.cardH > totalH - 12) return;
 
     ctx.save();
-    ctx.shadowColor = isDark ? 'rgba(2,6,23,0.45)' : 'rgba(15,23,42,0.06)';
+    ctx.shadowColor = isDark ? 'rgba(0,0,0,0.45)' : 'rgba(17,19,24,0.06)';
     ctx.shadowBlur = 22;
     ctx.shadowOffsetY = 6;
     roundedRectPath(ctx, padX, y, contentW, item.cardH, 16);
-    ctx.fillStyle = isDark ? '#111a2e' : '#ffffff';
+    ctx.fillStyle = isDark ? '#15171e' : '#ffffff';
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.16)' : '#e2e8f0';
+    ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(17,19,24,0.09)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
@@ -839,9 +947,9 @@ export function renderLongGuideCanvas(session, stepMedia = [], options = {}) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(innerX + badgeR, innerY + badgeR, badgeR, 0, Math.PI * 2);
-    ctx.fillStyle = isDark ? '#38bdf8' : '#0284c7';
+    ctx.fillStyle = isDark ? '#3b82f6' : '#2563eb';
     ctx.fill();
-    ctx.fillStyle = isDark ? '#06202f' : '#ffffff';
+    ctx.fillStyle = '#ffffff';
     ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

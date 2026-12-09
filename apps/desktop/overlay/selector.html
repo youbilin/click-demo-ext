@@ -10,11 +10,23 @@
   <div id="backdrop" class="backdrop"></div>
   <div id="highlight" class="highlight" hidden>
     <div id="highlight-badge" class="highlight-badge"></div>
+    <div id="highlight-interior" class="highlight-interior"></div>
+    <button type="button" class="hl-handle" data-resize="nw" aria-label="Resize top-left"></button>
+    <button type="button" class="hl-handle" data-resize="n" aria-label="Resize top"></button>
+    <button type="button" class="hl-handle" data-resize="ne" aria-label="Resize top-right"></button>
+    <button type="button" class="hl-handle" data-resize="e" aria-label="Resize right"></button>
+    <button type="button" class="hl-handle" data-resize="se" aria-label="Resize bottom-right"></button>
+    <button type="button" class="hl-handle" data-resize="s" aria-label="Resize bottom"></button>
+    <button type="button" class="hl-handle" data-resize="sw" aria-label="Resize bottom-left"></button>
+    <button type="button" class="hl-handle" data-resize="w" aria-label="Resize left"></button>
   </div>
 
   <div id="region-actions" class="region-actions" hidden>
     <span id="region-size" class="region-size"></span>
-    <button id="region-confirm" class="pill-btn primary" type="button">● 开始录制</button>
+    <button id="region-confirm" class="pill-btn primary" type="button">
+      <svg viewBox="0 0 20 20" width="11" height="11" fill="currentColor" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/></svg>
+      <span id="region-confirm-label">开始录制</span>
+    </button>
     <button id="region-reset" class="pill-btn" type="button">重选</button>
   </div>
 
