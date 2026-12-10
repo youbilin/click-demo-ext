@@ -1,0 +1,20 @@
+const paths: Record<string, string> = {
+  home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
+  film: 'M4 3h16v18H4ZM4 8h16M4 16h16M8 3v18M16 3v18', spark: 'm12 3 2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7ZM20 2v4M18 4h4',
+  image: 'M3 4h18v16H3ZM3 16l6-6 5 5 3-3 4 4M16 8h.01', user: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2',
+  settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1Z',
+  search: 'M15 15l6 6M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z', plus: 'M12 4v16M4 12h16', close: 'm5 5 14 14M19 5 5 19',
+  arrow: 'M19 12H5m7-7-7 7 7 7', upload: 'M12 16V3m-5 5 5-5 5 5M3 16v5h18v-5', folder: 'M3 5h6l2 3h10v12H3Z',
+  play: 'm8 4 12 8-12 8Z', pause: 'M8 4v16M16 4v16', stop: 'M5 5h14v14H5Z', mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8',
+  camera: 'M3 6h12v12H3Zm12 4 6-4v12l-6-4', monitor: 'M2 3h20v14H2ZM12 17v4M7 21h10',
+  link: 'm9 15 6-6M8 16l-1 1a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m0 12a4 4 0 0 0 6 0l5-5a4 4 0 0 0-6-6l-1 1',
+  undo: 'M3 10h11a7 7 0 0 1 0 14M3 10l5-5M3 10l5 5', redo: 'M21 10H10a7 7 0 0 0 0 14M21 10l-5-5M21 10l-5 5',
+  check: 'm4 12 5 5L20 6', chevron: 'm7 10 5 5 5-5', volume: 'M3 9h4l5-5v16l-5-5H3ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
+  zoom: 'M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM10 6v8M6 10h8', scissors: 'm8 8 13 13M8 16 21 3M8 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM8 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  trash: 'M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 10v7M14 10v7', code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 3l-4 18',
+  text: 'M3 4h18M12 4v17M7 21h10', download: 'M12 3v13m-5-5 5 5 5-5M3 16v5h18v-5', circle: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', square: 'M4 4h16v16H4Z',
+  sun: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 1v3M12 20v3M1 12h3M20 12h3M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2',
+  moon: 'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z', copy: 'M8 8h13v13H8ZM16 8V3H3v13h5', external: 'M14 3h7v7M21 3 10 14M10 3H3v18h18v-7',
+  refresh: 'M21 8a9 9 0 1 0 0 8M21 2v6h-6', grip: 'M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01',
+};
+export function Icon({ name, size = 18 }: { name: string; size?: number }) { return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] || paths.film}/></svg>; }

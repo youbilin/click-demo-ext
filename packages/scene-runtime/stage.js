@@ -22,7 +22,7 @@ async function getScene(scene) {
     iframe = document.createElement('iframe'); iframe.setAttribute('sandbox', 'allow-scripts'); iframe.style.visibility = 'hidden';
     const ready = new Promise((resolve, reject) => { iframe.onload = resolve; iframe.onerror = () => reject(new Error('Scene page failed to load.')); });
     iframe.src = `${baseUrl}scene/${scene.id}`; document.getElementById('visual').append(iframe); await ready;
-    await sceneCommand(iframe, 'init', [scene.props || {}, { width, height, fps: project.canvas.fps, durationMs: scene.durationMs, theme: scene.theme || project.canvas.theme,
+    await sceneCommand(iframe, 'init', [scene.props || {}, { width, height, fps: project.canvas.fps, durationMs: scene.originalDurationMs || scene.durationMs, theme: scene.theme || project.canvas.theme,
       assetsBaseUrl: `${baseUrl}asset/${scene.assetsBase || `scenes/${scene.id}/assets/`}` }], 10000);
     sceneFrames.set(scene.id, iframe);
     if (sceneFrames.size > 3) { const [oldId, old] = sceneFrames.entries().next().value; await sceneCommand(old, 'destroy', []); old.remove(); sceneFrames.delete(oldId); }
@@ -97,7 +97,7 @@ window.__CV_STAGE__ = {
     await document.fonts.ready;
     return { durationMs: timeline.totalMs };
   },
-  async seek(timeMs, frameIndex, audioEnergy = 0) {
+  async seek(timeMs, frameIndex, audioEnergy = 0, livePreview = false) {
     const state = sampleTimelineState(timeline, timeMs), sourceTime = state.sourceTimeMs ?? timeMs;
     const scene = { ...project.tracks.visual[state.sceneIndex], startMs: state.scene.startMs, durationMs: state.scene.durationMs }, activeWord = drawCaptions(sourceTime, state);
     for (const iframe of sceneFrames.values()) iframe.style.visibility = 'hidden';
@@ -105,12 +105,13 @@ window.__CV_STAGE__ = {
     if (scene.type === 'capture-step') drawTimelineFrame(capture.getContext('2d'), timeline, frames, timeMs, width, height, { showLabels: !project.tracks.captions.length });
     else if (scene.type === 'code-scene') {
       const iframe = await getScene(scene); iframe.style.visibility = 'visible';
-      await sceneCommand(iframe, 'seek', [sourceTime - scene.startMs, { progress: Math.min(1, Math.max(0, (sourceTime - scene.startMs) / scene.durationMs)), frameIndex, audioEnergy, activeWord }]);
+      const localTime = sourceTime - scene.startMs + (scene.sourceOffsetMs || 0);
+      await sceneCommand(iframe, 'seek', [localTime, { progress: Math.min(1, Math.max(0, localTime / (scene.originalDurationMs || scene.durationMs))), frameIndex, audioEnergy, activeWord }]);
     } else await mediaFrame(clip, scene.src, (scene.trimStartMs || 0) + (sourceTime - scene.startMs) * (scene.playbackRate || 1));
     await drawWebcam(sourceTime, state);
     void document.body.offsetHeight;
     await document.fonts.ready;
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await new Promise((resolve) => requestAnimationFrame(() => livePreview ? resolve() : requestAnimationFrame(resolve)));
     return { sceneId: scene.id, activeWord, timeMs };
   },
   async destroy() { for (const iframe of sceneFrames.values()) { await sceneCommand(iframe, 'destroy', []); iframe.remove(); } sceneFrames.clear(); videos.clear(); },

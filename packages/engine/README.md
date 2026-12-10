@@ -3,6 +3,8 @@
 Engine dependencies are isolated from the dependency-free core and Chrome extension.
 Use Node 20.3 or later, Chromium/Chrome/Edge, and FFmpeg with FFprobe.
 
+Studio 2.0 uses its own React / TypeScript package and requires Node 20.19+ or 22.12+. Install it with `npm ci --prefix packages/studio-app`, build with `npm run build --prefix packages/studio-app`, and start the Bridge below. The Bridge serves the built interface, authenticates project/media requests, and supplies isolated Stage preview capabilities. Project creation follows current global style presets. Every editor mutation requires a revision; file events update the workbench without refreshing.
+
 ```powershell
 npm ci --prefix packages/engine
 node packages/engine/cli.mjs presets
@@ -71,6 +73,8 @@ depends on the network; cached synthesis makes subsequent edits incremental.
 将终端中的一次性配对码粘贴到扩展的「连接桌面端」。扩展只在配对时申请可选本机访问权限，获得独立的导入权限令牌；配置中只保存令牌摘要。录完后可单次推送或开启自动推送。接收端再次执行像素 OCR 脱敏，保存 before/after/微帧和可编辑输入。
 
 `bridge/client.mjs` 为本机 MCP 和原生宿主提供鉴权请求。项目写入必须提供 `expectedRevision`；文件监听通过一次性 WebSocket ticket 推送更新。渲染、封面、配音采用可查询和取消的任务队列，设置与提词器接口共用同一用户配置。
+
+React 工作台还提供安全图文/互动预览、FFmpeg 真解码波形、实际混音预听、素材导入和不可变 ADR take。HTML、图文 ZIP、GIF 与全套交付包通过同一可查询任务队列导出；GIF 和 MP4 共用 Stage，封面与导出文件只通过鉴权素材接口访问。浏览器设备录制支持 48MB 以内的独立 microphone/webcam WebM，先无损补齐容器时长再附着到场景。
 
 ## 真人字幕与剪除气口
 

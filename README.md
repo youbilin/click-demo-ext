@@ -24,6 +24,8 @@
 
 v2 development adds a shared multi-track workspace, editable typing, calmer camera motion, an isolated audio/video Engine, deterministic visual scenes, cover composition and automatic Web recording. The extension can pair with the local Bridge and push recordings into the shared workspace. The [MCP v2 server](docs/MCP.md) exposes 43 tools, including real scene preflight, cached narration, human ASR and cancellable video export. See [Engine commands](packages/engine/README.md) and [verified implementation status](docs/v2/IMPLEMENTATION_STATUS.md).
 
+The [React / TypeScript Studio 2.0](packages/studio-app/README.md) provides a project hub, a six-track editing timeline, live Agent updates with undo, narration scripts, the cover workshop, separate microphone/camera ADR takes, and a queue for MP4, GIF, interactive HTML and article packages. Build the isolated Engine and Studio packages, then run `node packages/engine/bridge/serve.mjs` and pair at the local URL shown in the terminal. The extension and shared core remain dependency-free.
+
 The 1.1.0 upgrade includes production fixes, guided workflows, recording repair, project management and an Apple-inspired interface. See [1.1.0 notes](docs/RELEASE_NOTES_1.1.0.md) and [installer instructions](docs/RELEASE.md).
 
 | Choose | Capture | Local storage |

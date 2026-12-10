@@ -31,6 +31,12 @@ jobs:
       - name: Install isolated video engine
         run: npm ci --prefix packages/engine --no-audit --no-fund
 
+      - name: Build and typecheck React Studio
+        if: matrix.node == 22
+        run: |
+          npm ci --prefix packages/studio-app --no-audit --no-fund
+          npm run build --prefix packages/studio-app
+
       - name: Install media test tools
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
@@ -85,6 +91,15 @@ jobs:
 
       - name: Verify extension pairing and shared workspace push
         run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node .e2e/bridge-e2e.mjs
+
+      - name: Build React Studio and install media tools
+        run: |
+          npm ci --prefix packages/studio-app --no-audit --no-fund
+          npm run build --prefix packages/studio-app
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Verify the complete v2 workbench and separate ADR takes
+        run: node .e2e/studio-e2e.mjs
 
       - name: Verify shipped activeTab permissions and failure recovery
         working-directory: .e2e

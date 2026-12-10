@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { createProject, projectKey } from '../../core/model.js';
+import { normalizeDirector, resolveAspectViewport } from '../../core/director.js';
 import { redactMetadata } from '../../core/privacy-metadata.js';
 import { readUserConfig, writeUserConfig, getUserPresets, DEFAULT_CONFIG_DIR, createSecretStore } from '../config/index.mjs';
 import { atomicWrite, readProject, writeProject, listWorkspaceProjects, importSessionBundle, resolveProjectAsset, readProjectFrames } from '../workspace.mjs';
@@ -18,6 +19,9 @@ import { exportInteractiveHtml } from '../../core/html-exporter.js';
 import { prepareExportFrames } from '../../core/export-safety.js';
 import { createPixelScanner } from '../auto-recorder/privacy.mjs';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { createStudioService } from './studio.mjs';
+import { transcribeAudioTrack } from '../ai-router/asr.mjs';
+import { exportHtml, exportArticle, exportGif, exportDelivery } from '../render/deliverables.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url)), sha = (value) => createHash('sha256').update(value).digest('hex');
 function equal(a, b) { const x = Buffer.from(a || ''), y = Buffer.from(b || ''); return x.length === y.length && timingSafeEqual(x, y); }
@@ -48,7 +52,7 @@ export async function startBridge(options = {}) {
   let port, closed = false, activeJob = null, pendingJobs = [], pairing = { code: randomBytes(24).toString('base64url'), expires: Date.now() + 300000 }, stagePreview, importScanner;
   const nativeOrigins = new Set(config.bridge.allowedOrigins || []), extensionPairs = new Map((config.bridge.extensions || []).map((item) => [item.origin, item.digest]));
   const projectPath = (id) => { if (!projectKey(id)) throw new Error('Invalid project ID.'); const row = listWorkspaceProjects(workspaceDir).find((row) => row.projectId === id); if (!row) throw Object.assign(new Error('Project not found.'), { status: 404 }); return row.projectPath; };
-  const broadcast = (projectId, event) => { for (const [ws, subscription] of clients) if (!projectId || subscription.projectId === projectId) { if (ws.bufferedAmount > 4 * 1024 * 1024) ws.terminate(); else if (ws.readyState === 1) ws.send(JSON.stringify(redactMetadata(event))); } };
+  const broadcast = (projectId, event) => { for (const [ws, subscription] of clients) if (!projectId || subscription.projectId === '*' || subscription.projectId === projectId) { if (ws.bufferedAmount > 4 * 1024 * 1024) ws.terminate(); else if (ws.readyState === 1) ws.send(JSON.stringify(redactMetadata(event))); } };
   const emit = (projectId, type, detail = {}) => broadcast(projectId, { type, projectId, ...detail, at: Date.now() });
   function refreshWatchers() {
     for (const row of listWorkspaceProjects(workspaceDir)) if (!watchers.has(row.projectPath)) {
@@ -77,23 +81,31 @@ export async function startBridge(options = {}) {
       else if (job.kind === 'cover') job.result = await composeCover(path, settings);
       else if (job.kind === 'keyframes') job.result = await renderSceneKeyframes(path, settings);
       else if (job.kind === 'tts') job.result = await synthesizeVoiceover(path, settings);
+      else if (job.kind === 'asr') job.result = await transcribeAudioTrack(path, settings);
+      else if (job.kind === 'html') job.result = await exportHtml(path);
+      else if (job.kind === 'article') job.result = await exportArticle(path);
+      else if (job.kind === 'gif') job.result = await exportGif(path, settings);
+      else if (job.kind === 'delivery') job.result = await exportDelivery(path, settings);
       else throw new Error('Unsupported job kind.');
+      if (job.result?.outputPath && !job.result.src) { const src = relative(path, job.result.outputPath).replaceAll('\\', '/'); if (src.startsWith('exports/') && !src.includes('../')) job.result.src = src; }
       job.status = 'complete'; emit(job.projectId, job.kind === 'tts' ? 'tts.ready' : 'render.completed', { jobId: job.id });
     } catch (error) { job.status = job.controller.signal.aborted ? 'cancelled' : 'failed'; job.error = redactMetadata(error.message).slice(0, 1600); emit(job.projectId, 'render.failed', { jobId: job.id, error: job.error }); }
     finally { delete job.controller; activeJob = null; processJobs(); }
   }
   function submitJob(input) {
-    projectPath(input.projectId); if (!['video', 'cover', 'keyframes', 'tts'].includes(input.kind || 'video')) throw new Error('Unknown job kind.');
+    projectPath(input.projectId); if (!['video', 'cover', 'keyframes', 'tts', 'asr', 'html', 'article', 'gif', 'delivery'].includes(input.kind || 'video')) throw new Error('Unknown job kind.');
     if (pendingJobs.length >= 20) throw new Error('The render queue is full.');
     const id = `job_${randomUUID().replaceAll('-', '')}`, job = { id, projectId: input.projectId, kind: input.kind || 'video', options: input.options || {}, status: 'queued', controller: new AbortController() }; jobs.set(id, job); pendingJobs.push(job); processJobs(); return { id, status: job.status };
   }
   const jobView = (job) => job && ({ id: job.id, projectId: job.projectId, kind: job.kind, status: job.status, progress: job.progress, result: job.result, error: job.error });
+  const studio = createStudioService({ studioDir: options.studioDir, configDir, projectPath });
   const server = createServer(async (req, res) => {
     try {
       if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) throw Object.assign(new Error('Invalid loopback host.'), { status: 403 });
       const url = new URL(req.url, `http://127.0.0.1:${port}`), path = url.pathname, origin = req.headers.origin;
       if (origin && (allowedOrigin(origin) || (path === '/v1/bridge/pair' && /^chrome-extension:\/\/[a-p]{32}$/.test(origin)))) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin'); }
       if (req.method === 'OPTIONS') { if (!allowedOrigin(origin) && !(path === '/v1/bridge/pair' && /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) throw Object.assign(new Error('Origin denied.'), { status: 403 }); res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE'); res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type'); res.writeHead(204); res.end(); return; }
+      if (allowedOrigin(origin) && studio.staticFile(req, res, url)) return;
       if (path === '/health' && req.method === 'GET') { if (!allowedOrigin(origin)) throw Object.assign(new Error('Origin denied.'), { status: 403 }); return send(res, 200, { ok: true, version: '2.0.0', instanceId }); }
       if (path === '/v1/bridge/pair' && req.method === 'POST') {
         if (!(origin === `http://127.0.0.1:${port}` || /^chrome-extension:\/\/[a-p]{32}$/.test(origin || ''))) throw Object.assign(new Error('Pairing requires the local Studio or an extension origin.'), { status: 403 });
@@ -103,9 +115,16 @@ export async function startBridge(options = {}) {
         return send(res, 200, { token, port, scope: 'studio' });
       }
       authorize(req, path);
+      if (await studio.route(req, res, url, { body: jsonBody, send, origin: `http://127.0.0.1:${port}` })) return;
+      if (path === '/v1/events/ws-ticket' && req.method === 'POST') { const ticket = randomBytes(24).toString('base64url'); tickets.set(ticket, { projectId: '*', origin, expires: Date.now() + 10000 }); return send(res, 200, { ticket }); }
       if (path === '/v1/health') return send(res, 200, { ok: true, version: '2.0.0', workspaceDir, capabilities: ['projects', 'events', 'tts', 'covers', 'render', 'dubbing'] });
       if (path === '/v1/projects' && req.method === 'GET') return send(res, 200, { projects: listWorkspaceProjects(workspaceDir) });
-      if (path === '/v1/projects' && req.method === 'POST') { const body = await jsonBody(req), project = createProject({ ...body, projectId: `project_${randomUUID().replaceAll('-', '')}` }); const dir = join(workspaceDir, project.projectId); const saved = writeProject(dir, project); refreshWatchers(); return send(res, 201, { project: saved, projectPath: dir }); }
+      if (path === '/v1/projects' && req.method === 'POST') {
+        const body = await jsonBody(req), defaults = readUserConfig(configDir).stylePresets;
+        const director = normalizeDirector({ aspectRatio: defaults.defaultAspectRatio, cameraPolicy: { mode: defaults.defaultCameraMode }, captionStyle: { template: defaults.defaultCaptionTemplate }, ...body.director });
+        const project = createProject({ ...body, director, canvas: { ...resolveAspectViewport(defaults.defaultAspectRatio), aspectRatio: defaults.defaultAspectRatio, theme: defaults.defaultTheme, ...body.canvas }, projectId: `project_${randomUUID().replaceAll('-', '')}` });
+        const dir = join(workspaceDir, project.projectId); const saved = writeProject(dir, project); refreshWatchers(); return send(res, 201, { project: saved, projectPath: dir });
+      }
       const match = /^\/v1\/projects\/([\w-]+)(?:\/(.*))?$/.exec(path);
       if (match) {
         const dir = projectPath(match[1]), resource = match[2];
@@ -115,7 +134,19 @@ export async function startBridge(options = {}) {
         if (resource === 'ws-ticket' && req.method === 'POST') { const ticket = randomBytes(24).toString('base64url'); tickets.set(ticket, { projectId: match[1], origin, expires: Date.now() + 10000 }); return send(res, 200, { ticket }); }
         if (resource === 'preview') { if (stagePreview && (stagePreview.dir !== dir || stagePreview.revision !== readProject(dir).project.revision)) { await stagePreview.stage.close(); stagePreview = null; } if (!stagePreview) stagePreview = { dir, revision: readProject(dir).project.revision, stage: await openStage(dir, { width: 960, height: 540 }) }; await stagePreview.stage.seek(Number(url.searchParams.get('timeMs')) || 0); const bytes = await stagePreview.stage.screenshot(); res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }); res.end(bytes); return; }
         if (resource === 'export-html' && req.method === 'POST') { const info = readProject(dir), safe = await prepareExportFrames(info.project, readProjectFrames(info), { renderFrame: renderRedactedFrame }); const src = 'exports/demo.html'; atomicWrite(resolveProjectAsset(dir, src), exportInteractiveHtml(safe.session, { frames: safe.frames })); return send(res, 200, { src }); }
-        if (resource?.startsWith('assets/')) { const src = decodeURIComponent(resource.slice(7)); if (!/^(frames|clips|camera|audio|covers|exports)\//.test(src)) throw new Error('This asset category is private.'); const file = resolveProjectAsset(dir, src); if (!existsSync(file)) throw Object.assign(new Error('Asset not found.'), { status: 404 }); const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.json': 'application/json' }[extname(file)] || 'application/octet-stream'; res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff' }); res.end(readFileSync(file)); return; }
+        if (resource?.startsWith('assets/')) {
+          const src = decodeURIComponent(resource.slice(7)); if (!/^(frames|clips|camera|audio|covers|exports)\//.test(src)) throw new Error('This asset category is private.');
+          if (src.startsWith('frames/')) {
+            const info = readProject(dir), safe = await prepareExportFrames(info.project, readProjectFrames(info), { renderFrame: renderRedactedFrame });
+            const { stepFrameAssets } = await import('../../core/frame-assets.js');
+            const asset = info.project.steps.flatMap(stepFrameAssets).find((frame) => frame.src === src), dataUrl = asset && safe.frames[asset.key];
+            if (!dataUrl) throw new Error('This frame is not referenced by the current project.');
+            res.writeHead(200, { 'Content-Type': /^data:([^;]+)/.exec(dataUrl)[1], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(Buffer.from(dataUrl.split(',')[1], 'base64')); return;
+          }
+          const file = resolveProjectAsset(dir, src); if (!existsSync(file)) throw Object.assign(new Error('Asset not found.'), { status: 404 });
+          const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.zip': 'application/zip', '.mp4': 'video/mp4', '.webm': 'video/webm', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.html': 'text/html', '.json': 'application/json' }[extname(file)] || 'application/octet-stream';
+          res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff' }); res.end(readFileSync(file)); return;
+        }
       }
       if (path === '/v1/bridge/import-session' && req.method === 'POST') {
         const body = await jsonBody(req), bundle = body.bundle || body;
@@ -133,6 +164,7 @@ export async function startBridge(options = {}) {
       if (path === '/v1/activity' && req.method === 'GET') return send(res, 200, { activity });
       if (path === '/v1/activity' && req.method === 'POST') { const body = await jsonBody(req); audit(body.tool, body.projectId); return send(res, 200, { ok: true }); }
       if (path === '/v1/ai/tts' && req.method === 'POST') { const body = await jsonBody(req); return send(res, 202, submitJob({ ...body, kind: 'tts' })); }
+      if (path === '/v1/ai/asr' && req.method === 'POST') { const body = await jsonBody(req); return send(res, 202, submitJob({ ...body, kind: 'asr' })); }
       if (path === '/v1/ai/image' && req.method === 'POST') { const body = await jsonBody(req); return send(res, 200, await planCoverAssets(projectPath(body.projectId), { ...body.options, configDir })); }
       if (path === '/v1/render/jobs' && req.method === 'POST') return send(res, 202, submitJob(await jsonBody(req)));
       if (path === '/v1/render/jobs' && req.method === 'GET') return send(res, 200, { jobs: [...jobs.values()].map(jobView) });
@@ -146,9 +178,9 @@ export async function startBridge(options = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   server.on('upgrade', (req, socket, head) => {
     try {
-      const url = new URL(req.url, `http://127.0.0.1:${port}`), match = /^\/v1\/projects\/([\w-]+)\/events$/.exec(url.pathname); if (!match || req.headers.host !== `127.0.0.1:${port}`) throw new Error('Invalid socket endpoint.');
-      const ticket = url.searchParams.get('ticket'), proof = tickets.get(ticket); if (!proof || proof.projectId !== match[1] || proof.origin !== req.headers.origin || proof.expires < Date.now()) throw new Error('Invalid socket ticket.'); tickets.delete(ticket); projectPath(match[1]);
-      wss.handleUpgrade(req, socket, head, (ws) => { clients.set(ws, { projectId: match[1] }); ws.on('error', () => {}); ws.on('close', () => clients.delete(ws)); ws.send(JSON.stringify({ type: 'connected', projectId: match[1] })); });
+      const url = new URL(req.url, `http://127.0.0.1:${port}`), match = /^\/v1\/projects\/([\w-]+)\/events$/.exec(url.pathname), projectId = url.pathname === '/v1/events' ? '*' : match?.[1]; if (!projectId || req.headers.host !== `127.0.0.1:${port}`) throw new Error('Invalid socket endpoint.');
+      const ticket = url.searchParams.get('ticket'), proof = tickets.get(ticket); if (!proof || proof.projectId !== projectId || proof.origin !== req.headers.origin || proof.expires < Date.now()) throw new Error('Invalid socket ticket.'); tickets.delete(ticket); if (projectId !== '*') projectPath(projectId);
+      wss.handleUpgrade(req, socket, head, (ws) => { clients.set(ws, { projectId }); ws.on('error', () => {}); ws.on('close', () => clients.delete(ws)); ws.send(JSON.stringify({ type: 'connected', projectId })); });
     } catch { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); }
   });
   async function listen(requested) { await new Promise((resolve, reject) => { const failed = (error) => { server.off('listening', ready); reject(error); }, ready = () => { server.off('error', failed); resolve(); }; server.once('error', failed); server.once('listening', ready); server.listen(requested, '127.0.0.1'); }); port = server.address().port; }
@@ -158,6 +190,6 @@ export async function startBridge(options = {}) {
   const maintenance = setInterval(() => { for (const [ticket, proof] of tickets) if (proof.expires < Date.now()) tickets.delete(ticket); refreshWatchers(); }, 1500); maintenance.unref();
   return { runtime, server, wss, projectPath, audit, emit, submitJob,
     get pairingCode() { return Buffer.from(JSON.stringify({ port, code: pairing.code })).toString('base64url'); },
-    async close() { closed = true; clearInterval(maintenance); workspaceWatcher.close(); for (const { watcher, stop } of watchers.values()) { watcher.close(); stop(); } for (const ws of clients.keys()) ws.terminate(); await new Promise((resolve) => wss.close(resolve)); for (const job of jobs.values()) job.controller?.abort(); if (stagePreview) await stagePreview.stage.close(); await importScanner?.close(); await new Promise((resolve) => server.close(resolve)); if (existsSync(runtimeFile) && JSON.parse(readFileSync(runtimeFile, 'utf8')).instanceId === instanceId) unlinkSync(runtimeFile); },
+    async close() { closed = true; clearInterval(maintenance); workspaceWatcher.close(); for (const { watcher, stop } of watchers.values()) { watcher.close(); stop(); } for (const ws of clients.keys()) ws.terminate(); await new Promise((resolve) => wss.close(resolve)); for (const job of jobs.values()) job.controller?.abort(); if (stagePreview) await stagePreview.stage.close(); await studio.close(); await importScanner?.close(); await new Promise((resolve) => server.close(resolve)); if (existsSync(runtimeFile) && JSON.parse(readFileSync(runtimeFile, 'utf8')).instanceId === instanceId) unlinkSync(runtimeFile); },
   };
 }

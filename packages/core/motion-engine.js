@@ -310,7 +310,7 @@ export function buildTimeline(session, options = {}) {
       : (step.durationMs ?? motion.durationMs);
     const sceneVoiceEnd = (session?.tracks?.audio?.voiceovers || []).filter((clip) => clip.sceneId === step.id)
       .reduce((end, clip) => Math.max(end, (Number(clip.offsetMs ?? 120)) + (Number(clip.durationMs) || 0) + 250), 0);
-    const durationMs = step.type && step.type !== 'capture-step' ? Math.max(step.durationMs, sceneVoiceEnd) : clamp(baseDuration, 260, 6000);
+    const durationMs = step.type && step.type !== 'capture-step' ? step.fixedDuration ? step.durationMs : Math.max(step.durationMs, sceneVoiceEnd) : clamp(baseDuration, 260, 6000);
     const defaultHold = index === steps.length - 1 ? (options.finalHoldMs ?? Math.max(motion.holdMs, 1800)) : motion.holdMs;
     const baseHold = hasExplicitPacing && step.holdMs
       ? Math.round(step.holdMs / pacing.speed)

@@ -105,3 +105,18 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 - 旧 initialize 协商及 2026-07-28 discover/version/complete 协议；独立消息 dispatch、进度与取消；有 Bridge 时推送 MCP activity 和文件更新。
 
 已验证：7 项 MCP v2 实际集成回归，含真实 Chromium 场景失败/非确定性拒绝、替换恢复、真实本机 HTTP TTS/ASR、stdio 同批取消和 scoped WebSocket 联动；旧 MCP 与安全导出相关 74 项回归通过。MCP 录制棚唤起目前发出桌面事件，实际 ADR UI/采集接线在下一部分实施。
+
+## 第十部分：React / TypeScript Studio 2.0
+
+- 独立 Vite / React / TypeScript 工作台与 Motion 弹簧动效；真实项目大厅、缩略图与静音悬停预览，深浅主题和可访问的窄屏属性抽屉。
+- 单标题栏、脚本栏、统一 Stage、上下文属性、多轨 NLE；V1/Z1/V2/T1/A1/A2、6px 磁吸、缩放、高度调整、重排、裁切、代码/视频拆分与手动镜头合并。重排/拆分同步场景配音、字幕、摄像头与源时间裁切。
+- 自动串行保存、100 步撤销/重做；Agent 外部写入实时热更新并进入撤销栈。脚本保存先于 TTS；安全输入改字、遮挡位置/尺寸/方式、主题、画幅、镜头与字幕属性可编辑。
+- 真实 FFmpeg 波形与混音预听；脚本/Visual Skills 拖入与三帧预检；图文、富文本/Markdown 复制和隔离的互动导览。
+- 封面工坊接入安全推荐帧、背景/人像与全局个人形象库、四模板/三画幅/200px 信息流预览；设置中心包含 DPAPI 密钥、实际 TTS 试听、模型管理和 MCP 配置。
+- ADR 独立保存麦克风/摄像头；逐镜、连续、倒计时、Space 保存、R 丢弃当前尝试并重录。历史 take 不可变，画面贴合真实语速，并接入 ASR 与去气口。
+- MP4、GIF、互动 HTML、图文 ZIP 和全套交付 ZIP 共用可取消任务队列；实时预览与专业导出共用虚拟片头片尾和 Stage。
+- CI 加入 Studio TypeScript 严格检查、生产构建和完整工作台端到端验证。扩展及 core 保持零第三方运行依赖。
+
+已验证：169 项 Node 回归（167 通过、2 项可选真实模型检查跳过）、57 项原扩展 Chromium 检查、13 项完整 Studio Chromium/FFmpeg 流程和静态检查通过。补充回归覆盖真实波形、codec WebM、ADR 历史素材、revision、预览能力隔离、快速撤销、全局默认创作预设和窄屏弹窗。已检查真实深/浅界面及封面、图文和录制棚截图。
+
+模拟媒体设备已验证麦克风/摄像头分轨，当前机器无摄像头硬件，不据此宣称实际摄像头验证通过。Windows Engine 进程托管、原生 UIA 输入、连续录屏、隐身提词器和系统文件拖出在下一原生模块完成；macOS SwiftUI 按 Phase 4 后置。

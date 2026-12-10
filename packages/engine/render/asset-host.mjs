@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { resolveProjectAsset } from '../workspace.mjs';
 import { SKILLS_ROOT, validateSceneSource } from '../scenes.mjs';
 import { stepFrameAssets } from '../../core/frame-assets.js';
+import { redactMetadata } from '../../core/privacy-metadata.js';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), RUNTIME = join(ROOT, 'packages/scene-runtime'), CORE = join(ROOT, 'packages/core');
 const MIME = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff': 'font/woff', '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.webm': 'video/webm', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg' };
 function localFile(root, name) {
@@ -36,11 +37,13 @@ export async function createAssetHost(info, safeFrames = {}) {
       if (!path.startsWith(prefix)) { res.writeHead(404); res.end(); return; }
       const route = path.slice(prefix.length), name = route.slice(route.indexOf('/') + 1);
       res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store');
-      const csp = `default-src 'none'; script-src 'self' 'unsafe-inline' ${origin}; style-src 'self' 'unsafe-inline' ${origin}; img-src 'self' data: blob: ${origin}; media-src 'self' blob: ${origin}; font-src 'self' data: ${origin}; connect-src 'none'; frame-src ${route === 'stage' ? `'self' ${origin}` : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'`;
+      const csp = `default-src 'none'; script-src 'self' 'unsafe-inline' ${origin}; style-src 'self' 'unsafe-inline' ${origin}; img-src 'self' data: blob: ${origin}; media-src 'self' blob: ${origin}; font-src 'self' data: ${origin}; connect-src ${route === 'stage' && info.embed ? "'self'" : "'none'"}; frame-src ${route === 'stage' ? `'self' ${origin}` : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'`;
       res.setHeader('Content-Security-Policy', csp);
       if (route === 'stage') {
-        res.setHeader('Content-Type', 'text/html'); res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${prefix}runtime/dist/fonts.css"><link rel="stylesheet" href="${prefix}runtime/stage.css"></head><body><div id="visual"><canvas id="capture"></canvas><video id="clip" muted playsinline></video></div><canvas id="webcam"></canvas><div id="captions"></div><script type="module" src="${prefix}runtime/stage.js"></script></body></html>`); return;
+        const parent = String(info.embed?.parentOrigin || '').replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+        res.setHeader('Content-Type', 'text/html'); res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${prefix}runtime/dist/fonts.css"><link rel="stylesheet" href="${prefix}runtime/stage.css"></head><body data-base="${prefix}" data-parent-origin="${parent}"><div id="visual"><canvas id="capture"></canvas><video id="clip" muted playsinline></video></div><canvas id="webcam"></canvas><div id="captions"></div><script type="module" src="${prefix}runtime/${info.embed ? 'stage-embed' : 'stage'}.js"></script></body></html>`); return;
       }
+      if (route === 'stage-input' && info.embed) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(redactMetadata({ project: info.project, frames: safeFrames, baseUrl: `${origin}${prefix}`, width: info.embed.width, height: info.embed.height }))); return; }
       if (route.startsWith('scene/')) {
         const scene = info.project.tracks.visual.find((item) => item.id === name);
         if (!scene || scene.type !== 'code-scene') throw new Error('Scene not found.');
