@@ -101,8 +101,10 @@ export function readProject(projectPath) {
 export function writeProject(projectDir, input, options = {}) {
   return withProjectLock(projectDir, () => {
     const file = resolveProjectAsset(projectDir, 'project.json');
-    const currentText = existsSync(file) ? readFileSync(file, 'utf8') : null;
-    const current = currentText ? JSON.parse(currentText) : null;
+    const legacy = resolveProjectAsset(projectDir, 'session.json');
+    const currentText = existsSync(file) ? readFileSync(file, 'utf8') : existsSync(legacy) ? readFileSync(legacy, 'utf8') : null;
+    const rawCurrent = currentText ? JSON.parse(currentText) : null;
+    const current = rawCurrent ? createSession(rawCurrent.session || rawCurrent) : null;
     const expected = options.expectedRevision ?? input.revision ?? 0;
     if ((current?.revision || 0) !== expected) throw new Error('The project changed on disk. Reload before saving.');
     if (current && current.projectId !== input.projectId) throw new Error('Project identity cannot change during an update.');

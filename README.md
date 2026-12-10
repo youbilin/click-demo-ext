@@ -22,7 +22,7 @@
 
 > 浏览器扩展和 Windows 桌面端均可独立录制、编辑和导出。用 `.clickdemo.json` 跨端转移截图、步骤、标注和动效，再继续编辑。
 
-v2 development adds a shared multi-track workspace, editable typing, calmer camera motion, an isolated audio/video Engine, deterministic visual scenes, cover composition and automatic Web recording. The extension can pair with the local Bridge and push recordings into the shared workspace. See [Engine commands](packages/engine/README.md) and [verified implementation status](docs/v2/IMPLEMENTATION_STATUS.md).
+v2 development adds a shared multi-track workspace, editable typing, calmer camera motion, an isolated audio/video Engine, deterministic visual scenes, cover composition and automatic Web recording. The extension can pair with the local Bridge and push recordings into the shared workspace. The [MCP v2 server](docs/MCP.md) exposes 43 tools, including real scene preflight, cached narration, human ASR and cancellable video export. See [Engine commands](packages/engine/README.md) and [verified implementation status](docs/v2/IMPLEMENTATION_STATUS.md).
 
 The 1.1.0 upgrade includes production fixes, guided workflows, recording repair, project management and an Apple-inspired interface. See [1.1.0 notes](docs/RELEASE_NOTES_1.1.0.md) and [installer instructions](docs/RELEASE.md).
 

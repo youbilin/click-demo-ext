@@ -11,7 +11,7 @@
  * Local image renderer isolated in mcp/package.json. 100% local. Never writes non-JSON-RPC output to stdout.
  */
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
@@ -37,14 +37,22 @@ import {
 } from '../packages/core/director.js';
 import { buildTimeline } from '../packages/core/motion-engine.js';
 import { exportInteractiveHtml, exportSessionJson, estimateExportSize } from '../packages/core/html-exporter.js';
-import { addRegion, isFrameAwaitingReview, moveStepTo, removeStep, updateStep } from '../packages/core/model.js';
+import { addRegion, createSession, isFrameAwaitingReview, moveStepTo, removeStep, updateStep } from '../packages/core/model.js';
 import { bytesToDataUrl, dataUrlToBytes, isVersionedBundle, sanitizeImportedSession } from '../packages/core/storage.js';
 import { advanceProject } from '../packages/core/project-versions.js';
 import { prepareExportFrames } from '../packages/core/export-safety.js';
 import { renderRedactedFrame } from './raster.mjs';
+import { redactMetadata } from '../packages/core/privacy-metadata.js';
+import { stepFrameAssets } from '../packages/core/frame-assets.js';
+import { readProject, readProjectFrames, resolveProjectAsset, writeProject } from '../packages/engine/workspace.mjs';
+import { bridgeRequest, readRuntime } from '../packages/engine/bridge/client.mjs';
+import { V2_TOOLS, handleV2Tool, closeBrowserSessions } from './v2-tools.mjs';
+import { validateArguments } from './schema.mjs';
 
-const SERVER_INFO = { name: 'clickdemo-mcp', version: '1.1.0' };
-const PROTOCOL_VERSION = '2024-11-05';
+const SERVER_INFO = { name: 'clickdemo-mcp', version: '2.0.0' };
+const PROTOCOL_VERSION = '2026-07-28';
+const SUPPORTED_VERSIONS = [PROTOCOL_VERSION, '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const PROTOCOL_META = 'io.modelcontextprotocol/protocolVersion';
 
 function parseDefaultDir() {
   const idx = process.argv.indexOf('--dir');
@@ -137,7 +145,7 @@ function readFolderFrames(projectDir, session) {
       /* ignore unreadable frame file */
     }
   }
-  const frames = {};
+  const frames = readProjectFrames({ project: session, projectDir });
   const matched = new Set();
   for (const step of session.steps || []) {
     const match = byStem.get(step.id) || (step.frameId ? byStem.get(step.frameId) : null);
@@ -162,24 +170,25 @@ function loadProject(projectPath) {
   let projectDir = dirname(abs);
   let sessionFile = abs;
   if (st.isDirectory()) {
-    const candidate = join(abs, 'session.json');
-    if (!existsSync(candidate)) throw new Error(`Folder workspace missing session.json: ${abs}`);
-    format = 'folder';
+    const candidate = existsSync(join(abs, 'project.json')) ? join(abs, 'project.json') : join(abs, 'session.json');
+    if (!existsSync(candidate)) throw new Error(`Folder workspace missing project.json or session.json: ${abs}`);
+    format = basename(candidate) === 'project.json' ? 'workspace' : 'folder';
     projectDir = abs;
     sessionFile = candidate;
-  } else if (basename(abs) === 'session.json' && existsSync(join(dirname(abs), 'frames'))) {
-    format = 'folder';
+  } else if (['project.json', 'session.json'].includes(basename(abs)) && existsSync(join(dirname(abs), 'frames'))) {
+    format = existsSync(join(dirname(abs), 'project.json')) ? 'workspace' : 'folder';
     projectDir = dirname(abs);
+    if (format === 'workspace') sessionFile = join(projectDir, 'project.json');
   }
 
   const sourceText = readFileSync(sessionFile, 'utf8');
   const raw = JSON.parse(sourceText);
-  const session = sanitizeImportedSession(raw);
+  const session = format === 'workspace' ? readProject(sessionFile).project : sanitizeImportedSession(raw);
   session.director = normalizeDirector(session.director, { stageStyle: session.stageStyle });
-  const frames = format === 'folder'
+  const frames = format !== 'bundle'
     ? readFolderFrames(projectDir, session)
     : (raw?.frames && typeof raw.frames === 'object' ? { ...raw.frames } : {});
-  return { abs: format === 'folder' ? projectDir : abs, format, projectDir, sessionFile, sourceText, session, frames, versioned: isVersionedBundle(raw, session) };
+  return { abs: format !== 'bundle' ? projectDir : abs, format, projectDir, sessionFile, sourceText, session, frames, versioned: isVersionedBundle(raw, session), baseRevision: session.revision };
 }
 
 function atomicWrite(path, bytes) {
@@ -213,6 +222,12 @@ function saveProject(target, session, frames) {
     throw new Error('The project changed on disk. Reopen it before saving.');
   }
 
+  if (info.format === 'workspace') {
+    const saved = writeProject(info.projectDir, createSession(session), { expectedRevision: info.baseRevision, updatedBy: 'mcp' });
+    Object.assign(session, saved);
+    return;
+  }
+
   if (session.revisionId && (info.format === 'folder' || info.versioned)) session = advanceProject({ ...session, updatedAt: Date.now() });
 
   if (info.format === 'folder') {
@@ -224,8 +239,12 @@ function saveProject(target, session, frames) {
       const match = /^data:image\/([a-z0-9+.-]+);base64,/i.exec(dataUrl);
       if (!match) continue;
       const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
-      const safeKey = basename(String(key));
-      const filePath = join(framesDir, `${safeKey}.${ext}`);
+      const safeKey = basename(String(key)).replace(/[^a-z0-9_.-]/gi, '_');
+      const asset = session.steps.flatMap((step) => stepFrameAssets(step).map((item) => ({ ...item, step }))).find((item) => item.key === key);
+      const src = asset?.src && !asset.src.startsWith('data:') ? asset.src : `frames/${safeKey}.${ext}`;
+      const filePath = resolveProjectAsset(info.projectDir, src);
+      if (asset?.role === 'micro') asset.step.input.microFrames[asset.index].src = src;
+      else if (asset) { asset.step.frame ||= { before: null, after: null }; asset.step.frame[asset.role] = src; }
       const nextBytes = Buffer.from(dataUrlToBytes(dataUrl));
       if (existsSync(filePath)) {
         try {
@@ -238,7 +257,7 @@ function saveProject(target, session, frames) {
     }
     const sessionFile = join(info.projectDir, 'session.json');
     if (existsSync(sessionFile)) atomicWrite(join(info.projectDir, 'session.previous.json'), readFileSync(sessionFile));
-    atomicWrite(sessionFile, exportSessionJson(session));
+    atomicWrite(sessionFile, exportSessionJson(createSession(session)));
     return;
   }
 
@@ -273,13 +292,13 @@ function checkExportFrames(session) {
 
 function textResult(obj) {
   return {
-    content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2) }],
+    content: [{ type: 'text', text: typeof obj === 'string' ? redactMetadata(obj) : JSON.stringify(redactMetadata(obj), null, 2) }],
   };
 }
 
 /* ----------------------------- MCP Tool Catalog ----------------------------- */
 
-export const TOOLS = [
+const LEGACY_TOOLS = [
   {
     name: 'list_projects',
     description: 'List local ClickDemo projects (.clickdemo.json bundles and workspace folders with session.json + frames/), scanning workspace, ~/Documents/ClickDemo, and ~/Downloads sorted newest-first.',
@@ -406,6 +425,10 @@ export const TOOLS = [
         radius: { type: 'integer', minimum: 0, maximum: 24 },
         maxWidth: { type: 'integer', minimum: 240, maximum: 960 },
         animation: { type: 'string', enum: CAPTION_ANIMATIONS },
+        template: { type: 'string', enum: ['kinetic-pop', 'apple-glass', 'dual-lang', 'minimal-outline', 'sidebar-script'] },
+        avoidUiTargets: { type: 'boolean' },
+        fontFamily: { type: 'string' },
+        wordFontSize: { type: 'integer', minimum: 16, maximum: 120 },
       },
     },
   },
@@ -560,10 +583,39 @@ export const TOOLS = [
     },
   },
 ];
+const READ_ONLY_TOOLS = new Set(['list_projects', 'inspect_project', 'get_step_screenshot', 'diagnose_demo']);
+export const TOOLS = [...LEGACY_TOOLS.map((tool) => ({ ...tool,
+  inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, expectedRevision: { type: 'integer', minimum: 0 }, configDir: { type: 'string' } } },
+  annotations: { readOnlyHint: READ_ONLY_TOOLS.has(tool.name), destructiveHint: tool.name === 'reorder_steps', idempotentHint: READ_ONLY_TOOLS.has(tool.name), openWorldHint: false },
+})), ...V2_TOOLS];
 
 /* ------------------------------ Tool Handlers ------------------------------ */
 
-export async function handleToolCall(name, args = {}) {
+export async function handleToolCall(name, args = {}, context = {}) {
+  const tool = TOOLS.find((item) => item.name === name);
+  if (!tool) throw new Error(`Unknown tool: ${name}`);
+  validateArguments(args, tool.inputSchema);
+  if (context.signal?.aborted) throw new Error('Operation cancelled.');
+  if (args.expectedRevision !== undefined && args.projectPath && name !== 'create_project') {
+    if (readProject(resolvePath(args.projectPath)).project.revision !== args.expectedRevision) throw new Error('The project changed. Reload before editing.');
+  }
+  const result = V2_TOOLS.some((item) => item.name === name)
+    ? await handleV2Tool(name, args, { resolvePath, textResult, ...context })
+    : await handleLegacyToolCall(name, args);
+  const sanitized = { ...result, content: result.content.map((item) => {
+    if (item.type !== 'text') return item;
+    try { return { ...item, text: JSON.stringify(redactMetadata(JSON.parse(item.text)), null, 2) }; }
+    catch { return { ...item, text: redactMetadata(item.text) }; }
+  }) };
+  try {
+    const configDir = args.configDir || process.env.CLICKVIDEO_CONFIG_DIR, runtime = readRuntime(configDir);
+    if (runtime) await bridgeRequest('/v1/activity', { runtime, method: 'POST', timeoutMs: 700,
+      body: { tool: name, projectId: args.projectPath ? readProject(resolvePath(args.projectPath)).project.projectId : undefined } });
+  } catch { /* The stdio server also operates without a desktop Bridge. */ }
+  return sanitized;
+}
+
+async function handleLegacyToolCall(name, args = {}) {
   switch (name) {
     case 'list_projects': {
       const dirs = searchDirs(args.dir);
@@ -571,15 +623,16 @@ export async function handleToolCall(name, args = {}) {
       const entries = [];
       const inspectFolderProject = (folderPath, label) => {
         if (seen.has(folderPath)) return;
-        const sessionPath = join(folderPath, 'session.json');
+        const sessionPath = existsSync(join(folderPath, 'project.json')) ? join(folderPath, 'project.json') : join(folderPath, 'session.json');
         if (!existsSync(sessionPath)) return;
         seen.add(folderPath);
         try {
           const sSt = statSync(sessionPath);
           if (!sSt.isFile() || sSt.size > 40 * 1024 * 1024) return;
           const raw = JSON.parse(readFileSync(sessionPath, 'utf8'));
-          const s = raw?.session || raw;
-          if (!Array.isArray(s?.steps) || s.historyOf) return;
+          const source = raw?.session || raw;
+          if ((!Array.isArray(source?.steps) && !Array.isArray(source?.tracks?.visual)) || source.historyOf) return;
+          const s = createSession(source);
           const framesDir = join(folderPath, 'frames');
           let frameCount = 0;
           let totalBytes = sSt.size;
@@ -598,6 +651,9 @@ export async function handleToolCall(name, args = {}) {
             path: folderPath,
             format: 'folder',
             title: s.title || label,
+            projectId: s.projectId,
+            revision: s.revision,
+            sceneCount: s.tracks.visual.length,
             steps: s.steps.length,
             hasFrames: frameCount > 0,
             frameCount,
@@ -656,6 +712,14 @@ export async function handleToolCall(name, args = {}) {
         projectPath: abs,
         frameCount: Object.keys(frames).length,
         script: extractCompactScript(session),
+        schemaVersion: session.schemaVersion,
+        projectId: session.projectId,
+        revision: session.revision,
+        canvas: session.canvas,
+        tracks: session.tracks,
+        scriptBlocks: session.script,
+        audioCoverage: { voicedScenes: [...new Set(session.tracks.audio.voiceovers.map((track) => track.sceneId).filter(Boolean))],
+          voiceCount: session.tracks.audio.voiceovers.length, bgmCount: session.tracks.audio.bgm.length },
       });
     }
 
@@ -744,6 +808,7 @@ export async function handleToolCall(name, args = {}) {
         throw new Error(`Unsupported aspect ratio "${args.aspectRatio}". Choose from: ${ASPECT_RATIOS.join(', ')}`);
       }
       session.director = normalizeDirector({ ...session.director, aspectRatio: args.aspectRatio }, { stageStyle: session.stageStyle });
+      session.canvas = { ...session.canvas, aspectRatio: args.aspectRatio, ...resolveAspectViewport(args.aspectRatio, session.viewport, 1920) };
       saveProject(project, session, frames);
       return textResult({
         ok: true,
@@ -776,12 +841,18 @@ export async function handleToolCall(name, args = {}) {
       const project = loadProject(args.projectPath);
       const { session, frames } = project;
       const cap = { ...session.director.caption };
-      for (const k of ['position', 'customX', 'customY', 'fontSize', 'fontWeight', 'textColor', 'bgColor', 'bgOpacity', 'radius', 'maxWidth', 'animation']) {
+      for (const k of ['position', 'customX', 'customY', 'fontSize', 'fontWeight', 'textColor', 'bgColor', 'bgOpacity', 'radius', 'maxWidth', 'animation', 'template', 'avoidUiTargets', 'fontFamily']) {
         if (args[k] !== undefined) cap[k] = args[k];
       }
-      session.director = normalizeDirector({ ...session.director, caption: cap }, { stageStyle: session.stageStyle });
+      const captionStyle = { ...session.director.captionStyle,
+        ...(args.template !== undefined ? { template: args.template } : {}),
+        ...(args.avoidUiTargets !== undefined ? { autoAvoidTarget: args.avoidUiTargets } : {}),
+        ...(args.fontFamily !== undefined ? { fontFamily: args.fontFamily } : {}),
+        ...(args.wordFontSize !== undefined ? { fontSize: args.wordFontSize } : {}),
+        ...(args.position !== undefined ? { position: args.position } : {}) };
+      session.director = normalizeDirector({ ...session.director, caption: cap, captionStyle }, { stageStyle: session.stageStyle });
       saveProject(project, session, frames);
-      return textResult({ ok: true, caption: session.director.caption });
+      return textResult({ ok: true, caption: session.director.caption, captionStyle: session.director.captionStyle });
     }
 
     case 'set_callout_style': {
@@ -845,12 +916,6 @@ export async function handleToolCall(name, args = {}) {
         const removedId = session.steps[idx].id;
         next = removeStep(session, removedId).session;
         delete frames[removedId];
-        if (project.format === 'folder') {
-          for (const ext of Object.keys(FRAME_EXT_MIME)) {
-            const candidate = join(project.projectDir, 'frames', `${basename(removedId)}${ext}`);
-            if (existsSync(candidate)) rmSync(candidate, { force: true });
-          }
-        }
       } else if (Number.isInteger(args.fromIndex) && Number.isInteger(args.toIndex)) {
         const from = findStepIndex(session, { stepIndex: args.fromIndex });
         const to = findStepIndex(session, { stepIndex: args.toIndex });
@@ -916,42 +981,80 @@ export async function handleToolCall(name, args = {}) {
       mkdirSync(framesDir, { recursive: true });
 
       const timeline = buildTimeline(session);
-      const frameFiles = [];
+      const frameFiles = new Map(), frameVariants = new Map();
       session.steps.forEach((step, idx) => {
-        const url = frameDataUrlForStep(session, frames, idx);
-        if (!url) {
-          frameFiles.push(null);
-          return;
+        const variants = {};
+        for (const asset of stepFrameAssets(step)) {
+          const url = frames[asset.key] || (asset.role === 'before' ? frameDataUrlForStep(session, frames, idx) : null);
+          if (!url) continue;
+          const mimeMatch = /^data:image\/([a-z0-9+.-]+);base64,/i.exec(url);
+          const ext = mimeMatch ? (mimeMatch[1] === 'jpeg' ? 'jpg' : mimeMatch[1]) : 'webp';
+          const suffix = asset.role === 'before' ? '' : asset.role === 'after' ? '-after' : `-micro-${asset.index}`;
+          const src = `frames/step-${String(idx + 1).padStart(2, '0')}${suffix}.${ext}`;
+          writeFileSync(join(outDir, src), dataUrlToBytes(url));
+          variants[asset.role === 'micro' ? `micro:${asset.index}` : asset.role] = src;
+          if (asset.role === 'before') frameFiles.set(step.id, src);
         }
-        const mimeMatch = /^data:image\/([a-z0-9+.-]+);base64,/i.exec(url);
-        const ext = mimeMatch ? (mimeMatch[1] === 'jpeg' ? 'jpg' : mimeMatch[1]) : 'webp';
-        const filename = `step-${String(idx + 1).padStart(2, '0')}.${ext}`;
-        writeFileSync(join(framesDir, filename), dataUrlToBytes(url));
-        frameFiles.push(`frames/${filename}`);
+        frameVariants.set(step.id, variants);
       });
+
+      const exported = createSession(session), copied = new Set();
+      const copyAsset = (src) => {
+        if (!src || src.startsWith('data:') || copied.has(src)) return;
+        const file = resolveProjectAsset(project.projectDir, src), target = resolveProjectAsset(outDir, src);
+        if (!existsSync(file) || !statSync(file).isFile()) throw new Error(`Missing media asset: ${src}`);
+        mkdirSync(dirname(target), { recursive: true });
+        if (file !== target) copyFileSync(file, target);
+        copied.add(src);
+      };
+      const copyTree = (folder) => {
+        const file = resolveProjectAsset(project.projectDir, folder);
+        if (!existsSync(file)) return;
+        for (const entry of readdirSync(file, { withFileTypes: true })) {
+          const src = `${folder.replace(/\/$/, '')}/${entry.name}`;
+          if (entry.isDirectory()) copyTree(src); else if (entry.isFile()) copyAsset(src);
+        }
+      };
+      for (const scene of exported.tracks.visual) {
+        if (scene.type === 'capture-step') {
+          const variants = frameVariants.get(scene.id) || {};
+          scene.frame.before = variants.before || null; scene.frame.after = variants.after || null;
+          for (const [index, frame] of (scene.input?.microFrames || []).entries()) frame.src = variants[`micro:${index}`] || null;
+        } else { copyAsset(scene.entry || scene.src); if (scene.assetsBase) copyTree(scene.assetsBase); }
+      }
+      for (const track of [...exported.tracks.webcam, ...Object.values(exported.tracks.audio).flat()]) {
+        copyAsset(track.src); copyAsset(track.wordsSrc);
+      }
 
       const manifest = {
         format: 'clickdemo-remotion-assets',
-        version: 1,
+        version: 2,
         title: session.title,
         viewport: session.viewport,
         totalMs: timeline.totalMs,
+        sourceTotalMs: timeline.sourceTotalMs,
+        cuts: timeline.cuts,
+        canvas: session.canvas,
+        tracks: exported.tracks,
+        script: exported.script,
         fps: 60,
         director: timeline.director,
         cursorStyle: resolveCursorStyle(timeline.director),
         pacing: resolveMotionPacing(timeline.director),
-        scenes: timeline.scenes.map((scene, idx) => ({
+        scenes: timeline.scenes.map((scene) => ({
           ...scene,
-          frameFile: frameFiles[idx],
+          frameFile: frameFiles.get(scene.id) || null,
+          frameVariants: frameVariants.get(scene.id),
         })),
       };
       const timelinePath = join(outDir, 'timeline.json');
-      writeFileSync(timelinePath, JSON.stringify(manifest, null, 2), 'utf8');
+      atomicWrite(timelinePath, JSON.stringify(redactMetadata(manifest), null, 2));
       return textResult({
         ok: true,
         outputDir: outDir,
         timelinePath,
-        exportedFrames: frameFiles.filter(Boolean).length,
+        exportedFrames: frameFiles.size,
+        exportedAssets: copied.size,
         totalMs: timeline.totalMs,
       });
     }
@@ -963,7 +1066,7 @@ export async function handleToolCall(name, args = {}) {
 
 /* ----------------------------- JSON-RPC Stdio ------------------------------ */
 
-async function handleMessage(msg) {
+export async function handleMessage(msg, context = {}) {
   if (!msg || typeof msg !== 'object') return null;
   const { id, method, params } = msg;
 
@@ -971,12 +1074,22 @@ async function handleMessage(msg) {
   if (id === undefined || id === null) return null;
 
   try {
+    const requested = params?._meta?.[PROTOCOL_META] || msg._meta?.[PROTOCOL_META];
+    if (requested && !SUPPORTED_VERSIONS.includes(requested)) {
+      return { jsonrpc: '2.0', id, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: SUPPORTED_VERSIONS, requested } } };
+    }
+    const modern = requested === PROTOCOL_VERSION;
+    const complete = (result) => modern ? { resultType: 'complete', ...result } : result;
+    if (method === 'server/discover') {
+      return { jsonrpc: '2.0', id, result: { resultType: 'complete', supportedVersions: SUPPORTED_VERSIONS,
+        capabilities: { tools: {} }, ttlMs: 3600000, cacheScope: 'public', _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_INFO } } };
+    }
     if (method === 'initialize') {
       return {
         jsonrpc: '2.0',
         id,
         result: {
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: SUPPORTED_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : '2025-11-25',
           capabilities: { tools: {} },
           serverInfo: SERVER_INFO,
         },
@@ -986,11 +1099,11 @@ async function handleMessage(msg) {
       return { jsonrpc: '2.0', id, result: {} };
     }
     if (method === 'tools/list') {
-      return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+      return { jsonrpc: '2.0', id, result: complete({ tools: TOOLS }) };
     }
     if (method === 'tools/call') {
-      const result = await handleToolCall(params?.name, params?.arguments || {});
-      return { jsonrpc: '2.0', id, result };
+      const result = await handleToolCall(params?.name, params?.arguments || {}, context);
+      return { jsonrpc: '2.0', id, result: complete(result) };
     }
     return {
       jsonrpc: '2.0',
@@ -998,13 +1111,15 @@ async function handleMessage(msg) {
       error: { code: -32601, message: `Method not found: ${method}` },
     };
   } catch (err) {
+    if (err.code === -32602) return { jsonrpc: '2.0', id, error: { code: -32602, message: redactMetadata(err.message) } };
     if (method === 'tools/call') {
       return {
         jsonrpc: '2.0',
         id,
         result: {
           isError: true,
-          content: [{ type: 'text', text: `Error: ${err?.message || String(err)}` }],
+          ...(params?._meta?.[PROTOCOL_META] === PROTOCOL_VERSION ? { resultType: 'complete' } : {}),
+          content: [{ type: 'text', text: `Error: ${redactMetadata(err?.message || String(err))}` }],
         },
       };
     }
@@ -1020,9 +1135,27 @@ const isMain = process.argv[1] && resolve(process.argv[1]).endsWith(join('mcp', 
 
 if (isMain) {
   let buffer = '';
+  const active = new Map(), tasks = new Set();
+  const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
+  const dispatch = async (msg) => {
+    if (msg.method === 'notifications/cancelled') { active.get(msg.params?.requestId)?.abort(); return; }
+    if (msg.id === undefined || msg.id === null) return;
+    if (active.has(msg.id)) { send({ jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'Duplicate active request ID' } }); return; }
+    const controller = new AbortController(); active.set(msg.id, controller);
+    try {
+      const reply = await handleMessage(msg, { signal: controller.signal,
+        onProgress: (value) => {
+          const progressToken = msg.params?._meta?.progressToken;
+          if (progressToken !== undefined) send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken,
+            progress: value.frame ?? value.done ?? value.progress ?? 0, total: value.frameCount ?? value.total ?? 1 } });
+        } });
+      if (reply) send(reply);
+    } finally { active.delete(msg.id); }
+  };
   process.stdin.setEncoding('utf8');
-  process.stdin.on('data', async (chunk) => {
+  process.stdin.on('data', (chunk) => {
     buffer += chunk;
+    if (buffer.length > 64 * 1024 * 1024) { buffer = ''; send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request exceeds 64MB' } }); return; }
     let nl;
     while ((nl = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, nl).trim();
@@ -1030,8 +1163,7 @@ if (isMain) {
       if (!line) continue;
       try {
         const msg = JSON.parse(line);
-        const reply = await handleMessage(msg);
-        if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`);
+        const task = dispatch(msg); tasks.add(task); task.finally(() => tasks.delete(task)).catch(() => {});
       } catch (err) {
         process.stdout.write(
           `${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${err?.message || err}` } })}\n`,
@@ -1039,4 +1171,7 @@ if (isMain) {
       }
     }
   });
+  process.stdin.on('end', async () => { await Promise.allSettled([...tasks]); await closeBrowserSessions(); });
+  const stop = async () => { for (const controller of active.values()) controller.abort(); await Promise.allSettled([...tasks]); await closeBrowserSessions(); process.exit(0); };
+  process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }

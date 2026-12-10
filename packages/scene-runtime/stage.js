@@ -23,7 +23,7 @@ async function getScene(scene) {
     const ready = new Promise((resolve, reject) => { iframe.onload = resolve; iframe.onerror = () => reject(new Error('Scene page failed to load.')); });
     iframe.src = `${baseUrl}scene/${scene.id}`; document.getElementById('visual').append(iframe); await ready;
     await sceneCommand(iframe, 'init', [scene.props || {}, { width, height, fps: project.canvas.fps, durationMs: scene.durationMs, theme: scene.theme || project.canvas.theme,
-      assetsBaseUrl: `${baseUrl}asset/scenes/${scene.id}/assets/` }], 10000);
+      assetsBaseUrl: `${baseUrl}asset/${scene.assetsBase || `scenes/${scene.id}/assets/`}` }], 10000);
     sceneFrames.set(scene.id, iframe);
     if (sceneFrames.size > 3) { const [oldId, old] = sceneFrames.entries().next().value; await sceneCommand(old, 'destroy', []); old.remove(); sceneFrames.delete(oldId); }
   }
@@ -68,7 +68,7 @@ async function drawWebcam(timeMs, state) {
 function drawCaptions(timeMs, state) {
   captions.replaceChildren(); const cue = (project.tracks.captions || []).find((item) => timeMs >= item.startMs && timeMs < item.endMs);
   if (!cue) return null;
-  const style = timeline.director.captionStyle, block = document.createElement('div'); block.className = 'caption-cue'; block.style.fontSize = `${style.fontSize * width / 1920}px`;
+  const style = timeline.director.captionStyle, block = document.createElement('div'); block.className = 'caption-cue'; block.style.fontSize = `${style.fontSize * width / 1920}px`; block.style.fontFamily = style.fontFamily;
   block.style.background = style.template === 'minimal-outline' ? 'transparent' : style.template === 'apple-glass' ? '#12141bd9' : '#0b1123e6';
   const showTop = style.position.startsWith('top') || (style.autoAvoidTarget && state.targetRectStage?.y > .68); captions.style.top = showTop ? '7%' : ''; captions.style.bottom = showTop ? '' : '7%';
   let activeWord = null;

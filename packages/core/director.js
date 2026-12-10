@@ -396,6 +396,7 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
       fontSize: Math.round(clamp(src.captionStyle?.fontSize ?? 42, 16, 120)),
       accentColor: cleanColor(src.captionStyle?.accentColor, '#38bdf8'),
       position: CAPTION_POSITIONS.includes(src.captionStyle?.position) ? src.captionStyle.position : 'bottom-center',
+      fontFamily: /^[\w\s,"'\-\u4e00-\u9fff]{1,160}$/.test(src.captionStyle?.fontFamily || '') ? src.captionStyle.fontFamily : 'ClickVideo Sans, sans-serif',
     },
     sfx: {
       enabled: src.sfx?.enabled !== false,

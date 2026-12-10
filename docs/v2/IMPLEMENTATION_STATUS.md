@@ -95,3 +95,13 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 - `director.timelineCuts` 记录源时间删段，统一 Stage/打字/摄像头/字幕/混音映射，支持无损撤销；人声混音正确执行轨道 trim 与 duration。
 
 已验证：真实 multipart 兼容 API、VAD 与 SRT、拼写校正/重复片段、同步时间映射与实际 PCM 混音。已实际下载固定模型，用上游 5.592 秒中文录音执行 native CPU 识别，得到 12 个 CTC 时间戳词。当前不将有稿 VAD 估算宣称为逐字语音识别，也不保证文档中的所有机器均能达到 3 秒处理 1 分钟的性能目标。
+
+## 第九部分：MCP v2 全接口与场景预检
+
+- 原 18 工具兼容 bundle/session.json，并接入 canonical project.json；新增完整清单 25 工具（原文计数为 24，实际列了 25），共 43 工具。
+- 脚本/TTS/ASR、独立镜头/输入/摄像头/音轨、Visual Skills、三帧截图、封面、自动录制、提词器事件和专业 MP4 接线；参数范围校验和返回元数据统一脱敏。
+- 自定义/预设场景在实际 Chromium 15%/50%/85% 渲染、倒拖复验之后才提交；每次替换使用新素材目录，失败不改变 head。
+- 旧工具编辑 steps 同步主轨并保留代码场景、脚本和其他轨道；恢复保留旧素材，Remotion 素材清单加入所有轨和 before/after/微帧。
+- 旧 initialize 协商及 2026-07-28 discover/version/complete 协议；独立消息 dispatch、进度与取消；有 Bridge 时推送 MCP activity 和文件更新。
+
+已验证：7 项 MCP v2 实际集成回归，含真实 Chromium 场景失败/非确定性拒绝、替换恢复、真实本机 HTTP TTS/ASR、stdio 同批取消和 scoped WebSocket 联动；旧 MCP 与安全导出相关 74 项回归通过。MCP 录制棚唤起目前发出桌面事件，实际 ADR UI/采集接线在下一部分实施。
