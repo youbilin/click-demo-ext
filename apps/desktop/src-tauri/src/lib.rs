@@ -8,6 +8,7 @@ pub mod session;
 pub mod teleprompter;
 pub mod tray;
 pub mod uia;
+pub mod video_capture;
 pub mod workspace;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -419,12 +420,21 @@ async fn desktop_cancel_selector(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
-async fn desktop_confirm_capture_target(app: AppHandle, target: CaptureTarget) -> Value {
+async fn desktop_confirm_capture_target(
+    app: AppHandle,
+    target: CaptureTarget,
+    recording_mode: Option<String>,
+) -> Value {
     let app_clone = app.clone();
     match tauri::async_runtime::spawn_blocking(move || {
         close_selector_overlay(&app_clone, false);
         let state = app_clone.state::<AppState>();
-        match state.recording.start_recording(&app_clone, target) {
+        let result = if recording_mode.as_deref() == Some("video") {
+            state.recording.start_video_recording(&app_clone, target)
+        } else {
+            state.recording.start_recording(&app_clone, target)
+        };
+        match result {
             Ok(snap) => json!({ "ok": true, "snapshot": snap }),
             Err(err) => {
                 show_main_window(&app_clone);

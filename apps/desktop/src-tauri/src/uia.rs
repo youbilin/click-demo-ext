@@ -30,6 +30,13 @@ pub struct UiaElementInfo {
     pub control_type: String,
     pub bounding_rect: Option<PhysicalRect>,
     pub is_password: bool,
+    pub is_editable: bool,
+    pub value: Option<String>,
+}
+
+/// Returns true for standard UIA text-entry control types.
+pub fn is_editable_control_type(control_type: &str) -> bool {
+    matches!(control_type.trim(), "Edit" | "Document" | "ComboBox")
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -347,15 +354,79 @@ mod win_uia {
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
     };
-    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationValuePattern,
+        UIA_ValuePatternId,
+    };
+
+    enum UiaQueryKind {
+        AtPoint { px: i32, py: i32 },
+        Focused,
+    }
 
     struct UiaRequest {
-        px: i32,
-        py: i32,
+        kind: UiaQueryKind,
         reply: Sender<Option<UiaElementInfo>>,
     }
 
     static UIA_TX: OnceLock<Sender<UiaRequest>> = OnceLock::new();
+
+    unsafe fn read_uia_element_info(el: &IUIAutomationElement) -> UiaElementInfo {
+        let control_name = el
+            .CurrentName()
+            .map(|b| b.to_string().trim().chars().take(120).collect::<String>())
+            .unwrap_or_default();
+        let control_type = el
+            .CurrentControlType()
+            .map(|ct| control_type_name(ct.0).to_string())
+            .unwrap_or_else(|_| "Control".to_string());
+        let bounding_rect = el.CurrentBoundingRectangle().ok().and_then(|r| {
+            let pr = PhysicalRect {
+                x: r.left,
+                y: r.top,
+                width: r.right - r.left,
+                height: r.bottom - r.top,
+            };
+            if pr.is_valid() {
+                Some(pr)
+            } else {
+                None
+            }
+        });
+        let is_password = el
+            .CurrentIsPassword()
+            .map(|b| b.as_bool())
+            .unwrap_or(false);
+
+        let mut is_editable = is_password || is_editable_control_type(&control_type);
+        let mut value = None;
+
+        // Security redline: NEVER read ValuePattern plaintext when the control is a password field.
+        if !is_password {
+            if let Ok(vp) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            {
+                let read_only = vp.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(false);
+                if !read_only {
+                    is_editable = true;
+                }
+                if let Ok(raw) = vp.CurrentValue() {
+                    let text: String = raw.to_string().chars().take(2000).collect();
+                    if !text.is_empty() {
+                        value = Some(text);
+                    }
+                }
+            }
+        }
+
+        UiaElementInfo {
+            control_name,
+            control_type,
+            bounding_rect,
+            is_password,
+            is_editable,
+            value,
+        }
+    }
 
     fn spawn_uia_worker() -> Sender<UiaRequest> {
         let (tx, rx) = bounded::<UiaRequest>(16);
@@ -368,44 +439,13 @@ mod win_uia {
 
                 while let Ok(req) = rx.recv() {
                     let result = automation.as_ref().and_then(|uia| {
-                        let el = uia
-                            .ElementFromPoint(POINT {
-                                x: req.px,
-                                y: req.py,
-                            })
-                            .ok()?;
-                        let control_name = el
-                            .CurrentName()
-                            .map(|b| b.to_string().trim().chars().take(120).collect::<String>())
-                            .unwrap_or_default();
-                        let control_type = el
-                            .CurrentControlType()
-                            .map(|ct| control_type_name(ct.0).to_string())
-                            .unwrap_or_else(|_| "Control".to_string());
-                        let bounding_rect = el.CurrentBoundingRectangle().ok().and_then(|r| {
-                            let pr = PhysicalRect {
-                                x: r.left,
-                                y: r.top,
-                                width: r.right - r.left,
-                                height: r.bottom - r.top,
-                            };
-                            if pr.is_valid() {
-                                Some(pr)
-                            } else {
-                                None
+                        let el = match req.kind {
+                            UiaQueryKind::AtPoint { px, py } => {
+                                uia.ElementFromPoint(POINT { x: px, y: py }).ok()?
                             }
-                        });
-                        let is_password = el
-                            .CurrentIsPassword()
-                            .map(|b| b.as_bool())
-                            .unwrap_or(false);
-
-                        Some(UiaElementInfo {
-                            control_name,
-                            control_type,
-                            bounding_rect,
-                            is_password,
-                        })
+                            UiaQueryKind::Focused => uia.GetFocusedElement().ok()?,
+                        };
+                        Some(read_uia_element_info(&el))
                     });
                     let _ = req.reply.send(result);
                 }
@@ -418,15 +458,12 @@ mod win_uia {
         tx
     }
 
-    /// Queries the UIA control at `(px, py)` on a dedicated STA thread with an
-    /// 80ms hard timeout so slow or legacy apps never stall recording.
-    pub fn query_element_at_point(px: i32, py: i32) -> Option<UiaElementInfo> {
+    fn send_query(kind: UiaQueryKind) -> Option<UiaElementInfo> {
         let tx = UIA_TX.get_or_init(spawn_uia_worker);
         let (reply_tx, reply_rx) = bounded(1);
         if tx
             .try_send(UiaRequest {
-                px,
-                py,
+                kind,
                 reply: reply_tx,
             })
             .is_err()
@@ -434,6 +471,17 @@ mod win_uia {
             return None;
         }
         reply_rx.recv_timeout(UIA_QUERY_TIMEOUT).ok().flatten()
+    }
+
+    /// Queries the UIA control at `(px, py)` on a dedicated STA thread with an
+    /// 80ms hard timeout so slow or legacy apps never stall recording.
+    pub fn query_element_at_point(px: i32, py: i32) -> Option<UiaElementInfo> {
+        send_query(UiaQueryKind::AtPoint { px, py })
+    }
+
+    /// Queries the currently focused UIA control on the dedicated STA thread.
+    pub fn query_focused_element() -> Option<UiaElementInfo> {
+        send_query(UiaQueryKind::Focused)
     }
 }
 
@@ -444,6 +492,16 @@ pub fn query_element_at_point(px: i32, py: i32) -> Option<UiaElementInfo> {
 
 #[cfg(not(target_os = "windows"))]
 pub fn query_element_at_point(_px: i32, _py: i32) -> Option<UiaElementInfo> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+pub fn query_focused_element() -> Option<UiaElementInfo> {
+    win_uia::query_focused_element()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn query_focused_element() -> Option<UiaElementInfo> {
     None
 }
 

@@ -139,3 +139,13 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 - 新增 Windows 原生文件拖出与定位（`src/drag.rs`）：严格白名单校验工程内 `exports/` 与 `covers/` 路径后，通过原生 Shell/OLE `SHParseDisplayName` → `IShellFolder::GetUIObjectOf(IDataObject)` → `DoDragDrop` 发起系统级文件拖拽，并提供「在资源管理器中显示」（`explorer.exe /select`）命令。
 
 已验证：`node scripts/desktop.mjs test --locked`（31 项 Rust 单元测试通过，含 Engine IPC、隐身提词器脚本读取与路径穿越拦截、OLE 导出白名单校验）、`node scripts/test.mjs`（171 项 Node 回归：169 通过、2 项可选真实模型检查跳过，含 `serve.mjs --stdio-ipc` 与 4 窗口安全能力测试）、13 项 Studio 2.0 Chromium E2E 以及 `node scripts/check.mjs` 全部通过。
+
+## 第十三部分：Windows 原生 UIA 输入采集、微帧回退与连续录屏（`video-clip`）
+
+- `apps/desktop/src-tauri/src/uia.rs` 扩展 `UiaElementInfo`（`is_editable` / `value`）与 `query_focused_element()`：在专用 STA 线程上安全读取 UIA `IUIAutomationValuePattern::CurrentValue`，并严格执行密码框红线（`is_password == true` 时绝不读取明文）。
+- `apps/desktop/src-tauri/src/input_hook.rs` 在不记录明文按键的前提下补充轻量化 `TypingActivity` 心跳与 `TabAfterTyping` / `EnterAfterTyping` 事件；`src/session.rs` 建立桌面输入会话状态机，自动采集 `before` / `after` 帧、采样深浅输入框配色（`estimate_input_computed_style`）、生成 Schema v4 `input` 载荷；命中密码框或 PII 规则时强制掩码为 `•`、破坏性模糊目标像素并丢弃所有微帧；在 UIA `ValuePattern` 不可用的自绘应用（如终端/IDE）自动回退为稀疏局部微帧（`micro-clip`）。
+- `apps/desktop/src-tauri/src/ocr.rs` 同步扩展至对输入步骤的 `afterFrameId` 与全部 `microFrames` 执行 OCR 检测与像素破坏性打码，防止输入后帧或微帧残留敏感文本。
+- 新增 `apps/desktop/src-tauri/src/video_capture.rs` 实现按需连续录屏：将目标窗口/区域/全屏的 RGBA 帧按稳定帧率通过管道交由本地 FFmpeg 编码为标准 H.264 `clips/clip_01.mp4` 并记录 `clips/clip_01.events.json`，自动落盘 Schema v4 `project.json`（含 `video-clip` 主轨场景）供 Studio 2.0 直接播放、拆分与导出。
+- 桌面端录屏前选择器工具栏（`apps/desktop/overlay/selector.{html,css,js}`）新增 `智能步进` / `流畅录像` 分段模式切换，录制胶囊（`overlay/hud.js`）在连续录像模式下实时显示 `MM:SS` 计时并禁用步进专用按钮。
+
+已验证：`node scripts/desktop.mjs test --locked`（36 项 Rust 单元测试通过，含密码/PII 强制掩码与微帧剥离、深浅输入框样式采样、真实本地 FFmpeg RGBA 管道编码可播放 H.264 MP4 与 Schema v4 `video-clip` 工程生成）、`node scripts/test.mjs`（171 项 Node 回归：169 通过、2 项可选真实模型检查跳过）与 `node scripts/check.mjs` 全部通过。

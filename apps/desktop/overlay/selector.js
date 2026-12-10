@@ -33,6 +33,8 @@ const COPY = {
     displaySub: '点击开始全屏 / 跨应用录制',
     warnElevated: '管理员窗口',
     teleprompter: '隐身提词器',
+    recSteps: '智能步进',
+    recVideo: '流畅录像',
   },
   en: {
     modeWindow: 'Lock Window',
@@ -47,6 +49,8 @@ const COPY = {
     displaySub: 'Click to record full display / multi-app',
     warnElevated: 'Administrator window',
     teleprompter: 'Teleprompter',
+    recSteps: 'Smart Steps',
+    recVideo: 'Smooth Video',
   },
 };
 
@@ -70,12 +74,17 @@ let adjustState = null;
 let selectedRegion = null;
 let submitting = false;
 let teleprompterOpen = false;
+let recordingMode = 'steps';
 
 function applyLocale() {
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   el.toolbar.querySelector('[data-mode="window"]').textContent = T('modeWindow');
   el.toolbar.querySelector('[data-mode="region"]').textContent = T('modeRegion');
   el.toolbar.querySelector('[data-mode="display"]').textContent = T('modeDisplay');
+  const recStepsBtn = el.toolbar.querySelector('[data-rec-mode="steps"]');
+  const recVideoBtn = el.toolbar.querySelector('[data-rec-mode="video"]');
+  if (recStepsBtn) recStepsBtn.textContent = T('recSteps');
+  if (recVideoBtn) recVideoBtn.textContent = T('recVideo');
   if (el.teleprompterBtn) el.teleprompterBtn.textContent = T('teleprompter');
   el.cancelBtn.textContent = T('cancel');
   if (el.regionConfirmLabel) el.regionConfirmLabel.textContent = T('start');
@@ -259,9 +268,18 @@ async function confirmTarget(target) {
   if (submitting) return;
   submitting = true;
   try {
-    await invoke?.('desktop_confirm_capture_target', { target });
+    await invoke?.('desktop_confirm_capture_target', { target, recordingMode });
   } catch {
     submitting = false;
+  }
+}
+
+function setRecordingMode(next) {
+  recordingMode = next === 'video' ? 'video' : 'steps';
+  for (const btn of el.toolbar.querySelectorAll('.rec-mode-btn')) {
+    const active = btn.dataset.recMode === recordingMode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
   }
 }
 
@@ -270,6 +288,12 @@ el.toolbar.addEventListener('click', (event) => {
   if (btn?.dataset.mode) {
     setMode(btn.dataset.mode);
     emit?.('clickdemo://selector-mode', { mode: btn.dataset.mode }).catch?.(() => {});
+    return;
+  }
+  const recBtn = event.target.closest('.rec-mode-btn');
+  if (recBtn?.dataset.recMode) {
+    setRecordingMode(recBtn.dataset.recMode);
+    emit?.('clickdemo://selector-rec-mode', { recordingMode }).catch?.(() => {});
   }
 });
 el.teleprompterBtn?.addEventListener('click', async () => {
@@ -480,6 +504,12 @@ async function boot() {
     const next = event?.payload?.mode;
     if (['window', 'region', 'display'].includes(next) && next !== mode) {
       setMode(next);
+    }
+  });
+  listen?.('clickdemo://selector-rec-mode', (event) => {
+    const next = event?.payload?.recordingMode;
+    if (['steps', 'video'].includes(next) && next !== recordingMode) {
+      setRecordingMode(next);
     }
   });
 }

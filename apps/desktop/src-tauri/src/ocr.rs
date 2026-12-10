@@ -624,12 +624,20 @@ fn pending_step<'a>(session: &'a mut Value, step_id: &str) -> Option<&'a mut Val
     })
 }
 
+struct ExtraFrameScan {
+    frame_id: String,
+    original: Vec<u8>,
+    redacted_data_url: Option<String>,
+    regions: Vec<RedactionBox>,
+}
+
 struct ScanFrameOutcome {
     redacted_data_url: Option<String>,
     regions: Vec<RedactionBox>,
     ocr_target: Option<(NormalizedRect, String)>,
     width: u32,
     height: u32,
+    extra_frames: Vec<ExtraFrameScan>,
 }
 
 fn scan_frame(bytes: &[u8], click_hint: Option<(f64, f64)>) -> Result<ScanFrameOutcome, String> {
@@ -652,6 +660,7 @@ fn scan_frame(bytes: &[u8], click_hint: Option<(f64, f64)>) -> Result<ScanFrameO
         ocr_target,
         width,
         height,
+        extra_frames: Vec::new(),
     })
 }
 
@@ -739,10 +748,24 @@ fn finish_job(
         }
     }
 
-    let outcome = result.and_then(|out| {
+    let outcome = result.and_then(|mut out| {
         if let Some(url) = &out.redacted_data_url {
             ws.save_frame(&job.session_id, &job.step_id, url, None)?;
         }
+        for extra in &out.extra_frames {
+            if let Some(url) = &extra.redacted_data_url {
+                let current = ws.get_frame_raw_bytes(&job.session_id, &extra.frame_id)?;
+                if current.as_ref().map(|(_, bytes)| bytes.as_slice())
+                    == Some(extra.original.as_slice())
+                {
+                    ws.save_frame(&job.session_id, &extra.frame_id, url, None)?;
+                }
+            }
+            for r in &extra.regions {
+                out.regions.push(r.clone());
+            }
+        }
+        out.regions = merge_redaction_boxes(out.regions);
         Ok(out)
     });
     let (status, regions, ocr_target, dims) = match outcome {
@@ -785,7 +808,7 @@ fn finish_job(
 }
 
 fn process_job(job: OcrJob) -> Result<(), String> {
-    let (bytes, click_hint) = {
+    let (bytes, click_hint, extra_inputs) = {
         let state = job.app.state::<AppState>();
         let ws = state.workspace.lock().map_err(|e| e.to_string())?;
         let Some(mut session) = ws.get_session(&job.session_id)? else { return Ok(()) };
@@ -807,10 +830,50 @@ fn process_job(job: OcrJob) -> Result<(), String> {
         } else {
             None
         };
-        (ws.get_frame_raw_bytes(&job.session_id, &job.step_id), hint)
+        let mut extra_ids: Vec<String> = Vec::new();
+        if let Some(after_id) = step.get("afterFrameId").and_then(Value::as_str) {
+            if !after_id.is_empty() && after_id != job.step_id {
+                extra_ids.push(after_id.to_string());
+            }
+        }
+        if let Some(micros) = step
+            .get("input")
+            .and_then(|v| v.get("microFrames"))
+            .and_then(Value::as_array)
+        {
+            for item in micros {
+                if let Some(fid) = item.get("frameId").and_then(Value::as_str) {
+                    if !fid.is_empty() && !extra_ids.iter().any(|existing| existing == fid) {
+                        extra_ids.push(fid.to_string());
+                    }
+                }
+            }
+        }
+        let mut loaded_extras: Vec<(String, Vec<u8>)> = Vec::new();
+        for fid in extra_ids {
+            if let Ok(Some((_, buf))) = ws.get_frame_raw_bytes(&job.session_id, &fid) {
+                loaded_extras.push((fid, buf));
+            }
+        }
+        (ws.get_frame_raw_bytes(&job.session_id, &job.step_id), hint, loaded_extras)
     };
     match bytes {
-        Ok(Some((_, bytes))) => finish_job(&job, Some(&bytes), scan_frame(&bytes, click_hint)),
+        Ok(Some((_, bytes))) => {
+            let scanned = scan_frame(&bytes, click_hint).map(|mut out| {
+                for (frame_id, original) in extra_inputs {
+                    if let Ok(extra_out) = scan_frame(&original, None) {
+                        out.extra_frames.push(ExtraFrameScan {
+                            frame_id,
+                            original,
+                            redacted_data_url: extra_out.redacted_data_url,
+                            regions: extra_out.regions,
+                        });
+                    }
+                }
+                out
+            });
+            finish_job(&job, Some(&bytes), scanned)
+        }
         Ok(None) => finish_job(&job, None, Err("Frame missing".into())),
         Err(err) => finish_job(&job, None, Err(err)),
     }

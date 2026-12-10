@@ -30,6 +30,19 @@ pub enum RawInputEvent {
         cursor_x: i32,
         cursor_y: i32,
         timestamp_ms: u64,
+        key_count: u32,
+    },
+    TabAfterTyping {
+        cursor_x: i32,
+        cursor_y: i32,
+        timestamp_ms: u64,
+        key_count: u32,
+    },
+    TypingActivity {
+        cursor_x: i32,
+        cursor_y: i32,
+        timestamp_ms: u64,
+        key_count: u32,
     },
 }
 
@@ -283,17 +296,43 @@ mod win_hook {
                                     });
                                 } else if vk == 0x0D && !ctrl && !alt && !win {
                                     // Enter pressed after user typed text/command.
-                                    if ctx.typed_chars.swap(0, Ordering::Relaxed) > 0 {
+                                    let count = ctx.typed_chars.swap(0, Ordering::Relaxed);
+                                    if count > 0 {
                                         let (cx, cy) = cursor_pos();
                                         let _ =
                                             ctx.sender.try_send(RawInputEvent::EnterAfterTyping {
                                                 cursor_x: cx,
                                                 cursor_y: cy,
                                                 timestamp_ms: now_millis(),
+                                                key_count: count,
+                                            });
+                                    }
+                                } else if vk == 0x09 && !ctrl && !alt && !win {
+                                    // Tab pressed after typing moves focus out of an input field.
+                                    let count = ctx.typed_chars.swap(0, Ordering::Relaxed);
+                                    if count > 0 {
+                                        let (cx, cy) = cursor_pos();
+                                        let _ =
+                                            ctx.sender.try_send(RawInputEvent::TabAfterTyping {
+                                                cursor_x: cx,
+                                                cursor_y: cy,
+                                                timestamp_ms: now_millis(),
+                                                key_count: count,
                                             });
                                     }
                                 } else if !ctrl && !alt && !win && is_typing_vk(vk) {
-                                    ctx.typed_chars.fetch_add(1, Ordering::Relaxed);
+                                    let count = ctx.typed_chars.fetch_add(1, Ordering::Relaxed) + 1;
+                                    // Emit sparse, character-free typing heartbeats for input sessions & micro-frames.
+                                    if count == 1 || count % 3 == 0 {
+                                        let (cx, cy) = cursor_pos();
+                                        let _ =
+                                            ctx.sender.try_send(RawInputEvent::TypingActivity {
+                                                cursor_x: cx,
+                                                cursor_y: cy,
+                                                timestamp_ms: now_millis(),
+                                                key_count: count,
+                                            });
+                                    }
                                 }
                             }
                         }

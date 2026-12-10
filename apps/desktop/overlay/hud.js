@@ -42,6 +42,14 @@ let initialStepCount = 0;
 let flashTimer = 0;
 let canRetry = false;
 let saveMessage = '';
+let isVideoMode = false;
+
+function formatElapsed(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
 
 function applyLocale() {
   const c = COPY[lang] || COPY.en;
@@ -54,7 +62,11 @@ function applyLocale() {
 
 function render() {
   const c = COPY[lang] || COPY.en;
-  el.stepBadge.textContent = canRetry ? (lang === 'zh' ? '保存失败' : 'Save failed') : c.step(stepCount);
+  el.stepBadge.textContent = canRetry
+    ? (lang === 'zh' ? '保存失败' : 'Save failed')
+    : isVideoMode
+      ? formatElapsed(stepCount)
+      : c.step(stepCount);
   el.capsule.title = saveMessage;
   el.capsule.classList.toggle('is-paused', paused);
   el.capsule.classList.toggle('is-save-failed', canRetry);
@@ -64,8 +76,8 @@ function render() {
       ? '<polygon points="6.5,4.5 16,10 6.5,15.5"/>'
       : '<rect x="5" y="4.5" width="3.2" height="11" rx="1"/><rect x="11.8" y="4.5" width="3.2" height="11" rx="1"/>';
   }
-  if (el.undoBtn) el.undoBtn.disabled = stepCount <= initialStepCount;
-  if (el.snapBtn) el.snapBtn.disabled = canRetry;
+  if (el.undoBtn) el.undoBtn.disabled = isVideoMode || stepCount <= initialStepCount;
+  if (el.snapBtn) el.snapBtn.disabled = isVideoMode || canRetry;
   if (el.undoBtn && canRetry) el.undoBtn.disabled = true;
 }
 
@@ -120,6 +132,7 @@ async function boot() {
     paused = Boolean(statusRes.snapshot.paused);
     canRetry = Boolean(statusRes.snapshot.canRetry);
     saveMessage = statusRes.snapshot.message || '';
+    isVideoMode = String(statusRes.snapshot.captureMode || '').startsWith('video:');
     stepCount = Number(statusRes.snapshot.stepCount) || 0;
     initialStepCount = Number(statusRes.snapshot.initialStepCount) || 0;
   }
@@ -127,10 +140,11 @@ async function boot() {
 
   listen?.('clickdemo://step-captured', (event) => {
     const payload = event?.payload || {};
+    if (payload.kind === 'video-clip') isVideoMode = true;
     if (Number.isFinite(Number(payload.stepCount))) {
       stepCount = Number(payload.stepCount);
       render();
-      flashCapture();
+      if (!isVideoMode) flashCapture();
     }
   });
 
@@ -139,6 +153,7 @@ async function boot() {
     paused = Boolean(snap.paused);
     canRetry = Boolean(snap.canRetry);
     saveMessage = snap.message || '';
+    if (snap.captureMode) isVideoMode = String(snap.captureMode).startsWith('video:');
     if (Number.isFinite(Number(snap.stepCount))) stepCount = Number(snap.stepCount);
     initialStepCount = Number(snap.initialStepCount) || 0;
     render();
