@@ -50,3 +50,10 @@ Runtime libraries and fonts are bundled locally during Engine installation.
 Run the repository tests with `node scripts/test.mjs`. Media tests require FFmpeg;
 the Windows vault test runs on Windows. External provider latency/availability
 depends on the network; cached synthesis makes subsequent edits incremental.
+# 封面工坊
+
+`node packages/engine/cli.mjs cover-frames PROJECT` 选择经过像素脱敏的产品帧。
+`cover-plan PROJECT` 默认返回 Agent 生图委托；传入 `{ "agentCall": false }` 的 JSON 参数使用配置的兼容接口或本地 procedural 背景。
+`cover PROJECT options.json` 合成四套模板，支持 `aspectRatios: ["16:9", "3:4", "9:16"]`，保存原图和 200px 信息流预览。
+
+人像图片以 `portraitImagePath` 导入；首次抠图下载固定版本、SHA-256 校验的 Apache-2.0 MODNet（25.9MB），之后离线使用并缓存透明 PNG。摄像头候选只按图像清晰度/对比度评分，目前未提供人脸朝向或表情检测。

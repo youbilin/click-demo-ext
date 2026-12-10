@@ -19,6 +19,7 @@
     "@napi-rs/canvas": "1.2.1",
     "d3-shape": "3.2.1",
     "esbuild": "0.28.2",
+    "onnxruntime-node": "1.31.1",
     "playwright": "1.65.2",
     "shiki": "4.6.1",
     "three": "0.187.0",
