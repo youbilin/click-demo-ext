@@ -16,12 +16,20 @@ const els = {
   autoRedact: document.getElementById('auto-redact'),
   captureFrames: document.getElementById('capture-frames'),
   storage: document.getElementById('storage'),
+  desktopStatus: document.getElementById('desktop-status'),
+  pairDesktop: document.getElementById('pair-desktop-btn'),
+  pairForm: document.getElementById('desktop-pair-form'),
+  pairCode: document.getElementById('desktop-pair-code'),
+  pushDesktop: document.getElementById('push-desktop-btn'),
+  autoPushDesktop: document.getElementById('auto-push-desktop'),
+  recent: document.getElementById('recent-recordings'),
 };
 
 let currentLang = detectLang();
 let currentTheme = 'system';
 let lastState = { recording: false, stepCount: 0 };
 let lastUsage = null;
+let bridgeConnected = false;
 
 function applyPopupTheme(mode = currentTheme) {
   const valid = mode === 'light' || mode === 'dark' ? mode : 'system';
@@ -132,6 +140,11 @@ function render(state) {
   const ratio = Math.min(1, count / MAX_STEPS);
   if (els.meterFill) els.meterFill.style.width = `${ratio * 100}%`;
   if (els.meter) els.meter.setAttribute('aria-valuenow', String(count));
+  if (els.pushDesktop) { els.pushDesktop.hidden = recording || !lastSessionId || !bridgeConnected; els.pushDesktop.textContent = currentLang === 'zh' ? '推送桌面端精剪' : 'Send to desktop Studio'; }
+  if (els.pairDesktop) els.pairDesktop.textContent = currentLang === 'zh' ? '连接桌面端' : 'Connect desktop';
+  document.getElementById('auto-push-desktop-label').textContent = currentLang === 'zh' ? '录完自动推送桌面端' : 'Send to desktop when finished';
+  document.getElementById('desktop-pair-label').textContent = currentLang === 'zh' ? '粘贴桌面设置中的配对码' : 'Pairing code from desktop settings';
+  document.getElementById('desktop-pair-submit').textContent = currentLang === 'zh' ? '配对' : 'Pair';
 }
 
 async function refresh() {
@@ -152,7 +165,31 @@ async function refresh() {
 
   const usage = await messaging.send('STORAGE_USAGE');
   renderStorage(usage);
+  const desktop = await messaging.send('DESKTOP_STATUS'); bridgeConnected = desktop.connected === true;
+  els.desktopStatus.dataset.connected = String(bridgeConnected); els.desktopStatus.textContent = bridgeConnected ? (currentLang === 'zh' ? '● 桌面端已就绪' : '● Desktop ready') : (currentLang === 'zh' ? '○ 独立模式' : '○ Standalone');
+  if (res?.settings) els.autoPushDesktop.checked = res.settings.desktopAutoPush === true;
+  const list = await messaging.send('LIST_SESSIONS'); els.recent.replaceChildren();
+  for (const session of (list.sessions || []).filter((row) => !row.archivedAt).slice(0, 2)) {
+    if (!lastSessionId) lastSessionId = session.id;
+    const row = document.createElement('div'); row.className = 'recent-recording'; const title = document.createElement('span'); title.textContent = session.title; row.append(title);
+    const open = document.createElement('button'); open.type = 'button'; open.textContent = currentLang === 'zh' ? '轻版打开' : 'Open'; open.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL(`src/studio/studio.html?session=${encodeURIComponent(session.id)}`) })); row.append(open);
+    if (bridgeConnected) { const push = document.createElement('button'); push.type = 'button'; push.textContent = currentLang === 'zh' ? '推桌面' : 'Send'; push.addEventListener('click', () => sendProject(session.id, push)); row.append(push); }
+    els.recent.append(row);
+  }
+  render(lastState);
 }
+
+async function sendProject(id, button = els.pushDesktop) { button.disabled = true; try { const result = await messaging.send('PUSH_TO_DESKTOP', { id }); els.hint.textContent = result.ok ? (currentLang === 'zh' ? '已发送到桌面工作台' : 'Sent to desktop Studio') : result.message || 'Could not send project'; } finally { button.disabled = false; } }
+els.pushDesktop?.addEventListener('click', () => sendProject(lastSessionId));
+els.autoPushDesktop?.addEventListener('change', (event) => persistSetting('desktopAutoPush', event.target.checked));
+els.pairDesktop?.addEventListener('click', () => { els.pairForm.hidden = !els.pairForm.hidden; if (!els.pairForm.hidden) els.pairCode.focus(); });
+els.pairForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const granted = await chrome.permissions.request({ origins: ['http://127.0.0.1/*'] });
+  if (!granted) { els.hint.textContent = currentLang === 'zh' ? '连接桌面端需要本机访问权限' : 'Local access is required to connect desktop Studio'; return; }
+  const result = await messaging.send('PAIR_DESKTOP', { pairingCode: els.pairCode.value.trim() });
+  if (result.ok) { els.pairCode.value = ''; els.pairForm.hidden = true; await refresh(); } else els.hint.textContent = result.message || 'Pairing failed';
+});
 
 els.langBtn?.addEventListener('click', async () => {
   const next = currentLang === 'zh' ? 'en' : 'zh';

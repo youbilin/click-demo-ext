@@ -80,6 +80,12 @@ jobs:
           CLICKVIDEO_E2E_LONG_EXPORT: '1'
         run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node run-e2e.mjs
 
+      - name: Install isolated Engine for bridge verification
+        run: npm ci --prefix packages/engine --no-audit --no-fund
+
+      - name: Verify extension pairing and shared workspace push
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node .e2e/bridge-e2e.mjs
+
       - name: Verify shipped activeTab permissions and failure recovery
         working-directory: .e2e
         run: |

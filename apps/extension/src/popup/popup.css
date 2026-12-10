@@ -37,3 +37,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .foot { display: flex; align-items: center; gap: 4px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 .storage { margin-right: auto; }
 kbd { font: inherit; font-size: 10px; padding: 2px 5px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); }
+.bridge-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
+.bridge-bar button { flex: none; padding: 4px 7px; color: var(--fg); background: var(--panel); font-size: 11px; }
+#desktop-status[data-connected="true"] { color: var(--success, #20a776); }
+#desktop-pair-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+#desktop-pair-form label { font-size: 11px; color: var(--muted); }
+#desktop-pair-code { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.recent-recording { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.recent-recording span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.recent-recording button { flex: none; padding: 4px 6px; font-size: 11px; background: var(--panel); color: var(--fg); }

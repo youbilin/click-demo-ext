@@ -78,3 +78,12 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 - 登录态 cookies/localStorage/IndexedDB 加密存放于工程外；Windows DPAPI，支持注入其他 OS vault 适配器。
 
 已验证：四项真实浏览器/图像集成检查，包括 Canvas 中独立于 DOM 的 IP 识别、中文输入、密码保护、after 素材、逐步探索、revision 冲突及 OCR 失败拒绝写入。登录态 AES-GCM 集成与既有 Windows DPAPI 回归通过。该模块不宣称已验证所有第三方站点的免人工登录流程。
+
+## 第七部分：Loopback Bridge 与扩展配对
+
+- 仅监听 `127.0.0.1`，端口占用回落、私有 runtime 文件、Bearer/Origin/Host 校验；扩展一次性配对，独立导入权限令牌且配置只存摘要。
+- v4 工程读写、revision 冲突、素材与安全导出、配置与密钥、可取消渲染/封面/配音队列；文件变化通过短时一次性 WebSocket ticket 推送。
+- 扩展连接状态、用户主动申请可选本机权限、单次/自动推送和最近工程。接收端强制重新执行像素 OCR，保留可编辑输入及 before/after/微帧。
+- 截图刷新和输入封口共用串行队列，防止浏览器限额竞争丢后帧；兼容 Chrome 后台 GET 省略 Origin，权限仍限制为健康查询与导入。
+
+已验证：四项真实 HTTP/WebSocket 集成和扩展 UI 配对→健康查询→推送→读取磁盘 v4 工程的端到端流程；三轮中文 IME 输入封口和全部素材保留。原生 App 启动/聚焦和 Studio 热更新接线在后续桌面模块完成。

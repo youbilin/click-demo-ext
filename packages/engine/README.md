@@ -63,3 +63,11 @@ depends on the network; cached synthesis makes subsequent edits incremental.
 `node packages/engine/cli.mjs record-web PROJECT flow.json` 接受 `{ "url": "https://product.example", "actions": [{ "type": "capture_result" }, { "type": "type", "selector": "#name", "text": "Studio" }, { "type": "click", "selector": "#save" }] }`。
 支持 navigate/click/type/wait/scroll/capture_result、2x 截图与本机 CDP 接管。DOM 和本地 Tesseract 像素 OCR 强制脱敏，OCR 模型随独立 Engine 安装，失败时不保存原始截图。密码仅保存掩码与输入时序。
 `openAuthBrowser` 返回可视浏览器会话；登录后以 `action: "save"` 保存加密 cookies/localStorage/IndexedDB。Windows 使用当前用户 DPAPI，其他系统需要 OS vault 适配器；登录态不会进入工程和导出。
+
+## 本机桥接与扩展配对
+
+`node packages/engine/bridge/serve.mjs` 启动本机 Engine。可用 `--workspace PATH` 和 `--config-dir PATH` 指定工作区与配置目录。服务只监听 `127.0.0.1`，默认端口被占用时自动回落；`runtime.json` 仅当前用户可读，退出时删除。
+
+将终端中的一次性配对码粘贴到扩展的「连接桌面端」。扩展只在配对时申请可选本机访问权限，获得独立的导入权限令牌；配置中只保存令牌摘要。录完后可单次推送或开启自动推送。接收端再次执行像素 OCR 脱敏，保存 before/after/微帧和可编辑输入。
+
+`bridge/client.mjs` 为本机 MCP 和原生宿主提供鉴权请求。项目写入必须提供 `expectedRevision`；文件监听通过一次性 WebSocket ticket 推送更新。渲染、封面、配音采用可查询和取消的任务队列，设置与提词器接口共用同一用户配置。

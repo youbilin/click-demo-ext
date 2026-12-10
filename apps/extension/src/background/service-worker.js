@@ -40,6 +40,7 @@ import { redactText, detectPiiTypes } from '../core/pii-redactor.js';
 import { suggestScaleForStep } from '../core/motion-engine.js';
 import { renderTypingStep } from '../core/typing-renderer.js';
 import { commitRecordingChange, recoverInterruptedRecordings, retryStorageWrite } from '../core/recording-storage.js';
+import { pairDesktop, desktopStatus, pushToDesktop } from './desktop-bridge.js';
 
 const STATE_KEY = 'clickdemo_recording_state';
 const SETTINGS_KEY = 'clickdemo_settings';
@@ -67,6 +68,7 @@ function runRecordingCommand(command) {
 // under Chrome's 2 calls/sec captureVisibleTab quota.
 const MIN_CAPTURE_GAP_MS = 510;
 let lastCaptureAt = 0;
+let captureQueue = Promise.resolve();
 const standbyByTab = new Map();
 const tabGenByTab = new Map();
 const preCaptureById = new Map();
@@ -90,7 +92,15 @@ async function captureActiveTab(tabId, windowId) {
   return (await isTargetActive()) ? image : null;
 }
 
-async function safeCaptureRaw(tabId, windowId, { respectQuota = true, waitForQuota = false } = {}) {
+function safeCaptureRaw(tabId, windowId, options = {}) {
+  // Standby refreshes and input finalization share Chrome's rolling capture quota.
+  // Reserve each capture only after its predecessor finishes, including quota waits.
+  const run = captureQueue.then(() => captureRawInternal(tabId, windowId, options));
+  captureQueue = run.catch(() => {});
+  return run;
+}
+
+async function captureRawInternal(tabId, windowId, { respectQuota = true, waitForQuota = false } = {}) {
   const now = Date.now();
   const elapsed = now - lastCaptureAt;
   if (elapsed < MIN_CAPTURE_GAP_MS) {
@@ -344,7 +354,7 @@ async function finishRecording(initialState, reason) {
         if (tab?.windowId != null) {
           const rawUrl = await safeCaptureRaw(tab.id, tab.windowId, { respectQuota: false, waitForQuota: true });
           if (rawUrl) {
-            const regions = settings.autoRedact ? finalInfo.regions || [] : [];
+            const regions = settings.autoRedact ? finalInfo.regions || [] : (finalInfo.regions || []).filter((region) => region.piiTypes?.includes('sensitive_input'));
             const processed = await processCapturedFrame(rawUrl, regions, {
               quality: settings.webpQuality,
               reconcileViewport: finalInfo.viewport || null,
@@ -362,7 +372,7 @@ async function finishRecording(initialState, reason) {
               devicePixelRatio: finalInfo.devicePixelRatio || 1,
               scale: 1,
               durationMs: 700,
-              regions: settings.autoRedact ? processed.regions || [] : [],
+              regions: processed.regions || [],
               piiTypes: finalInfo.piiTypes || [],
               pageUrl: finalInfo.pageUrl || session.siteUrl,
             });
@@ -417,7 +427,11 @@ async function finishRecording(initialState, reason) {
       /* ignore */
     }
   }
-  return { ok: !finishedState.pendingSave, sessionId: state.sessionId, stepCount: session?.steps?.length || 0, settings, pendingSave: Boolean(finishedState.pendingSave), message: finishedState.storageError || '' };
+  let desktopPush = null;
+  if (!finishedState.pendingSave && settings.desktopAutoPush && session?.steps.length) {
+    try { desktopPush = await pushToDesktop(session.id); } catch (error) { desktopPush = { ok: false, message: String(error.message) }; }
+  }
+  return { ok: !finishedState.pendingSave, sessionId: state.sessionId, stepCount: session?.steps?.length || 0, settings, desktopPush, pendingSave: Boolean(finishedState.pendingSave), message: finishedState.storageError || '' };
 }
 
 /**
@@ -636,6 +650,18 @@ function queueInput(operation, payload, sender) {
 /* -------------------------------- messages -------------------------------- */
 
 const HANDLERS = {
+  async PAIR_DESKTOP(message, sender) {
+    if (!sender?.url?.startsWith(chrome.runtime.getURL('src/popup/'))) return { ok: false, reason: 'not_allowed' };
+    return pairDesktop(message.pairingCode);
+  },
+  async DESKTOP_STATUS(_message, sender) {
+    if (!sender?.url?.startsWith(chrome.runtime.getURL('src/'))) return { ok: false, reason: 'not_allowed' };
+    return desktopStatus();
+  },
+  async PUSH_TO_DESKTOP(message, sender) {
+    if (!sender?.url?.startsWith(chrome.runtime.getURL('src/'))) return { ok: false, reason: 'not_allowed' };
+    return pushToDesktop(message.id);
+  },
   async PING() {
     return { ok: true, pong: true };
   },

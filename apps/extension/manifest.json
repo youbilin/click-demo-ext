@@ -5,6 +5,7 @@
   "description": "Record clickable product demos with Screen-Studio-style zoom, destructive PII redaction, and zero-dependency single-file HTML / GIF / MP4 export. 100% local.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "storage", "scripting", "unlimitedStorage"],
+  "optional_host_permissions": ["http://127.0.0.1/*"],
   "action": {
     "default_popup": "src/popup/popup.html",
     "default_title": "ClickVideo Studio",

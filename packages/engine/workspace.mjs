@@ -157,7 +157,7 @@ export function readProjectFrames(info) {
 
 export async function importSessionBundle(workspaceDir, bundle, options = {}) {
   const session = createSession(bundle.session || bundle);
-  const safe = await prepareExportFrames(session, bundle.frames || {}, { renderFrame: options.renderFrame });
+  const safe = await prepareExportFrames(session, bundle.frames || {}, { renderFrame: options.renderFrame, transformAll: options.transformAll });
   const project = createProject({ ...safe.session, projectId: options.projectId || session.projectId });
   const projectDir = join(resolve(workspaceDir), project.projectId);
   if (existsSync(join(projectDir, 'project.json'))) throw new Error('This project already exists.');

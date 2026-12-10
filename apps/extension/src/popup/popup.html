@@ -19,6 +19,13 @@
       <button id="lang-btn" class="lang-btn" type="button" data-i18n="langToggle" data-i18n-title="langToggleTitle">中文</button>
     </header>
 
+    <div class="bridge-bar"><span id="desktop-status" role="status">○ Standalone</span><button id="pair-desktop-btn" type="button">Connect desktop</button></div>
+    <form id="desktop-pair-form" hidden>
+      <label for="desktop-pair-code" id="desktop-pair-label">Pairing code from desktop settings</label>
+      <input id="desktop-pair-code" type="password" autocomplete="off" />
+      <button id="desktop-pair-submit" class="primary" type="submit">Pair</button>
+    </form>
+
     <section class="status-card">
       <p id="status" class="status" aria-live="polite">Idle</p>
       <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0" id="meter">
@@ -46,6 +53,9 @@
     </div>
 
     <button id="studio-btn" type="button" class="ghost" data-i18n="btnOpenStudio">Open Studio</button>
+    <button id="push-desktop-btn" type="button" class="ghost" hidden>Send to desktop Studio</button>
+    <label class="switch"><input id="auto-push-desktop" type="checkbox" /><span id="auto-push-desktop-label">Send to desktop when finished</span></label>
+    <section id="recent-recordings" aria-label="Recent recordings"></section>
 
     <footer class="foot">
       <span id="storage" class="storage"></span>
