@@ -24,7 +24,7 @@
 
 v2 development adds a shared multi-track workspace, editable typing, calmer camera motion, an isolated audio/video Engine, deterministic visual scenes, cover composition and automatic Web recording. The extension can pair with the local Bridge and push recordings into the shared workspace. The [MCP v2 server](docs/MCP.md) exposes 43 tools, including real scene preflight, cached narration, human ASR and cancellable video export. See [Engine commands](packages/engine/README.md) and [verified implementation status](docs/v2/IMPLEMENTATION_STATUS.md).
 
-The [React / TypeScript Studio 2.0](packages/studio-app/README.md) provides a project hub, a six-track editing timeline, live Agent updates with undo, narration scripts, the cover workshop, separate microphone/camera ADR takes, and a queue for MP4, GIF, interactive HTML and article packages. Build the isolated Engine and Studio packages, then run `node packages/engine/bridge/serve.mjs` and pair at the local URL shown in the terminal. The extension and shared core remain dependency-free.
+The [React / TypeScript Studio 2.0](packages/studio-app/README.md) provides a project hub, a six-track editing timeline, live Agent updates with undo, narration scripts, the cover workshop, separate microphone/camera ADR takes, and a queue for MP4, GIF, interactive HTML and article packages. On Windows, ClickVideo Desktop automatically hosts the local Engine process, mounts Studio 2.0 inside the desktop window, adds an invisible capture-excluded teleprompter (`WDA_EXCLUDEFROMCAPTURE`), native UIA typing capture with micro-frame fallback, on-demand continuous screen recording (`video-clip`), and native Explorer OLE drag-out for exported files. The Chrome extension features a 2.0 compact popup and Shadow DOM Dynamic Island HUD while keeping the extension and shared core strictly zero-dependency. macOS native SwiftUI remains planned for Phase 4.
 
 The 1.1.0 upgrade includes production fixes, guided workflows, recording repair, project management and an Apple-inspired interface. See [1.1.0 notes](docs/RELEASE_NOTES_1.1.0.md) and [installer instructions](docs/RELEASE.md).
 
@@ -178,17 +178,19 @@ Windows desktop   → desktop capture and offline OCR → workspace folders
 
 | Module | Role |
 | --- | --- |
-| `packages/core/model.js` | session/step/region/annotation model (schema v3), normalized coordinates, frame reconciliation |
-| `packages/core/motion-engine.js` | camera math, easing, cursor spline, playback timeline |
+| `packages/core/model.js` | session/step/region/annotation/multi-track model (Schema v4, v3 backwards compatible), normalized coordinates, frame reconciliation |
+| `packages/core/motion-engine.js` | calm camera clustering, easing, cursor spline, playback timeline |
 | `packages/core/pii-redactor.js` | PII detection + destructive pixel redaction |
 | `packages/core/storage.js` | IndexedDB / pluggable storage backend (sessions + frames) with an in-memory test backend |
 | `packages/core/html-exporter.js` | single-file player, embed card, gallery, JSON |
 | `packages/core/gif-encoder.js` | GIF89a: palette, 32³ quantizer LUT, LZW writer |
 | `packages/core/mp4-muxer.js` | AVC level selection, ISO-BMFF muxer, WebCodecs renderer |
-| `packages/studio/` | platform-agnostic workbench UI (`adapter.js` isolates extension/desktop host APIs) |
-| `apps/extension/src/background/service-worker.js` | MV3 state machine, capture orchestration, message API |
-| `apps/extension/src/content/recorder.js` | click/Enter capture, stable selectors, on-screen PII scan |
-| `apps/desktop/` | Windows Tauri v2 desktop recorder shell (in progress) |
+| `packages/engine/` | local Engine HTTP/WebSocket Bridge, deterministic scene renderer, Visual Skills, TTS/ASR/Cover/Auto-Recorder |
+| `packages/studio-app/` | React + TypeScript Studio 2.0 multi-track NLE, Cover Workshop, ADR Dubbing Room |
+| `packages/studio/` | zero-dependency lite Studio UI (`adapter.js` isolates extension/desktop host APIs) |
+| `apps/extension/src/background/service-worker.js` | MV3 state machine, capture orchestration, pause/undo/result capture, Bridge push |
+| `apps/extension/src/content/recorder.js` | Dynamic Island HUD, click/typing/IME capture, stable selectors, on-screen PII scan |
+| `apps/desktop/` | Windows Tauri v2 desktop app: Engine supervisor, Studio 2.0 mount, UIA typing/micro-frames, continuous `video-clip` capture, invisible teleprompter, OLE drag-out |
 
 Deeper write-up, including the coordinate model and why `innerHeight` lies: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

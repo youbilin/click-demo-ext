@@ -149,3 +149,14 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 - 桌面端录屏前选择器工具栏（`apps/desktop/overlay/selector.{html,css,js}`）新增 `智能步进` / `流畅录像` 分段模式切换，录制胶囊（`overlay/hud.js`）在连续录像模式下实时显示 `MM:SS` 计时并禁用步进专用按钮。
 
 已验证：`node scripts/desktop.mjs test --locked`（36 项 Rust 单元测试通过，含密码/PII 强制掩码与微帧剥离、深浅输入框样式采样、真实本地 FFmpeg RGBA 管道编码可播放 H.264 MP4 与 Schema v4 `video-clip` 工程生成）、`node scripts/test.mjs`（171 项 Node 回归：169 通过、2 项可选真实模型检查跳过）与 `node scripts/check.mjs` 全部通过。
+
+## 第十四部分：四大北极星端到端验收测试与文档收口
+
+- 新增 `tests/north-star.test.mjs`，通过真实 MCP v2 Server（43 工具）、本地 Bridge、Chromium 确定性场景渲染、Playwright 自动录屏与本地 FFmpeg 端到端跑通 `docs/v2/PRD_AND_PRODUCT_VISION.md` 定义的全部四个北极星场景：
+  - **场景 A（纯 Agent + Visual Skills 科技视频）**：`create_project` → `hero-title` + `github-repo-showcase` 场景三帧确定性预检 → `set_script_blocks` + 真实本机兼容 TTS → `plan_cover_assets` + `compose_cover` 封面合成 → `render_video` 输出真实含音轨 MP4。
+  - **场景 B（实操录屏 + Code Scene 混编）**：多步点击/输入工程插入片头代码场景 → `update_input_step` 后期改字 → `plan_camera_clusters(calm)` 防头晕镜头聚类 → TTS 对齐 → 最佳 UI 帧挑选 → 零外链离线交互 HTML 导出。
+  - **场景 C（全无人 Playwright 自动录屏 + 脱敏）**：针对真实本机测试页执行 `auto_record_web_flow`（文本输入、密码输入、点击、补拍结果）→ 验证密码强制掩码、邮箱 PII 不落盘、`plan_camera_clusters` 与结尾 `outro-cta` 代码场景混编。
+  - **场景 D（人机接力 ADR 配音出镜棚）**：`set_teleprompter_script` → `launch_teleprompter_dubbing` 经由 Bridge WebSocket 实时送达 `teleprompter.launch` → 录制带前置静音人声 take → `transcribe_audio_track(script-vad, removeSilence: true)` 词级字幕对齐与时间轴同步 → `get_dubbing_status` 状态闭环。
+- 更新 `README.md` 架构表与功能说明以如实反映 v2.0 Phase 1–3 全量能力（macOS SwiftUI 按路线图保持 Phase 4 后置；无实体摄像头硬件环境仍仅宣称模拟设备验证）。
+
+已验证：`node scripts/check.mjs`、`node scripts/test.mjs`（175 项 Node 回归：173 通过、2 项可选真实模型检查跳过，含四大北极星端到端验收）、`node scripts/desktop.mjs test --locked`（36 项 Rust 单元测试通过）与 13 项 Studio 2.0 Chromium E2E 全部通过。
