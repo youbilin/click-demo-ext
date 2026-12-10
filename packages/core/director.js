@@ -13,6 +13,7 @@
 import { clamp, isFrameAwaitingReview, normalizeCameraPolicy, round } from './model.js';
 import { detectPiiMatches, redactText } from './pii-redactor.js';
 import { redactMetadata } from './privacy-metadata.js';
+import { normalizeTimeCuts } from './time-edits.js';
 
 export const DIRECTOR_SCHEMA_VERSION = 1;
 
@@ -482,6 +483,7 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
     },
     zoomSegments,
     speedSegments,
+    timelineCuts: normalizeTimeCuts(src.timelineCuts),
   };
 }
 

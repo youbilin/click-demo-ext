@@ -26,7 +26,7 @@ export async function ensureModel(model = MODNET, { configDir = DEFAULT_CONFIG_D
   const path = join(root, model.filename);
   const valid = (bytes) => bytes.length === model.size && createHash('sha256').update(bytes).digest('hex') === model.sha256;
   if (existsSync(path) && valid(readFileSync(path))) return path;
-  if (!autoDownload) throw new Error(`Download the ${model.id} model before using portrait matting.`);
+  if (!autoDownload) throw new Error(`Download the ${model.id} model before using this feature.`);
   onProgress?.({ phase: 'model.download', modelId: model.id, bytes: model.size });
   let bytes;
   try {

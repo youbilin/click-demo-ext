@@ -15,6 +15,7 @@ export const DEFAULT_CONFIG = {
       customScript: { command: '', args: [], voice: 'default', speed: 1 } },
     imageGen: { agentCallPolicy: 'delegate-to-agent', activeProvider: 'procedural', openaiCompatible: { baseUrl: '', secretRef: '', model: 'gpt-image-1' } },
     asr: { activeProvider: 'script-vad', scriptAwareCorrection: true, autoDetectRetakes: true,
+      sensevoiceOnnx: { autoDownload: true, modelId: 'sensevoice-int8-2025-09-09', numThreads: 2 },
       openaiCompatible: { baseUrl: '', secretRef: '', model: 'whisper-1' } },
   },
   stylePresets: { defaultTheme: 'obsidian-glass', defaultAspectRatio: '16:9', defaultCameraMode: 'calm',

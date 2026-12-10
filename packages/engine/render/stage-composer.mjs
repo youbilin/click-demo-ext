@@ -12,6 +12,7 @@ import { launchBrowser } from '../browser.mjs';
 import { createAssetHost } from './asset-host.mjs';
 import { mixProjectAudio } from './audio-mixer.mjs';
 import { probeMedia } from './media.mjs';
+import { outputTimeForSource } from '../../core/time-edits.js';
 
 export function renderProjectWithCards(input) {
   const project = createProject(input), director = project.director || {}, introMs = director.intro?.enabled ? director.intro.durationMs || 1800 : 0;
@@ -23,6 +24,7 @@ export function renderProjectWithCards(input) {
   for (const cue of project.tracks.captions) { cue.startMs += introMs; cue.endMs += introMs; for (const word of cue.words || []) { word.startMs += introMs; word.endMs += introMs; } }
   for (const camera of project.tracks.camera) { camera.startMs += introMs; camera.endMs += introMs; for (const frame of camera.keyframes) frame.timeMs += introMs; }
   for (const track of project.tracks.webcam) { track.startMs += introMs; track.endMs += introMs; }
+  if (introMs && director.timelineCuts) project.director.timelineCuts = director.timelineCuts.map((cut) => ({ ...cut, startMs: cut.startMs + introMs, endMs: cut.endMs + introMs }));
   return createProject(project);
 }
 async function bounded(promise, timeoutMs, label) {
@@ -68,7 +70,8 @@ export async function renderSceneKeyframes(projectPath, { sceneId, progress = [.
     const images = [];
     for (const value of progress) {
       if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error('Keyframe progress must be between 0 and 1.');
-      const timeMs = (scene?.startMs || 0) + value * (scene ? scene.durationMs + scene.holdMs : stage.durationMs);
+      const sourceTime = (scene?.startMs || 0) + value * (scene ? scene.durationMs + scene.holdMs : stage.durationMs);
+      const timeMs = scene ? outputTimeForSource(sourceTime, timeline.cuts) : sourceTime;
       await stage.seek(Math.min(stage.durationMs - .001, timeMs)); const bytes = await stage.screenshot();
       const file = join(outputDir || resolveProjectAsset(stage.projectDir, 'exports'), `keyframe_${sceneId || 'project'}_${Math.round(value * 100)}_${randomUUID().slice(0, 8)}.png`);
       atomicWrite(file, bytes); images.push({ progress: value, timeMs, path: file, mimeType: 'image/png', bytes });

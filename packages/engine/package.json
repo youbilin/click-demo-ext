@@ -22,6 +22,7 @@
     "esbuild": "0.28.2",
     "onnxruntime-node": "1.31.1",
     "playwright": "1.65.2",
+    "sherpa-onnx-node": "2.0.4",
     "shiki": "4.6.1",
     "tesseract.js": "7.0.0",
     "three": "0.187.0",

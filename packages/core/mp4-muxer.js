@@ -833,7 +833,7 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
       drawFittedFrame(ctx, curImage, scene.frameFit, vpW, vpH);
     }
     if (scene.input) {
-      renderTypingStep(ctx, scene, timeMs - scene.startMs, { width: vpW, height: vpH,
+      renderTypingStep(ctx, scene, (st.sourceTimeMs ?? timeMs) - scene.startMs, { width: vpW, height: vpH,
         afterImage: frames[`${scene.id}:after`] || frames[`${sceneIndex}:after`],
         microImages: (scene.input.microFrames || []).map((frame, index) => ({ timeMs: frame.timeMs,
           image: frames[`${scene.id}:micro:${index}`] || frames[`${sceneIndex}:micro:${index}`] })).filter((frame) => frame.image),

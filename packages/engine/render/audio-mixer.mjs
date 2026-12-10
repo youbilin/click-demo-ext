@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { buildTimeline } from '../../core/motion-engine.js';
+import { cutPcm } from '../../core/time-edits.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset } from '../workspace.mjs';
 import { decodeAudio, pcmToWav, probeMedia, runMediaCommand } from './media.mjs';
 
@@ -83,9 +84,10 @@ export async function mixProjectAudio(projectPath, { outputPath, durationMs, ...
   const { project, projectDir } = typeof projectPath === 'string' ? readProject(projectPath) : projectPath;
   const timeline = buildTimeline(project), sampleRate = 48000;
   const voiceEnd = project.tracks.audio.voiceovers.reduce((end, clip) => Math.max(end, clip.startMs + clip.durationMs), 0);
-  const totalMs = durationMs ?? Math.max(timeline.totalMs, voiceEnd);
+  const totalMs = timeline.cuts.length ? Math.max(timeline.sourceTotalMs, voiceEnd) : durationMs ?? Math.max(timeline.totalMs, voiceEnd);
   if (!(totalMs > 0) || totalMs > 30 * 60 * 1000) throw new Error('Audio mix duration must be between 0 and 30 minutes.');
-  const count = Math.ceil(totalMs * 48), voice = new Float32Array(count), stereo = new Float32Array(count * 2), cleanup = [];
+  const count = Math.ceil(totalMs * 48), voice = new Float32Array(count), cleanup = [];
+  let stereo = new Float32Array(count * 2);
   let normalizedCount = 0, peak = 0;
   try {
     for (const clip of project.tracks.audio.voiceovers) {
@@ -93,7 +95,8 @@ export async function mixProjectAudio(projectPath, { outputPath, durationMs, ...
       const file = sourceFile(projectDir, clip.src, cleanup), decoded = await normalizedVoice(file, projectDir, options);
       normalizedCount++;
       const start = Math.round((clip.startMs || 0) * 48), trim = Math.round((clip.trimStartMs || 0) * 48), volume = Math.min(4, Math.max(0, clip.volume ?? 1));
-      for (let i = trim; i < decoded.samples.length && start + i - trim < count; i++) if (start + i - trim >= 0) voice[start + i - trim] += decoded.samples[i] * volume;
+      const end = Math.min(decoded.samples.length, trim + Math.round((clip.durationMs ?? decoded.durationMs) * 48));
+      for (let i = trim; i < end && start + i - trim < count; i++) if (start + i - trim >= 0) voice[start + i - trim] += decoded.samples[i] * volume;
     }
     for (let i = 0; i < count; i++) stereo[i * 2] = stereo[i * 2 + 1] = voice[i];
     for (const bgm of project.tracks.audio.bgm) {
@@ -123,13 +126,17 @@ export async function mixProjectAudio(projectPath, { outputPath, durationMs, ...
       const decoded = await decodeAudio(sourceFile(projectDir, clip.src, cleanup), options), start = Math.round((clip.startMs || 0) * 48);
       for (let i = 0; i < decoded.samples.length && start + i < count; i++) if (start + i >= 0) for (let channel = 0; channel < 2; channel++) stereo[(start + i) * 2 + channel] += decoded.samples[i] * (clip.volume ?? 0.25);
     }
+    if (timeline.cuts.length) {
+      stereo = cutPcm(stereo, sampleRate, 2, timeline.cuts);
+      if (durationMs) { const padded = new Float32Array(Math.ceil(durationMs * 48) * 2); padded.set(stereo.subarray(0, padded.length)); stereo = padded; }
+    }
     for (const sample of stereo) peak = Math.max(peak, Math.abs(sample));
     const limiterGain = peak > 0.98 ? 0.98 / peak : 1;
     if (limiterGain < 1) for (let i = 0; i < stereo.length; i++) stereo[i] *= limiterGain;
     const wav = pcmToWav(stereo, sampleRate, 2);
     const src = writeAsset(projectDir, 'audio', wav, 'wav', 'mix');
     if (outputPath) atomicWrite(resolve(outputPath), wav);
-    return { src, outputPath: outputPath ? resolve(outputPath) : resolveProjectAsset(projectDir, src), durationMs: Math.round(count / 48), sampleRate, channels: 2,
+    return { src, outputPath: outputPath ? resolve(outputPath) : resolveProjectAsset(projectDir, src), durationMs: Math.round(stereo.length / 96), sampleRate, channels: 2,
       normalizedVoices: normalizedCount, voiceTargetLufs: -14, sfxEvents: events.length, limiterGain, samples: options.includeSamples ? stereo : undefined };
   } finally { for (const file of cleanup) if (existsSync(file)) unlinkSync(file); }
 }

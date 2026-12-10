@@ -12,6 +12,7 @@ import { captureSceneToStep, clamp, getVisualScenes, normalizeCameraBlock, norma
 import { containFrame, fitStepToFrame } from './frame-fit.js';
 import { buildTypingSchedule } from './typing-renderer.js';
 import { normalizeDirector, resolveMotionPacing } from './director.js';
+import { normalizeTimeCuts, outputTimeForSource, sourceTimeForOutput } from './time-edits.js';
 
 /** Named easing curves as cubic-bezier control points. */
 export const EASINGS = {
@@ -374,6 +375,7 @@ export function buildTimeline(session, options = {}) {
     return built;
   });
 
+  const cuts = normalizeTimeCuts(director.timelineCuts, clock);
   return {
     easing: motion.easing,
     easingCurve,
@@ -383,7 +385,9 @@ export function buildTimeline(session, options = {}) {
     pacing,
     cameraTrack: planCameraTrack(scenes, director.cameraPolicy, session?.tracks?.camera || []),
     scenes,
-    totalMs: clock,
+    sourceTotalMs: clock,
+    cuts,
+    totalMs: outputTimeForSource(clock, cuts),
     stepCount: scenes.length,
   };
 }
@@ -525,9 +529,12 @@ export function sampleCameraTrack(track, timeMs) {
 
 /** Returns the scene index that owns a given absolute playhead time. */
 export function sceneAtTime(timeline, timeMs) {
+  return sourceSceneAtTime(timeline, sourceTimeForOutput(timeMs, timeline?.cuts));
+}
+function sourceSceneAtTime(timeline, timeMs) {
   const scenes = timeline?.scenes || [];
   if (!scenes.length) return 0;
-  const t = clamp(timeMs, 0, timeline.totalMs);
+  const t = clamp(timeMs, 0, timeline.sourceTotalMs ?? timeline.totalMs);
   for (let i = 0; i < scenes.length; i += 1) {
     if (t < scenes[i].endMs) return i;
   }
@@ -586,7 +593,9 @@ export function sampleTimelineState(timeline, timeMs) {
   const scenes = timeline?.scenes || [];
   if (!scenes.length) return null;
 
-  const sceneIndex = sceneAtTime(timeline, timeMs);
+  const outputTimeMs = timeMs;
+  timeMs = sourceTimeForOutput(timeMs, timeline.cuts);
+  const sceneIndex = sourceSceneAtTime(timeline, timeMs);
   const scene = scenes[sceneIndex];
   const prevScene = sceneIndex > 0 ? scenes[sceneIndex - 1] : null;
   const localMs = Math.max(0, timeMs - scene.startMs);
@@ -755,6 +764,8 @@ export function sampleTimelineState(timeline, timeMs) {
 
   return {
     sceneIndex,
+    sourceTimeMs: timeMs,
+    outputTimeMs,
     prevIndex: prevScene ? sceneIndex - 1 : -1,
     scene,
     transition: scene.transition || 'focus',

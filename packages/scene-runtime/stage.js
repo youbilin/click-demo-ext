@@ -98,15 +98,16 @@ window.__CV_STAGE__ = {
     return { durationMs: timeline.totalMs };
   },
   async seek(timeMs, frameIndex, audioEnergy = 0) {
-    const state = sampleTimelineState(timeline, timeMs), scene = { ...project.tracks.visual[state.sceneIndex], startMs: state.scene.startMs, durationMs: state.scene.durationMs }, activeWord = drawCaptions(timeMs, state);
+    const state = sampleTimelineState(timeline, timeMs), sourceTime = state.sourceTimeMs ?? timeMs;
+    const scene = { ...project.tracks.visual[state.sceneIndex], startMs: state.scene.startMs, durationMs: state.scene.durationMs }, activeWord = drawCaptions(sourceTime, state);
     for (const iframe of sceneFrames.values()) iframe.style.visibility = 'hidden';
     capture.style.display = scene.type === 'capture-step' ? 'block' : 'none'; clip.style.display = scene.type === 'video-clip' ? 'block' : 'none';
     if (scene.type === 'capture-step') drawTimelineFrame(capture.getContext('2d'), timeline, frames, timeMs, width, height, { showLabels: !project.tracks.captions.length });
     else if (scene.type === 'code-scene') {
       const iframe = await getScene(scene); iframe.style.visibility = 'visible';
-      await sceneCommand(iframe, 'seek', [timeMs - scene.startMs, { progress: Math.min(1, Math.max(0, (timeMs - scene.startMs) / scene.durationMs)), frameIndex, audioEnergy, activeWord }]);
-    } else await mediaFrame(clip, scene.src, (scene.trimStartMs || 0) + (timeMs - scene.startMs) * (scene.playbackRate || 1));
-    await drawWebcam(timeMs, state);
+      await sceneCommand(iframe, 'seek', [sourceTime - scene.startMs, { progress: Math.min(1, Math.max(0, (sourceTime - scene.startMs) / scene.durationMs)), frameIndex, audioEnergy, activeWord }]);
+    } else await mediaFrame(clip, scene.src, (scene.trimStartMs || 0) + (sourceTime - scene.startMs) * (scene.playbackRate || 1));
+    await drawWebcam(sourceTime, state);
     void document.body.offsetHeight;
     await document.fonts.ready;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));

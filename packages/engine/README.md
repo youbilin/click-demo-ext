@@ -71,3 +71,9 @@ depends on the network; cached synthesis makes subsequent edits incremental.
 将终端中的一次性配对码粘贴到扩展的「连接桌面端」。扩展只在配对时申请可选本机访问权限，获得独立的导入权限令牌；配置中只保存令牌摘要。录完后可单次推送或开启自动推送。接收端再次执行像素 OCR 脱敏，保存 before/after/微帧和可编辑输入。
 
 `bridge/client.mjs` 为本机 MCP 和原生宿主提供鉴权请求。项目写入必须提供 `expectedRevision`；文件监听通过一次性 WebSocket ticket 推送更新。渲染、封面、配音采用可查询和取消的任务队列，设置与提词器接口共用同一用户配置。
+
+## 真人字幕与剪除气口
+
+`node packages/engine/cli.mjs transcribe PROJECT options.json` 对 `trackId` 指定的人声轨生成字幕。有稿默认使用零模型 VAD；`provider: "sensevoice-onnx"` 使用固定版本的本地量化 SenseVoice，首次下载校验 SHA-256，原生 CPU 在独立线程识别。无原生词时间戳的响应明确标记为估算。
+
+支持配置的 OpenAI 兼容 `/audio/transcriptions`、`subtitlePath` 的 SRT/VTT、文稿品牌拼写校正和重复短句候选。偏离文稿较大的内容保留并标记复核，不自动插入未说出的词。`removeSilence` 和 `removeRetakes` 显式应用剪除，采用 `director.timelineCuts` 保存源时间区间，统一影响专业视频、字幕和混音，原录音与画面素材不变。
