@@ -57,3 +57,9 @@ depends on the network; cached synthesis makes subsequent edits incremental.
 `cover PROJECT options.json` 合成四套模板，支持 `aspectRatios: ["16:9", "3:4", "9:16"]`，保存原图和 200px 信息流预览。
 
 人像图片以 `portraitImagePath` 导入；首次抠图下载固定版本、SHA-256 校验的 Apache-2.0 MODNet（25.9MB），之后离线使用并缓存透明 PNG。摄像头候选只按图像清晰度/对比度评分，目前未提供人脸朝向或表情检测。
+
+## 自动网页录制
+
+`node packages/engine/cli.mjs record-web PROJECT flow.json` 接受 `{ "url": "https://product.example", "actions": [{ "type": "capture_result" }, { "type": "type", "selector": "#name", "text": "Studio" }, { "type": "click", "selector": "#save" }] }`。
+支持 navigate/click/type/wait/scroll/capture_result、2x 截图与本机 CDP 接管。DOM 和本地 Tesseract 像素 OCR 强制脱敏，OCR 模型随独立 Engine 安装，失败时不保存原始截图。密码仅保存掩码与输入时序。
+`openAuthBrowser` 返回可视浏览器会话；登录后以 `action: "save"` 保存加密 cookies/localStorage/IndexedDB。Windows 使用当前用户 DPAPI，其他系统需要 OS vault 适配器；登录态不会进入工程和导出。

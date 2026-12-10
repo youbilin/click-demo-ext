@@ -17,11 +17,13 @@
     "@fontsource/inter": "5.3.1",
     "@fontsource/noto-sans-sc": "5.3.2",
     "@napi-rs/canvas": "1.2.1",
+    "@tesseract.js-data/eng": "1.0.0",
     "d3-shape": "3.2.1",
     "esbuild": "0.28.2",
     "onnxruntime-node": "1.31.1",
     "playwright": "1.65.2",
     "shiki": "4.6.1",
+    "tesseract.js": "7.0.0",
     "three": "0.187.0",
     "ws": "8.23.0"
   }

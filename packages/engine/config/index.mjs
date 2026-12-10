@@ -103,6 +103,9 @@ function dpapi(action, bytes) {
   return Buffer.from(result.stdout.trim(), 'base64');
 }
 
+export async function protectLocalBytes(bytes) { return dpapi('protect', bytes); }
+export async function unprotectLocalBytes(bytes) { return dpapi('unprotect', bytes); }
+
 export function createSecretStore(configDir = DEFAULT_CONFIG_DIR, adapter = { protect: (bytes) => dpapi('protect', bytes), unprotect: (bytes) => dpapi('unprotect', bytes) }) {
   const root = join(resolve(configDir), 'secrets');
   const fileFor = (ref) => {

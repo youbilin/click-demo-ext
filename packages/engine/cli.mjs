@@ -9,6 +9,7 @@ import { createProject } from '../core/model.js';
 import { writeProject } from './workspace.mjs';
 import { selectBestCoverFrames, composeCover } from './cover-engine/index.mjs';
 import { planCoverAssets } from './ai-router/image.mjs';
+import { autoRecorder } from './auto-recorder/index.mjs';
 
 const [command = 'help', ...args] = process.argv.slice(2);
 try {
@@ -28,6 +29,7 @@ try {
     case 'cover-frames': result = await selectBestCoverFrames(args[0]); break;
     case 'cover-plan': result = await planCoverAssets(args[0], args[1] ? JSON.parse(readFileSync(args[1], 'utf8')) : {}); break;
     case 'cover': result = await composeCover(args[0], args[1] ? JSON.parse(readFileSync(args[1], 'utf8')) : {}); break;
+    case 'record-web': result = await autoRecorder.autoRecordWebFlow(args[0], JSON.parse(readFileSync(args[1], 'utf8'))); break;
     default: result = { commands: ['presets [configDir]', 'configure patch.json [configDir]', 'set-secret secretRef [configDir] (credential on stdin)', 'create projectDir [title]', 'skills', 'add-scene projectDir skillId props.json', 'keyframes projectDir [sceneId]', 'tts projectDir [configDir]', 'mix-audio projectDir [output.wav]', 'mux-audio video.mp4 audio.wav output.mp4', 'render projectDir [output.mp4]'] };
   }
   console.log(JSON.stringify(result, (key, value) => key === 'previewBytes' ? undefined : value, 2));

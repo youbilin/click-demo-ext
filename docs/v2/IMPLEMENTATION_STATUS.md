@@ -69,3 +69,12 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 已验证：真实兼容接口图片、四模板/三画幅/中文排版、安全截图与缩略图检查通过；开启模型集成检查后实际下载模型、CPU 推理和缓存复用均通过。已查看实际浏览器 UI 的横版与竖版封面。
 
 当前人像候选按清晰度与对比度评分，未实现人脸朝向/睁眼/表情模型；不将图像质量评分宣称为表情识别。
+
+## 第六部分：AI 自动 Web 录制
+
+- Playwright 2x 洁净浏览器与本机 CDP 接管；批量操作剧本与逐步录制，返回安全截图和可交互元素摘要。
+- 输入包含真实 DOM input 事件时间戳、Unicode 文本/样式、before/after 资产；敏感值只保留掩码和节奏。
+- 所有截图强制执行 DOM/Shadow DOM/iframe 扫描与本地 Tesseract 像素 OCR；无法完成 OCR 时拒绝保存，不落盘原始截图。
+- 登录态 cookies/localStorage/IndexedDB 加密存放于工程外；Windows DPAPI，支持注入其他 OS vault 适配器。
+
+已验证：四项真实浏览器/图像集成检查，包括 Canvas 中独立于 DOM 的 IP 识别、中文输入、密码保护、after 素材、逐步探索、revision 冲突及 OCR 失败拒绝写入。登录态 AES-GCM 集成与既有 Windows DPAPI 回归通过。该模块不宣称已验证所有第三方站点的免人工登录流程。
