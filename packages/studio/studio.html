@@ -469,6 +469,13 @@
                     <textarea id="step-note" rows="2" maxlength="600"></textarea>
                   </label>
 
+                  <div id="step-input-card" class="insp-card" hidden>
+                    <label class="field"><span data-i18n="fieldTypedText">Recorded text</span><textarea id="step-input-text" rows="3" maxlength="16000" aria-describedby="step-input-help"></textarea></label>
+                    <label class="field"><span data-i18n="fieldTypingSpeed">Character delay (ms)</span><input id="step-input-speed" type="number" min="12" max="400" step="5" /></label>
+                    <label class="field"><span data-i18n="fieldTypingMode">Typing playback</span><select id="step-input-mode"><option value="style-typewriter" data-i18n="typingEditable">Editable text</option><option value="micro-clip" data-i18n="typingSuggestions">Recorded suggestions</option></select></label>
+                    <p id="step-input-help" class="muted"></p>
+                  </div>
+
                   <div class="insp-card">
                     <div class="field">
                       <span class="zoom-head">

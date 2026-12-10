@@ -7,6 +7,7 @@ import { createProject, createSession, projectKey, safeAssetSource } from '../co
 import { bytesToDataUrl } from '../core/storage.js';
 import { prepareExportFrames } from '../core/export-safety.js';
 import { redactMetadata } from '../core/privacy-metadata.js';
+import { stepFrameAssets } from '../core/frame-assets.js';
 
 export const DEFAULT_WORKSPACE = join(homedir(), 'Documents', 'ClickVideo');
 export const WORKSPACE_DIRS = ['frames', 'clips', 'camera', 'audio/voice', 'audio/bgm', 'audio/sfx', 'scenes', 'covers/renders', 'history', 'exports'];
@@ -131,12 +132,12 @@ export function readProjectFrames(info) {
   if (bundleFrames) return { ...bundleFrames };
   const frames = {};
   for (const scene of project.tracks.visual.filter((item) => item.type === 'capture-step')) {
-    for (const [variant, key] of [['before', scene.id], ['after', `${scene.id}_after`]]) {
-      const source = scene.frame?.[variant];
+    for (const asset of stepFrameAssets(scene)) {
+      const { key, role: variant, src: source } = asset;
       if (source?.startsWith('data:')) { frames[key] = source; continue; }
       let file = source ? resolveProjectAsset(projectDir, source) : null;
       if (!file && variant === 'before') {
-        for (const id of [scene.frameId, scene.id].filter(Boolean)) {
+        for (const id of [asset.frameId, scene.id].filter(Boolean)) {
           for (const extension of Object.keys(IMAGE_MIMES)) {
             const candidate = resolveProjectAsset(projectDir, `frames/${id}${extension}`);
             if (existsSync(candidate)) { file = candidate; break; }
@@ -162,12 +163,14 @@ export async function importSessionBundle(workspaceDir, bundle, options = {}) {
   if (existsSync(join(projectDir, 'project.json'))) throw new Error('This project already exists.');
   ensureWorkspace(projectDir);
   for (const scene of project.tracks.visual.filter((item) => item.type === 'capture-step')) {
-    for (const [variant, key] of [['before', scene.id], ['after', `${scene.id}_after`]]) {
-      const url = safe.frames[key];
+    for (const asset of stepFrameAssets(scene)) {
+      const url = safe.frames[asset.key];
       if (!url) continue;
       const match = /^data:image\/(webp|png|jpeg);base64,([\s\S]+)$/.exec(url);
       if (!match) throw new Error('Invalid imported frame.');
-      scene.frame[variant] = writeAsset(projectDir, 'frames', Buffer.from(match[2], 'base64'), match[1], `step_${scene.id}`);
+      const src = writeAsset(projectDir, 'frames', Buffer.from(match[2], 'base64'), match[1], `step_${scene.id}`);
+      if (asset.role === 'micro') scene.input.microFrames[asset.index].src = src;
+      else scene.frame[asset.role] = src;
     }
   }
   return { project: writeProject(projectDir, project, options), projectDir };

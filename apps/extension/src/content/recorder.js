@@ -28,6 +28,7 @@
   let retrySaveBtn = null;
   let recorderLang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
   let overlayCount = 0;
+  let typingSession = null;
   const recorderText = (en, zh) => recorderLang === 'zh' ? zh : en;
 
   /* ---------------------------- selector builder ---------------------------- */
@@ -184,14 +185,14 @@
   function isSensitiveInput(el) {
     if (!el || !el.tagName) return false;
     const tag = el.tagName.toLowerCase();
-    if (tag !== 'input' && tag !== 'textarea') return false;
+    if (tag !== 'input' && tag !== 'textarea' && !el.isContentEditable && el.getAttribute('role') !== 'textbox') return false;
     const type = (el.getAttribute('type') || 'text').toLowerCase();
     const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
     if (type === 'password') return true;
     if (MASKED_INPUT_TYPES.has(type)) return true;
     if (/cc-|current-password|new-password|one-time-code/.test(autocomplete)) return true;
     const name = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('placeholder') || ''}`;
-    return /(password|passwd|secret|token|api[_-]?key|card|cvv|cvc|ssn|otp)/i.test(name);
+    return /(password|passwd|secret|token|api[_-]?key|card|cvv|cvc|ssn|otp|email|phone|mobile)/i.test(name);
   }
 
   /* ------------------------------- geometry -------------------------------- */
@@ -283,7 +284,7 @@
     const types = new Set();
     let inputs;
     try {
-      inputs = scope.querySelectorAll('input, textarea');
+      inputs = scope.querySelectorAll('input, textarea, [contenteditable="true"], [role="textbox"]');
     } catch {
       return { regions, types };
     }
@@ -292,7 +293,7 @@
       if (regions.length >= SCAN_RECT_LIMIT) break;
       if (input.closest('[data-clickdemo-overlay]')) continue;
       const type = (input.getAttribute('type') || 'text').toLowerCase();
-      const value = String(input.value ?? '');
+      const value = inputValue(input);
       const sensitive = isSensitiveInput(input);
       const matches = value.trim() ? findRuleMatches(value) : [];
       const looksSensitive = matches.length > 0;
@@ -802,7 +803,7 @@
   function scheduleStandbyRefresh(delayMs = 560) {
     clearTimeout(standbyTimer);
     standbyTimer = window.setTimeout(() => {
-      if (!active || pendingPointer) return;
+      if (!active || pendingPointer || typingSession) return;
       refreshStandby();
     }, delayMs);
   }
@@ -852,8 +853,10 @@
     else dispatch();
   }
 
-  function sendStepWithCleanFrame(payload) {
-    if (saveFailed) return;
+  function sendStepWithCleanFrame(payload, messageType = 'RECORD_STEP') {
+    if (saveFailed) return Promise.resolve({ ok: false, reason: 'storage_failed' });
+    let complete;
+    const completion = new Promise((resolve) => { complete = resolve; });
     payload.id ||= `step_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     hideOverlayForCapture();
     let restored = false;
@@ -870,9 +873,10 @@
 
     const dispatch = () => {
       try {
-        chrome.runtime.sendMessage({ type: 'RECORD_STEP', payload }, (response) => {
+        chrome.runtime.sendMessage({ type: messageType, payload }, (response) => {
           clearTimeout(safety);
           restore();
+          complete(response || { ok: false, reason: 'disconnected' });
           if (chrome.runtime.lastError) {
             if (countLabelEl) countLabelEl.textContent = 'Recorder disconnected — check Studio';
             return;
@@ -893,25 +897,143 @@
         });
       } catch {
         clearTimeout(safety);
+        complete({ ok: false, reason: 'disconnected' });
         teardown();
       }
     };
 
-    lastStepUrl = location.href;
+    if (messageType !== 'CAPTURE_INPUT_SAMPLE') lastStepUrl = location.href;
     // If DOM already mutated during the click (e.g. SPA switched view), keep
     // changedSinceLastStep = true so Stop captures the final post-click result screen!
-    changedSinceLastStep = Boolean(payload.domMutatedDuringClick);
+    if (messageType !== 'CAPTURE_INPUT_SAMPLE') changedSinceLastStep = Boolean(payload.domMutatedDuringClick);
 
-    if (payload.preCaptureId || payload.useStandby) {
+    if (messageType !== 'RECORD_STEP' || payload.preCaptureId || payload.useStandby) {
       dispatch();
     } else if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => dispatch());
     } else {
       dispatch();
     }
+    return completion;
   }
 
   /* -------------------------------- capture -------------------------------- */
+
+  function editableTarget(target) {
+    const el = target instanceof Element ? target.closest('input, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]') : null;
+    if (!el || el.disabled || el.readOnly || el.closest('[data-clickdemo-overlay], [data-clickdemo-owned]')) return null;
+    if (el.tagName === 'INPUT' && /^(button|submit|reset|checkbox|radio|range|color|file|hidden|image)$/i.test(el.type)) return null;
+    return el;
+  }
+
+  function inputValue(el) { return String('value' in el ? el.value ?? '' : el.innerText || el.textContent || ''); }
+
+  function confirmedInput(session) {
+    if (session.composing) return;
+    const value = inputValue(session.el).slice(0, 16000);
+    if (!session.sensitive && findRuleMatches(value).length) session.sensitive = true;
+    const count = Array.from(value).length;
+    const time = Date.now() - session.startedAt;
+    for (let i = session.count; i < count; i++) session.timestamps.push(time);
+    session.count = count;
+    session.text = session.sensitive ? '' : value;
+    if (session.sensitive) session.initialText = '';
+  }
+
+  function typingPayload(session) {
+    const scan = scanPiiRegions(document.body);
+    return { ...session.payload, ...(session.sensitive ? { label: 'Fill in a protected field', textSnippet: '', sensitive: true } : {}),
+      timestamp: session.startedAt, regions: scan.regions, piiTypes: scan.types,
+      input: { renderMode: session.microRect && !session.sensitive ? 'micro-clip' : 'style-typewriter',
+        typedText: session.sensitive ? '•'.repeat(Math.min(session.count, 16)) : session.text,
+        initialText: session.initialText, charCount: session.count, masked: session.sensitive,
+        charDelayMs: 62, jitterRatio: 0.25, computedStyle: session.style, caretColor: session.style.color,
+        multiline: session.el.tagName === 'TEXTAREA' || session.el.isContentEditable,
+        timestamps: session.timestamps.slice(0, 16000), capturedDurationMs: Date.now() - session.startedAt, microRect: session.microRect,
+      } };
+  }
+
+  function beginTyping(el) {
+    if (!active || !el || typingSession?.el === el || saveFailed) return;
+    if (typingSession) void finalizeTyping();
+    const rect = rectOf(el);
+    if (!rect) return;
+    const style = getComputedStyle(el);
+    const px = (value, fallback = 0) => Number.parseFloat(value) || fallback;
+    const pointer = pendingPointer && editableTarget(pendingPointer.targetEl) === el ? pendingPointer : null;
+    const payload = pointer ? { ...pointer.payload, preCaptureId: pointer.preCaptureId,
+      useStandby: true, domDirtyBeforeClick: pointer.domDirtyBeforeClick } : buildClickPayload({ target: el,
+        clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 });
+    if (!payload) return;
+    if (!pointer) { payload.useStandby = true; payload.domDirtyBeforeClick = domDirtySinceStandby; }
+    payload.id ||= `step_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    payload.kind = 'input';
+    const session = { el, payload, startedAt: Date.now(), sensitive: isSensitiveInput(el), composing: false,
+      count: 0, text: '', initialText: '', timestamps: [], timer: 0, observer: null, samplePending: false, microRect: null,
+      style: { fontFamily: style.fontFamily, fontSizePx: px(style.fontSize, 15), fontWeight: px(style.fontWeight, 400),
+        color: style.color, backgroundColor: style.backgroundColor, textAlign: style.textAlign,
+        lineHeightPx: px(style.lineHeight, px(style.fontSize, 15) * 1.5),
+        paddingPx: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map((value) => px(value)),
+      } };
+    confirmedInput(session);
+    session.initialText = session.sensitive ? '' : session.text;
+    session.timestamps = [];
+    typingSession = session;
+    if (pointer) { pointer.flushed = true; cleanupPendingPointer(pointer); }
+    session.begin = sendStepWithCleanFrame(typingPayload(session), 'BEGIN_INPUT');
+    const findSuggestions = () => {
+      if (typingSession !== session || session.sensitive) return;
+      const field = rectOf(el);
+      if (!field) return;
+      for (const menu of document.querySelectorAll('[role="listbox"], [role="menu"], [data-suggestions]')) {
+        const box = rectOf(menu);
+        if (!box || box.width * box.height < 1800 || Math.abs(box.top - field.top - field.height) > 160
+          || box.left > field.left + field.width + 40 || box.left + box.width < field.left - 40) continue;
+        const vp = viewport();
+        const left = Math.max(0, Math.min(field.left, box.left) - 8), top = Math.max(0, Math.min(field.top, box.top) - 8);
+        session.microRect = { x: left / vp.width, y: top / vp.height,
+          w: (Math.min(vp.width, Math.max(field.left + field.width, box.left + box.width) + 8) - left) / vp.width,
+          h: (Math.min(vp.height, Math.max(field.top + field.height, box.top + box.height) + 8) - top) / vp.height };
+      }
+    };
+    if (typeof MutationObserver === 'function') {
+      session.observer = new MutationObserver(findSuggestions);
+      session.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-hidden'] });
+    }
+    // captureVisibleTab is quota-limited; preserve actual sample timestamps instead of claiming 15 fps.
+    session.timer = setInterval(() => {
+      findSuggestions();
+      if (!active || typingSession !== session || !session.microRect || session.samplePending || session.sensitive) return;
+      session.samplePending = true;
+      sendStepWithCleanFrame(typingPayload(session), 'CAPTURE_INPUT_SAMPLE').finally(() => { session.samplePending = false; });
+    }, 560);
+  }
+
+  function finalizeTyping() {
+    const session = typingSession;
+    if (!session) return Promise.resolve();
+    confirmedInput(session);
+    typingSession = null;
+    clearInterval(session.timer);
+    session.observer?.disconnect();
+    const payload = { ...typingPayload(session), domMutatedDuringClick: true };
+    session.text = ''; session.initialText = '';
+    return sendStepWithCleanFrame(payload, 'FINALIZE_INPUT');
+  }
+
+  function onFocusIn(event) { beginTyping(editableTarget(event.target)); }
+  function onFocusOut(event) { if (typingSession?.el === editableTarget(event.target)) void finalizeTyping(); }
+  function onBeforeInput(event) { if (active && !typingSession) beginTyping(editableTarget(event.target)); }
+  function onTypingInput(event) {
+    if (!active) return;
+    if (!typingSession) beginTyping(editableTarget(event.target));
+    if (typingSession?.el === editableTarget(event.target) && !event.isComposing) confirmedInput(typingSession);
+    domDirtySinceStandby = true; changedSinceLastStep = true;
+  }
+  function onCompositionStart(event) { if (typingSession?.el === editableTarget(event.target)) typingSession.composing = true; }
+  function onCompositionEnd(event) {
+    if (typingSession?.el === editableTarget(event.target)) { typingSession.composing = false; confirmedInput(typingSession); }
+  }
 
   function buildClickPayload(event) {
     const target = event.target instanceof Element ? event.target : null;
@@ -999,6 +1121,10 @@
   function onPointerDown(event) {
     if (!active) return;
     if (event.button !== 0) return;
+    if (typingSession) {
+      if (editableTarget(event.target) === typingSession.el) return;
+      void finalizeTyping();
+    }
     const payload = buildClickPayload(event);
     if (!payload) return;
 
@@ -1101,6 +1227,8 @@
     if (!active) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target && (target.closest('[data-clickdemo-overlay]') || target.closest('[data-clickdemo-owned]'))) return;
+    const editable = editableTarget(target);
+    if (editable) { beginTyping(editable); return; }
 
     if (pendingPointer && Date.now() - pendingPointer.downAt < 1800) {
       const entry = pendingPointer;
@@ -1149,6 +1277,8 @@
 
   function onKeyDown(event) {
     if (!active) return;
+    if (event.isComposing || typingSession?.composing || event.keyCode === 229) return;
+    if (typingSession && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) void finalizeTyping();
     if (event.key === 'Enter' && !event.shiftKey) {
       const el = document.activeElement;
       if (el && /^(input|textarea|select)$/i.test(el.tagName)) {
@@ -1191,6 +1321,7 @@
   }
 
   function onPageHide() {
+    void finalizeTyping();
     // If a link click triggered an immediate navigation before PRE_CAPTURE returned,
     // flush the step right now using the standby frame so the click is never lost.
     if (pendingPointer && pendingPointer.clicked && !pendingPointer.flushed) {
@@ -1210,13 +1341,19 @@
       /* ignore */
     }
     pageChangeObserver = null;
+    if (typingSession) { clearInterval(typingSession.timer); typingSession.observer?.disconnect(); typingSession = null; }
     window.removeEventListener('pointerdown', onPointerDown, true);
     window.removeEventListener('pointerup', onPointerUp, true);
     window.removeEventListener('click', onClick, true);
     window.removeEventListener('pointermove', onPointerMove, true);
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('scroll', onScrollOrInput, true);
-    window.removeEventListener('input', onScrollOrInput, true);
+    window.removeEventListener('input', onTypingInput, true);
+    window.removeEventListener('beforeinput', onBeforeInput, true);
+    window.removeEventListener('focusin', onFocusIn, true);
+    window.removeEventListener('focusout', onFocusOut, true);
+    window.removeEventListener('compositionstart', onCompositionStart, true);
+    window.removeEventListener('compositionend', onCompositionEnd, true);
     window.removeEventListener('pagehide', onPageHide, true);
     removeOverlay();
     try {
@@ -1249,6 +1386,7 @@
         pageTitle: document.title,
       };
     },
+    finalizeInput: finalizeTyping,
     stop: teardown,
     get active() {
       return active;
@@ -1262,7 +1400,12 @@
   window.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('scroll', onScrollOrInput, { capture: true, passive: true });
-  window.addEventListener('input', onScrollOrInput, { capture: true, passive: true });
+  window.addEventListener('input', onTypingInput, true);
+  window.addEventListener('beforeinput', onBeforeInput, true);
+  window.addEventListener('focusin', onFocusIn, true);
+  window.addEventListener('focusout', onFocusOut, true);
+  window.addEventListener('compositionstart', onCompositionStart, true);
+  window.addEventListener('compositionend', onCompositionEnd, true);
   window.addEventListener('pagehide', onPageHide, true);
 
   ensureOverlay();

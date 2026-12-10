@@ -14,6 +14,7 @@ import { sampleTimelineState, sceneAtTime } from './motion-engine.js';
 import { hexToRgba, normalizeDirector, resolveBackdrop, resolveCursorStyle, resolveHighlightStyle } from './director.js';
 import { drawStepAnnotations, drawKeystrokeBadge } from './blog-exporter.js';
 import { drainEncoderQueue } from './preview-cache.js';
+import { renderTypingStep } from './typing-renderer.js';
 
 const TIMESCALE = 1_000_000; // microseconds, matches WebCodecs timestamps
 
@@ -830,6 +831,13 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
     if (curImage) {
       ctx.globalAlpha = prevImage ? fadeAlpha : 1;
       drawFittedFrame(ctx, curImage, scene.frameFit, vpW, vpH);
+    }
+    if (scene.input) {
+      renderTypingStep(ctx, scene, timeMs - scene.startMs, { width: vpW, height: vpH,
+        afterImage: frames[`${scene.id}:after`] || frames[`${sceneIndex}:after`],
+        microImages: (scene.input.microFrames || []).map((frame, index) => ({ timeMs: frame.timeMs,
+          image: frames[`${scene.id}:micro:${index}`] || frames[`${sceneIndex}:micro:${index}`] })).filter((frame) => frame.image),
+      });
     }
     if (Array.isArray(scene.annotations) && scene.annotations.length) {
       ctx.globalAlpha = prevImage ? fadeAlpha : 1;

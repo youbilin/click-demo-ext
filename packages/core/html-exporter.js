@@ -14,9 +14,11 @@
 import { buildTimeline, DEFAULT_MOTION } from './motion-engine.js';
 import { hexToRgba, normalizeDirector, resolveAspectViewport, resolveBackdrop, resolveCursorStyle, resolveHighlightStyle, resolveMotionPacing } from './director.js';
 import { redactText } from './pii-redactor.js';
-import { MAX_STEPS } from './model.js';
+import { createSession, MAX_STEPS } from './model.js';
 import { t, pluralS } from './i18n.js';
 import { redactMetadata } from './privacy-metadata.js';
+import { stepFrameAssets } from './frame-assets.js';
+import { buildTypingSchedule, renderTypingStep, sampleTypingState } from './typing-renderer.js';
 
 const ICON_SOUND_OFF = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3.5L11 15.5V4.5L6.5 8H3z"/><path d="m14.5 7.5 3 5m0-5-3 5"/></svg>';
 const ICON_SOUND_ON = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3.5L11 15.5V4.5L6.5 8H3z"/><path d="M14 7.2a4.2 4.2 0 0 1 0 5.6m2.3-7.9a7.4 7.4 0 0 1 0 10.2"/></svg>';
@@ -85,6 +87,7 @@ body:not(.is-embed) .cd-stage-shell {
 }
 .cd-layer img { position: absolute; object-fit: fill; }
 .cd-layer.is-active { opacity: 1; }
+.cd-typing { position: absolute; inset: 0; width: 100%; height: 100%; transform-origin: 0 0; pointer-events: none; z-index: 3; }
 .cd-annotations {
   position: absolute; inset: 0; width: 100%; height: 100%;
   transform-origin: 0 0; will-change: transform; pointer-events: none; z-index: 4;
@@ -479,6 +482,46 @@ export function playerRuntime() {
   var front = layerA;
   var back = layerB;
   var activeFrame = null;
+  var typingCanvas = root.querySelector('.cd-typing');
+  var typingImages = {};
+  var typingRaf = 0;
+
+  function startTyping(index, instant, delayMs) {
+    cancelAnimationFrame(typingRaf);
+    if (!typingCanvas) return;
+    var scene = scenes[index];
+    typingCanvas.width = data.viewport && data.viewport.width || 1280;
+    typingCanvas.height = data.viewport && data.viewport.height || 800;
+    var ctx = typingCanvas.getContext('2d');
+    ctx.clearRect(0, 0, typingCanvas.width, typingCanvas.height);
+    if (!scene.input) return;
+    var started = performance.now();
+    var repaint = function () {};
+    var keys = ['f' + index + ':after'].concat((scene.input.microFrames || []).map(function (_, i) { return 'f' + index + ':micro:' + i; }));
+    keys.forEach(function (key) {
+      if (!frames[key] || typingImages[key]) return;
+      var img = new Image(); typingImages[key] = img;
+      img.onload = function () { if (current === index) repaint(); };
+      img.src = frames[key];
+    });
+    function paint(now) {
+      if (current !== index) return;
+      var localMs = instant ? scene.durationMs + scene.holdMs : Math.max(0, now - started - (delayMs || 0));
+      var cam = cameraAt(scene.startMs + Math.min(localMs, scene.durationMs)) || scene.camera;
+      typingCanvas.style.transform = cameraCss(cam);
+      ctx.clearRect(0, 0, typingCanvas.width, typingCanvas.height);
+      var after = typingImages['f' + index + ':after'];
+      renderTypingStep(ctx, scene, localMs, { width: typingCanvas.width, height: typingCanvas.height,
+        afterImage: after && after.complete && after.naturalWidth ? after : null,
+        microImages: (scene.input.microFrames || []).map(function (frame, i) {
+          return { timeMs: frame.timeMs, image: typingImages['f' + index + ':micro:' + i] };
+        }).filter(function (frame) { return frame.image && frame.image.complete && frame.image.naturalWidth; }),
+      });
+      if (!instant && localMs < scene.durationMs + scene.holdMs) typingRaf = requestAnimationFrame(paint);
+    }
+    repaint = function () { cancelAnimationFrame(typingRaf); paint(performance.now()); };
+    repaint();
+  }
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
@@ -1083,6 +1126,7 @@ export function playerRuntime() {
 
     var duration = instant || reduceMotion ? 0 : (scene.durationMs || 1100);
     var pullOutMs = (!instant && !reduceMotion && prevScene && from.scale > 1.04 && opening.scale <= 1.04) ? pacingPullOutMs : 0;
+    startTyping(index, !duration, pullOutMs);
 
     if (noCursor) {
       if (cursor) cursor.classList.remove('is-visible');
@@ -1547,6 +1591,11 @@ function resolveFrames(session, frames) {
     const entry = map.get(step.id) || map.get(index) || map.get(String(index));
     const url = typeof entry === 'string' ? entry : entry?.dataUrl;
     if (url) out[`f${index}`] = url;
+    for (const asset of stepFrameAssets(step).slice(1)) {
+      const image = map.get(asset.key) || map.get(asset.frameId) || asset.src;
+      const dataUrl = typeof image === 'string' ? image : image?.dataUrl;
+      if (dataUrl) out[asset.key.replace(step.id, `f${index}`)] = dataUrl;
+    }
   });
   return out;
 }
@@ -1569,7 +1618,7 @@ function chipLabel(step, index) {
  * @param {string} options.watermark    optional short string shown in the footer
  */
 export function exportInteractiveHtml(session, options = {}) {
-  const safeSession = redactMetadata({ ...session, steps: (session.steps || []).slice(0, MAX_STEPS) });
+  const safeSession = redactMetadata(createSession({ ...session, steps: (session.steps || []).slice(0, MAX_STEPS) }));
   const steps = safeSession.steps;
   const lang = options.lang === 'zh' ? 'zh' : 'en';
   const mode = options.mode === 'embed' ? 'embed' : 'full';
@@ -1605,6 +1654,7 @@ export function exportInteractiveHtml(session, options = {}) {
     }
     return {
       index: scene.index,
+      id: scene.id,
       startMs: scene.startMs,
       kind: scene.kind || 'click',
       cursorKind: scene.cursorKind || 'pointer',
@@ -1627,11 +1677,15 @@ export function exportInteractiveHtml(session, options = {}) {
       keystroke: scene.keystroke || null,
       audioId,
       frameId: scene.frameId,
+      viewport: scene.viewport,
+      input: scene.input,
+      typingSchedule: scene.typingSchedule,
     };
   });
 
   const payload = {
     title: redactText(session.title || ''),
+    viewport: targetViewport,
     easingCurve: timeline.easingCurve,
     director,
     pacing,
@@ -1750,6 +1804,7 @@ ${head}  <div class="${shellClass}">
 ${chromeHtml}  <div class="cd-stage" tabindex="0" role="group" aria-label="${title}">
     <div class="cd-layer" data-cd="layer-a"><img alt="" /></div>
     <div class="cd-layer" data-cd="layer-b"><img alt="" /></div>
+    <canvas class="cd-typing" aria-hidden="true"></canvas>
     <svg class="cd-annotations" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>
     <div class="cd-keystroke" aria-hidden="true"></div>
     <div class="cd-ripple"></div>
@@ -1798,7 +1853,7 @@ ${introHtml}${outroHtml}  </div>
 ${chipsBlock}  ${mode === 'embed' ? '' : watermark}
 </div>
 <script type="application/json" id="clickdemo-data">${embedJson(payload)}</script>
-<script>(${playerRuntime.toString()})();</script>
+<script>${buildTypingSchedule.toString()}\n${sampleTypingState.toString()}\n${renderTypingStep.toString()}\n(${playerRuntime.toString()})();</script>
 </body>
 </html>
 `;
@@ -1887,7 +1942,7 @@ export function redactProjectText(session) {
 }
 
 export function exportSessionJson(session, options = {}) {
-  const cleanSession = redactProjectText(session);
+  const cleanSession = redactProjectText(createSession(session));
   if (options.frames) {
     const history = options.projectHistory && session.revisionId ? { projectHistory: 1 } : {};
     return JSON.stringify({ format: 'clickdemo-bundle', version: 1, ...history, session: cleanSession, frames: options.frames }, null, 2);

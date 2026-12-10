@@ -10,6 +10,7 @@
 
 import { captureSceneToStep, clamp, getVisualScenes, normalizeCameraBlock, normalizeCameraPolicy, round } from './model.js';
 import { containFrame, fitStepToFrame } from './frame-fit.js';
+import { buildTypingSchedule } from './typing-renderer.js';
 import { normalizeDirector, resolveMotionPacing } from './director.js';
 
 /** Named easing curves as cubic-bezier control points. */
@@ -312,7 +313,9 @@ export function buildTimeline(session, options = {}) {
       ? Math.round(step.holdMs / pacing.speed)
       : (step.holdMs ?? defaultHold);
     const audioNeedHold = step.audio?.durationMs > 0 ? Math.max(0, step.audio.durationMs + 250 - durationMs) : 0;
-    const holdMs = step.type && step.type !== 'capture-step' ? 0 : clamp(Math.max(baseHold, audioNeedHold), 450, 12000);
+    const typingSchedule = buildTypingSchedule(step, durationMs);
+    const typingNeedHold = typingSchedule ? typingSchedule.endMs + typingSchedule.settleMs + 300 - durationMs : 0;
+    const holdMs = step.type && step.type !== 'capture-step' ? 0 : clamp(Math.max(baseHold, audioNeedHold, typingNeedHold), 450, Math.max(12000, typingNeedHold));
 
     const trail = previousScene ? buildTrail(previousScene.point, point, motion.cursorSamples) : [];
     const startMs = clock;
@@ -362,6 +365,7 @@ export function buildTimeline(session, options = {}) {
       afterFrameId: step.afterFrameId || null,
       frame: step.frame || null,
       input: step.input || null,
+      typingSchedule,
       piiTypes: step.piiTypes || [],
     };
     previousScene = built;

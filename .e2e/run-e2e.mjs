@@ -202,7 +202,7 @@ const session = await studio.evaluate(async () => {
   const frames = await chrome.runtime.sendMessage({ type: 'GET_SESSION_FRAMES', id: list.sessions[0].id });
   return { session: detail.session, frameIds: Object.keys(frames.frames) };
 });
-check('every step has a captured frame', session.frameIds.length === session.session.steps.length, `${session.frameIds.length}/${session.session.steps.length}`);
+check('every step has a captured frame', session.session.steps.every((step) => session.frameIds.includes(step.id)), `${session.frameIds.length} assets / ${session.session.steps.length} steps`);
 
 /* ------------------------- 1. DPR / hotspot geometry ----------------------- */
 
@@ -733,6 +733,63 @@ if (process.env.CLICKVIDEO_E2E_LONG_EXPORT === '1') {
 }
 
 /* -------------------------------- verdict -------------------------------- */
+
+await page.goto(base);
+await page.evaluate(() => {
+  const container = document.createElement('div');
+  container.innerHTML = '<label for="typing">Workspace</label><input id="typing" placeholder="Workspace" /><label for="ime">Name</label><input id="ime" /><button id="finish-typing">Done</button>';
+  document.querySelector('main').prepend(container);
+});
+await page.bringToFront();
+const typingStarted = await studio.evaluate(async (url) => {
+  const tab = (await chrome.tabs.query({})).find((item) => item.url?.startsWith(url));
+  return chrome.runtime.sendMessage({ type: 'START_RECORDING', tabId: tab.id });
+}, base);
+await page.fill('#typing', 'acme-stduio');
+await page.waitForTimeout(700);
+await page.click('#ime');
+await page.evaluate(() => {
+  const field = document.querySelector('#ime');
+  field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+  field.value = 'candidate-only';
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+  field.value = '中文工作室';
+  field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: field.value }));
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+});
+await page.waitForTimeout(650);
+await studio.evaluate(() => chrome.runtime.sendMessage({ type: 'STOP_RECORDING' }));
+const typingRecorded = await studio.evaluate(async (id) => ({
+  session: (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session,
+  frames: (await chrome.runtime.sendMessage({ type: 'GET_SESSION_FRAMES', id })).frames,
+}), typingStarted.sessionId);
+const inputs = typingRecorded.session.steps.filter((step) => step.input);
+check('typing records focus and text once per field', inputs.length === 2, `${inputs.length} input steps`);
+check('IME records confirmed text and excludes composition candidates', inputs.some((step) => step.input.typedText === '中文工作室') && !JSON.stringify(typingRecorded.session).includes('candidate-only'));
+check('stopping finalizes the focused input with its after-frame', inputs.every((step) => typingRecorded.frames[`${step.id}:after`]));
+await studio.goto(`chrome-extension://${extId}/src/studio/studio.html?session=${typingStarted.sessionId}`);
+await studio.locator('#step-input-text').waitFor({ state: 'visible' });
+await studio.fill('#step-input-text', 'acme-studio');
+await studio.locator('#step-input-text').blur();
+await pollPage(studio, async (id) => {
+  const result = await chrome.runtime.sendMessage({ type: 'GET_SESSION', id });
+  return result.session?.steps[0]?.input?.typedText === 'acme-studio';
+}, typingStarted.sessionId);
+const corrected = await studio.evaluate(async (id) => (await chrome.runtime.sendMessage({ type: 'GET_SESSION', id })).session.steps[0].input, typingStarted.sessionId);
+check('Studio edits persist corrected typing and retain undo support', corrected.edited && corrected.typedText === 'acme-studio');
+await studio.screenshot({ path: resolve(ARTIFACTS, 'typing-studio.png') });
+const typingHtml = await downloadVia(() => studio.click('#export-html-btn'), 'typing.html');
+await player.goto(`file://${typingHtml.replaceAll('\\', '/')}`, { waitUntil: 'load' });
+await player.waitForTimeout(2800);
+const typingPlayer = await player.evaluate(() => {
+  const data = JSON.parse(document.querySelector('#clickdemo-data').textContent);
+  const canvas = document.querySelector('.cd-typing');
+  const region = data.scenes[0].nRect;
+  const pixels = canvas.getContext('2d').getImageData(Math.floor(region.x * canvas.width), Math.floor(region.y * canvas.height), Math.max(1, Math.floor(region.w * canvas.width)), Math.max(1, Math.floor(region.h * canvas.height))).data;
+  return { text: data.scenes[0].input.typedText, after: Boolean(data.frames['f0:after']), painted: pixels.some((value, i) => i % 4 === 3 && value > 0) };
+});
+check('single-file HTML renders corrected typing with its after-frame', typingPlayer.text === 'acme-studio' && typingPlayer.after && typingPlayer.painted);
+await player.screenshot({ path: resolve(ARTIFACTS, 'typing-player.png') });
 
 check('no uncaught page errors', errors.length === 0, errors.join(' | '));
 

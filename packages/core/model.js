@@ -184,6 +184,7 @@ export function normalizeRegion(region) {
     source: region?.source === 'manual' ? 'manual' : 'auto',
     baked: Boolean(region?.baked),
     piiTypes: Array.isArray(region?.piiTypes) ? region.piiTypes.slice(0, 8) : [],
+    ...(typeof region?.label === 'string' ? { label: region.label.slice(0, 120) } : {}),
   };
 }
 
@@ -257,6 +258,12 @@ export function createStep(input = {}) {
   const rect = input.rect && typeof input.rect === 'object' ? normalizeRectInput(input.rect) : null;
   const zoomEnabled = input.zoomEnabled === false || kind === 'result' ? false : true;
   const rawScale = input.scale ?? (zoomEnabled ? 1.55 : 1);
+  const typing = normalizeInputPayload(input.input);
+  const targetRect = normalizeTargetRect(input.nRect, rect, viewport);
+  const regions = Array.isArray(input.regions) ? input.regions.map(normalizeRegion) : [];
+  if (typing?.masked && targetRect && !regions.some((region) => region.piiTypes.includes('sensitive_input'))) {
+    regions.push(normalizeRegion({ ...targetRect, mode: 'solid', source: 'auto', label: 'Protected input', piiTypes: ['sensitive_input'] }));
+  }
 
   return {
     id,
@@ -279,7 +286,7 @@ export function createStep(input = {}) {
     viewport,
     devicePixelRatio: clamp(input.devicePixelRatio ?? 1, 0.5, 4),
     rect,
-    nRect: normalizeTargetRect(input.nRect, rect, viewport),
+    nRect: targetRect,
     scroll: {
       x: Math.max(0, Number(input.scroll?.x) || 0),
       y: Math.max(0, Number(input.scroll?.y) || 0),
@@ -291,14 +298,15 @@ export function createStep(input = {}) {
     holdMs: Number.isFinite(Number(input.holdMs)) && Number(input.holdMs) > 0 ? clamp(input.holdMs, 400, 12000) : null,
     frameId: input.frameId || null,
     afterFrameId: input.afterFrameId || null,
+    captureMutationId: projectKey(input.captureMutationId),
     frame: input.frame && typeof input.frame === 'object' ? {
       before: safeAssetSource(input.frame.before), after: safeAssetSource(input.frame.after),
     } : null,
-    input: normalizeInputPayload(input.input),
+    input: typing,
     captureStatus: ['ready', 'missing', 'disabled'].includes(input.captureStatus) ? input.captureStatus : (input.frameId ? 'ready' : null),
     captureError: typeof input.captureError === 'string' ? input.captureError.slice(0, 240) : '',
     piiTypes: Array.isArray(input.piiTypes) ? input.piiTypes.slice(0, 8) : [],
-    regions: Array.isArray(input.regions) ? input.regions.map(normalizeRegion) : [],
+    regions,
     desktop: normalizeDesktopMeta(input.desktop),
     keystroke: normalizeKeystroke(input.keystroke),
     annotations: Array.isArray(input.annotations) ? input.annotations.map(normalizeAnnotation) : [],
@@ -398,10 +406,14 @@ export function normalizeInputPayload(raw) {
   const style = raw.computedStyle || {};
   const color = (value, fallback) => typeof value === 'string' && /^(?:#[\da-f]{3,8}|rgba?\([\d.,%\s]+\)|transparent)$/i.test(value) ? value : fallback;
   return {
-    renderMode: raw.renderMode === 'micro-clip' && safeAssetSource(raw.microClip?.src) ? 'micro-clip' : 'style-typewriter',
+    renderMode: raw.renderMode === 'micro-clip' && (safeAssetSource(raw.microClip?.src) || raw.microFrames?.length) && !masked ? 'micro-clip' : 'style-typewriter',
     typedText: masked ? '•'.repeat(Math.min(16, Math.max(0, Number(raw.charCount) || [...text].length))) : text,
     initialText: masked ? '' : initialText,
     masked,
+    edited: raw.edited === true,
+    multiline: raw.multiline === true,
+    capturedDurationMs: clamp(raw.capturedDurationMs ?? 0, 0, 300000),
+    microRect: raw.microRect ? normalizeTargetRect(raw.microRect) : null,
     charCount: Math.min(16000, Math.max(0, Number(raw.charCount) || [...text].length)),
     charDelayMs: clamp(raw.charDelayMs ?? 62, 12, 400),
     jitterRatio: clamp(raw.jitterRatio ?? 0.25, 0, 0.75),
@@ -416,13 +428,13 @@ export function normalizeInputPayload(raw) {
       textAlign: ['left', 'right', 'center'].includes(style.textAlign) ? style.textAlign : 'left',
       lineHeightPx: clamp(style.lineHeightPx ?? 22, 6, 180),
     },
-    microClip: safeAssetSource(raw.microClip?.src) ? {
+    microClip: !masked && safeAssetSource(raw.microClip?.src) ? {
       src: safeAssetSource(raw.microClip.src), nRect: raw.microClip.nRect ? normalizeRegion(raw.microClip.nRect) : null,
       fps: clamp(raw.microClip.fps ?? 15, 1, 60), durationMs: clamp(raw.microClip.durationMs ?? 0, 0, 300000),
     } : null,
     ...(Array.isArray(raw.microFrames) ? { microFrames: raw.microFrames.slice(0, 900).map((frame) => ({
-      timeMs: Math.max(0, Number(frame.timeMs) || 0), src: safeAssetSource(frame.src),
-    })).filter((frame) => frame.src) } : {}),
+      timeMs: Math.max(0, Number(frame.timeMs) || 0), src: safeAssetSource(frame.src), frameId: projectKey(frame.frameId),
+    })).sort((a, b) => a.timeMs - b.timeMs) } : {}),
   };
 }
 
@@ -472,8 +484,8 @@ export function stepToCaptureScene(step, previous = {}) {
   return {
     ...structuredClone(previous), ...structuredClone(step), type: 'capture-step',
     frame: {
-      before: safeAssetSource(step.frame?.before ?? previous.frame?.before),
-      after: safeAssetSource(step.frame?.after ?? previous.frame?.after),
+      before: safeAssetSource(step.frame ? step.frame.before : previous.frame?.before),
+      after: safeAssetSource(step.frame ? step.frame.after : previous.frame?.after),
       viewport: { ...step.viewport }, devicePixelRatio: step.devicePixelRatio,
     },
     target: { nx: step.nx, ny: step.ny, nRect: step.nRect, selector: step.selector, label: step.label, pageUrl: step.pageUrl },

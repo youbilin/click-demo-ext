@@ -17,6 +17,7 @@ export function fitStepToFrame(step, frame) {
     nx: x(Number.isFinite(step.nx) ? step.nx : 0.5),
     ny: y(Number.isFinite(step.ny) ? step.ny : 0.5),
     nRect: step.nRect ? area(step.nRect) : null,
+    input: step.input ? { ...step.input, microRect: step.input.microRect ? area(step.input.microRect) : null } : null,
     annotations: (step.annotations || []).map((annotation) => {
       if (annotation.type === 'arrow') {
         return { ...annotation, x1: x(annotation.x1), y1: y(annotation.y1), x2: x(annotation.x2), y2: y(annotation.y2) };

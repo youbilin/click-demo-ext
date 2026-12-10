@@ -124,6 +124,7 @@ export async function processCapturedFrame(dataUrl, regions = [], options = {}) 
   const width = canvas.width;
   const height = canvas.height;
   if (typeof bitmap.close === 'function') bitmap.close();
+  options.prepareCanvas?.(canvas);
 
   const reconciled = options.reconcileViewport && rawWidth && rawHeight
     ? reconcileRegionsToFrame(regions, options.reconcileViewport, { width: rawWidth, height: rawHeight })

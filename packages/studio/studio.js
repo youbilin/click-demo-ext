@@ -58,6 +58,8 @@ import {
 import { renderMp4, drawTimelineFrame, fitFrameSize, videoViewport, MP4_PRESETS } from '../core/mp4-muxer.js';
 import { advanceProject, projectSaveBase } from '../core/project-versions.js';
 import { prepareExportFrames } from '../core/export-safety.js';
+import { setStepFrameId, stepFrameAssets } from '../core/frame-assets.js';
+import { renderTypingStep } from '../core/typing-renderer.js';
 import { createProjectController } from './projects.js';
 import { createDeliverablesController } from './deliverables.js';
 import { dataUrlToBytes } from '../core/storage.js';
@@ -166,6 +168,11 @@ const el = {
   confirmRedaction: $('confirm-redaction-btn'),
   stepLabel: $('step-label'),
   stepNote: $('step-note'),
+  stepInputCard: $('step-input-card'),
+  stepInputText: $('step-input-text'),
+  stepInputSpeed: $('step-input-speed'),
+  stepInputMode: $('step-input-mode'),
+  stepInputHelp: $('step-input-help'),
   stepKind: $('step-kind'),
   stepZoomEnabled: $('step-zoom-enabled'),
   stepScale: $('step-scale'),
@@ -692,19 +699,19 @@ function loadImage(url) {
   });
 }
 
-async function imageForStep(step) {
+async function imageForStep(step, assetKey = step?.id) {
   if (!step) return null;
-  if (state.images.has(step.id)) return state.images.get(step.id);
-  const url = state.frames[step.id];
+  if (state.images.has(assetKey)) return state.images.get(assetKey);
+  const url = state.frames[assetKey];
   if (!url) return null;
   try {
     const img = await loadImage(url);
-    if (state.frames[step.id] !== url) return null;
-    state.images.set(step.id, img);
-    state.frameDecodeFailures.delete(step.id);
+    if (state.frames[assetKey] !== url) return null;
+    state.images.set(assetKey, img);
+    state.frameDecodeFailures.delete(assetKey);
     return img;
   } catch {
-    state.frameDecodeFailures.add(step.id);
+    state.frameDecodeFailures.add(assetKey);
     return null;
   }
 }
@@ -724,14 +731,14 @@ function regionsKey(step) {
  * Returns a canvas with the frame's redaction regions destructively applied.
  * Cached per (step, regions) so scrubbing stays smooth.
  */
-async function redactedCanvasFor(step) {
+async function redactedCanvasFor(step, assetKey = step?.id) {
   if (!step) return null;
-  const sourceUrl = state.frames[step.id];
+  const sourceUrl = state.frames[assetKey];
   const key = regionsKey(step);
-  const cached = state.redactedCache.get(step.id);
+  const cached = state.redactedCache.get(assetKey);
   if (cached && cached.key === key && cached.sourceUrl === sourceUrl) return cached.canvas;
-  const img = await imageForStep(step);
-  if (state.frames[step.id] !== sourceUrl) return null;
+  const img = await imageForStep(step, assetKey);
+  if (state.frames[assetKey] !== sourceUrl) return null;
   const size = frameSize(step);
   const { width, height } = previewDimensions(size.width, size.height);
   const canvas = document.createElement('canvas');
@@ -749,7 +756,10 @@ async function redactedCanvasFor(step) {
     ctx.putImageData(image, 0, 0);
   }
 
-  state.redactedCache.set(step.id, { key, canvas, sourceUrl });
+  state.redactedCache.set(assetKey, { key, canvas, sourceUrl });
+  if (assetKey === step.id && step.input) {
+    for (const asset of stepFrameAssets(step).slice(1)) if (state.frames[asset.key]) await redactedCanvasFor(step, asset.key);
+  }
   return canvas;
 }
 
@@ -1241,7 +1251,7 @@ async function renderStage() {
   el.captionText.textContent = redactText(step.label || `Step ${state.index + 1}`);
 }
 
-function drawStage(step, camera, prevStep = null, fadeAlpha = 1) {
+function drawStage(step, camera, prevStep = null, fadeAlpha = 1, localMs = 1e8, typingSchedule = null) {
   if (!stageCtx) return;
   const { width, height } = el.canvas;
   stageCtx.save();
@@ -1269,6 +1279,11 @@ function drawStage(step, camera, prevStep = null, fadeAlpha = 1) {
   stageCtx.globalAlpha = prevCanvas ? fadeAlpha : 1;
   if (canvas) stageCtx.drawImage(canvas, dx, dy, dw, dh);
   else if (img && !step.regions?.some((region) => !region.baked)) stageCtx.drawImage(img, dx, dy, dw, dh);
+  if (step.input) renderTypingStep(stageCtx, proj, localMs, { width, height, frameFit: fit, schedule: typingSchedule,
+    afterImage: state.redactedCache.get(`${step.id}:after`)?.canvas,
+    microImages: (step.input.microFrames || []).map((frame, index) => ({ timeMs: frame.timeMs,
+      image: state.redactedCache.get(`${step.id}:micro:${index}`)?.canvas })).filter((frame) => frame.image),
+  });
   if (Array.isArray(proj.annotations) && proj.annotations.length) {
     drawStepAnnotations(stageCtx, proj.annotations, width, height);
   }
@@ -2048,8 +2063,9 @@ async function duplicateCurrentStep() {
     toast('Step limit reached (40 steps max).', 'error');
     return;
   }
-  const sourceFrame = state.frames[step.id];
-  if (sourceFrame) {
+  for (const asset of stepFrameAssets(step)) {
+    const sourceFrame = state.frames[asset.key];
+    if (!sourceFrame) continue;
     const dataUrl = sourceFrame.startsWith('data:') ? sourceFrame : frameToDataUrl(await loadImage(sourceFrame));
     const saved = await api.send('SAVE_FRAME', {
       sessionId: session.id,
@@ -2059,10 +2075,11 @@ async function duplicateCurrentStep() {
       height: copy.viewport?.height || 800,
     });
     if (saved.ok) {
-      copy.frameId = saved.frameId;
-      state.frames[copy.id] = dataUrl;
+      setStepFrameId(copy, asset, saved.frameId);
+      state.frames[asset.key.replace(step.id, copy.id)] = dataUrl;
     }
   }
+  Object.assign(session.steps.find((item) => item.id === copy.id), copy);
   state.session = session;
   state.index = session.steps.findIndex((s) => s.id === copy.id);
   markDirty();
@@ -2233,6 +2250,7 @@ function renderInspector() {
   const step = currentStep();
   if (el.confirmRedaction) el.confirmRedaction.hidden = step?.ocrStatus !== 'failed';
   const disabled = !step;
+  if (el.stepInputCard) el.stepInputCard.hidden = !step?.input;
   for (const node of [
     el.stepLabel,
     el.stepNote,
@@ -2268,6 +2286,16 @@ function renderInspector() {
 
   el.stepLabel.value = step.label || '';
   el.stepNote.value = step.note || '';
+  if (step.input && el.stepInputText) {
+    el.stepInputText.value = step.input.typedText;
+    el.stepInputText.disabled = step.input.masked;
+    el.stepInputSpeed.value = String(step.input.charDelayMs);
+    el.stepInputMode.value = step.input.renderMode;
+    el.stepInputMode.querySelector('[value="micro-clip"]').disabled = !step.input.microFrames?.length;
+    el.stepInputHelp.textContent = step.input.masked
+      ? (state.lang === 'zh' ? '敏感字段仅保留掩码与输入节奏。' : 'Protected fields retain only masks and timing.')
+      : (state.lang === 'zh' ? '修改文字后，回放保留修正内容，可撤销。' : 'Edited text stays corrected throughout playback. Changes can be undone.');
+  }
   if (el.stepKind) {
     el.stepKind.value = ['click', 'input', 'pan', 'result'].includes(step.kind) ? step.kind : 'click';
   }
@@ -2391,6 +2419,23 @@ el.stepNote?.addEventListener('input', () => {
   scheduleAutosave();
 });
 el.stepNote?.addEventListener('blur', () => persistSession());
+el.stepInputText?.addEventListener('focus', () => pushUndo());
+el.stepInputText?.addEventListener('input', () => {
+  const step = currentStep();
+  if (!step?.input || step.input.masked) return;
+  void patchStep({ input: { ...step.input, typedText: el.stepInputText.value, charCount: Array.from(el.stepInputText.value).length,
+    edited: true, renderMode: 'style-typewriter', timestamps: [] } });
+  scheduleAutosave();
+});
+el.stepInputText?.addEventListener('blur', () => persistSession());
+el.stepInputSpeed?.addEventListener('change', async () => {
+  const step = currentStep(); if (!step?.input) return;
+  pushUndo(); await patchStep({ input: { ...step.input, charDelayMs: Number(el.stepInputSpeed.value) } }); await persistSession();
+});
+el.stepInputMode?.addEventListener('change', async () => {
+  const step = currentStep(); if (!step?.input) return;
+  pushUndo(); await patchStep({ input: { ...step.input, renderMode: el.stepInputMode.value, edited: el.stepInputMode.value !== 'micro-clip' } }); await persistSession();
+});
 el.stepKind?.addEventListener('change', async () => {
   const step = currentStep();
   if (!step) return;
@@ -2688,7 +2733,7 @@ async function goTo(index) {
     const elapsed = clamp(now - start, 0, duration);
     const st = sampleTimelineState(timeline, scene.startMs + elapsed);
     if (st) {
-      drawStage(step, st.camera, prevStep, st.fadeAlpha);
+      drawStage(step, st.camera, prevStep, st.fadeAlpha, elapsed, scene.typingSchedule);
       placeMarkers(proj, st.camera, {
         cursorStage: st.cursorStage,
         cursorGesture: st.cursorGesture,
@@ -2813,7 +2858,7 @@ async function startPlayback() {
       }
       el.scrubFill.style.width = `${clamp((playheadMs / Math.max(1, timeline.totalMs)) * 100, 0, 100)}%`;
 
-      drawStage(step, st.camera, prevStep, st.fadeAlpha);
+      drawStage(step, st.camera, prevStep, st.fadeAlpha, playheadMs - st.scene.startMs, st.scene.typingSchedule);
       placeMarkers(proj, st.camera, {
         cursorStage: st.cursorStage,
         cursorGesture: st.cursorGesture,
@@ -2998,9 +3043,9 @@ function frameToDataUrl(img) {
 function createFrameRenderer(sourceFrames, { verify = false } = {}) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  return async (step, output = canvas, maxWidth = Infinity) => {
+  return async (step, output = canvas, maxWidth = Infinity, assetKey = step.id) => {
     checkExportCancelled();
-    const url = sourceFrames[step.id];
+    const url = sourceFrames[assetKey];
     if (!url) {
       if (step.frameId) throw new Error(tr('toastExportMissingFrame'));
       return null;
@@ -3039,8 +3084,9 @@ async function buildExportFrames(session, sourceFrames, { verify = true } = {}) 
   return prepareExportFrames(session, sourceFrames, {
     transformAll: true,
     checkCancelled: checkExportCancelled,
-    renderFrame: async (url, regions, { step }) => {
-      const frame = await render(step);
+    renderFrame: async (url, regions, { step, role }) => {
+      const assetKey = stepFrameAssets(step).find((asset) => asset.role === role && sourceFrames[asset.key] === url)?.key || step.id;
+      const frame = await render(step, undefined, Infinity, assetKey);
       return { dataUrl: frame.canvas.toDataURL('image/webp', 0.86), report: frame.report };
     },
     onFrame: async (completed, total) => {
@@ -3060,7 +3106,8 @@ function createVideoFrameSource(session, sourceFrames, maxWidth, { baked = false
   return async (index) => {
     if (index === current) return frames;
     for (const key of Object.keys(frames)) {
-      if (Number(key) < index - 1 || Number(key) > index) delete frames[key];
+      const owner = Number(key.split(':')[0]);
+      if (owner < index - 1 || owner > index) delete frames[key];
     }
     for (const scene of [index - 1, index]) {
       if (scene < 0 || Object.hasOwn(frames, scene)) continue;
@@ -3071,6 +3118,12 @@ function createVideoFrameSource(session, sourceFrames, maxWidth, { baked = false
       } else {
         const rendered = await render(step, buffers[scene % 2], maxWidth);
         frames[scene] = rendered?.canvas || null;
+      }
+      for (const asset of stepFrameAssets(step).slice(1)) {
+        const key = asset.key.replace(step.id, String(scene));
+        if (!sourceFrames[asset.key]) continue;
+        frames[key] = baked ? await loadImage(sourceFrames[asset.key]) :
+          (await render(step, document.createElement('canvas'), maxWidth, asset.key))?.canvas || null;
       }
     }
     current = index;

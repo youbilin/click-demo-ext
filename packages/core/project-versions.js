@@ -1,5 +1,6 @@
 import { createId, createStep, MAX_STEPS, projectKey } from './model.js';
 import { redactText } from './pii-redactor.js';
+import { remapSceneReferences, setStepFrameId, stepFrameAssets } from './frame-assets.js';
 
 export function advanceProject(session, base = session) {
   return {
@@ -36,14 +37,21 @@ export function matchesProjectBase(session, base) {
 
 export function copyProjectFrames(session, sourceFrames, id = createId('session'), { allowMissing = false } = {}) {
   const frames = {};
+  const ids = new Map();
   const steps = session.steps.map((step) => {
     const stepId = createId('step');
-    const frame = sourceFrames[step.id];
-    if (!frame && step.frameId && !allowMissing) throw new Error('A project screenshot is missing.');
-    if (frame) frames[stepId] = frame;
-    return createStep({ ...step, id: stepId, frameId: null, ...(!frame && step.frameId ? { captureStatus: 'missing' } : {}) });
+    ids.set(step.id, stepId);
+    const copy = createStep({ ...step, id: stepId, frame: { before: null, after: null } });
+    for (const asset of stepFrameAssets(step)) {
+      const frame = sourceFrames[asset.key];
+      if (!frame && asset.frameId && !allowMissing) throw new Error('A project screenshot is missing.');
+      if (frame) frames[asset.key.replace(step.id, stepId)] = frame;
+      setStepFrameId(copy, asset, null);
+      if (!frame && asset.role === 'before' && asset.frameId) copy.captureStatus = 'missing';
+    }
+    return copy;
   });
-  return { session: { ...session, id, steps }, frames };
+  return { session: { ...session, id, steps, tracks: remapSceneReferences(session.tracks, ids), script: remapSceneReferences(session.script, ids) }, frames };
 }
 
 /** Files re-key steps for local storage. Their lineage IDs survive each handoff. */
@@ -51,7 +59,7 @@ export function projectChanges(incoming, local) {
   const key = (step) => step.originId || step.id;
   const incomingKeys = incoming.steps.map(key);
   const localKeys = local.steps.map(key);
-  const data = ({ id, originId, frameId, ...step }) => JSON.stringify(sortFields({
+  const data = ({ id, originId, frameId, afterFrameId, captureMutationId, frame, ...step }) => JSON.stringify(sortFields({
     ...step,
     label: redactText(step.label),
     note: redactText(step.note),

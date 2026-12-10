@@ -17,7 +17,7 @@
  * the Studio reports "no frame captured".
  */
 
-import { addStep, createSession, guessTitle, MAX_STEPS, reconcileStepToFrame } from '../core/model.js';
+import { addStep, createSession, createStep, guessTitle, MAX_STEPS, reconcileStepToFrame } from '../core/model.js';
 import { applyWorkflowPreset } from '../core/workflow-presets.js';
 import { recordingIntent, validateRecordingIntent } from '../core/recording-intent.js';
 import {
@@ -38,6 +38,7 @@ import {
 import { processCapturedFrame } from '../core/frame-tools.js';
 import { redactText, detectPiiTypes } from '../core/pii-redactor.js';
 import { suggestScaleForStep } from '../core/motion-engine.js';
+import { renderTypingStep } from '../core/typing-renderer.js';
 import { commitRecordingChange, recoverInterruptedRecordings, retryStorageWrite } from '../core/recording-storage.js';
 
 const STATE_KEY = 'clickdemo_recording_state';
@@ -51,6 +52,7 @@ let volatilePendingSave = null;
 let recordQueue = Promise.resolve();
 let recordingCommands = Promise.resolve();
 let stopping = false;
+const inputSamplesById = new Map();
 const activationByWindow = new Map();
 
 function runRecordingCommand(command) {
@@ -191,7 +193,9 @@ async function updateBadge(state) {
 /* ------------------------------- recording ------------------------------- */
 
 async function saveRecordingCapture(base, next, step, dataUrl) {
-  const pending = { base, session: next, stepId: step.id, frames: dataUrl ? { [step.id]: dataUrl } : {} };
+  step.captureMutationId = crypto.randomUUID();
+  const pending = { base, session: next, stepId: step.id, mutationId: step.captureMutationId,
+    frames: typeof dataUrl === 'object' && dataUrl ? dataUrl : dataUrl ? { [step.id]: dataUrl } : {} };
   volatilePendingSave = pending;
   try {
     await chrome.storage.session.set({ [PENDING_SAVE_KEY]: pending });
@@ -212,7 +216,9 @@ async function retryPendingRecordingSave() {
   const state = await getState();
   pending.session.recordingState = state.recording ? 'recording' : 'complete';
   // A worker can restart after the transaction committed but before its acknowledgement.
-  const saved = current.steps.some((step) => step.id === pending.stepId) ? current
+  const acknowledged = current.steps.some((step) => step.id === pending.stepId
+    && (pending.mutationId ? step.captureMutationId === pending.mutationId : true));
+  const saved = acknowledged ? current
     : await retryStorageWrite(() => commitRecordingChange(pending.base, pending.session, pending.frames));
   await chrome.storage.session.remove(PENDING_SAVE_KEY);
   volatilePendingSave = null;
@@ -306,6 +312,13 @@ async function stopRecording({ reason = 'user' } = {}) {
 }
 
 async function finishRecording(initialState, reason) {
+  // Finalization remains accepted while stopping; it uses the recording queue, not this command queue.
+  if (initialState.tabId) {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: initialState.tabId },
+        func: async () => { await window.__clickDemoRecorder?.finalizeInput?.(); } });
+    } catch { /* The page can close while its last typing step is in flight. */ }
+  }
   // Wait for any in-flight step capture to finish before closing the session.
   await recordQueue.catch(() => {});
   const state = await getState();
@@ -380,6 +393,7 @@ async function finishRecording(initialState, reason) {
     }
   }
   preCaptureById.clear();
+  inputSamplesById.clear();
 
   const finishedState = await getState();
   if (session && !finishedState.pendingSave) {
@@ -448,11 +462,13 @@ async function captureFrameFor(tabId, windowId, stepInput, settings) {
     }
     if (!dataUrl) return null;
 
-    const regions = settings.autoRedact ? stepInput.regions || [] : [];
+    const regions = captureRegions(stepInput, settings);
     const processed = await processCapturedFrame(dataUrl, regions, {
       quality: settings.webpQuality,
       reconcileViewport: stepInput?.viewport || null,
       redaction: { blockSize: 9 },
+      prepareCanvas: stepInput.input ? (canvas) => renderTypingStep(canvas.getContext('2d'), createStep(stepInput), -1,
+        { width: canvas.width, height: canvas.height, drawInitial: true }) : null,
     });
     return {
       dataUrl: processed.dataUrl,
@@ -515,7 +531,7 @@ async function recordStepInternal(payload, sender) {
     viewport: stepViewport,
     zoomEnabled,
     scale: payload?.scale ?? autoScale,
-    regions: settings.autoRedact ? payload?.regions || [] : [],
+    regions: captureRegions(payload, settings),
   });
   if (!added) return { ok: false, reason: 'step_limit_reached' };
 
@@ -533,7 +549,7 @@ async function recordStepInternal(payload, sender) {
         height: frame.rawHeight || frame.height,
       });
       Object.assign(step, reconciled);
-      if (settings.autoRedact && Array.isArray(frame.regions)) {
+      if (Array.isArray(frame.regions)) {
         step.regions = frame.regions;
       }
       next.viewport = { width: step.viewport.width, height: step.viewport.height };
@@ -547,6 +563,72 @@ async function recordStepInternal(payload, sender) {
 function recordStep(payload, sender) {
   if (stopping) return Promise.resolve({ ok: false, reason: 'not_recording' });
   const run = recordQueue.then(() => recordStepInternal(payload, sender));
+  recordQueue = run.catch(() => {});
+  return run;
+}
+
+function captureRegions(payload, settings) {
+  const protectedRegions = createStep(payload).regions.filter((region) => region.piiTypes.includes('sensitive_input'));
+  return [...(settings.autoRedact ? payload?.regions || [] : []), ...protectedRegions];
+}
+
+async function captureInputSample(payload, sender) {
+  const state = await getState();
+  if (!state.recording || state.pendingSave || sender?.tab?.id !== state.tabId || sender.tab.active === false) return { ok: false, reason: 'not_recording' };
+  const settings = await getSettings();
+  if (!settings.captureFrames || payload.input?.masked) return { ok: true, skipped: true };
+  const samples = inputSamplesById.get(payload.id) || [];
+  if (samples.length >= 60) return { ok: true, skipped: true };
+  const raw = await safeCaptureRaw(state.tabId, sender.tab.windowId, { respectQuota: true });
+  if (!raw) return { ok: true, skipped: true };
+  const frame = await processCapturedFrame(raw, captureRegions(payload, settings), { quality: settings.webpQuality, reconcileViewport: payload.viewport });
+  samples.push({ timeMs: Math.max(0, Date.now() - payload.timestamp), dataUrl: frame.dataUrl });
+  inputSamplesById.set(payload.id, samples);
+  return { ok: true, captured: true, timeMs: samples.at(-1).timeMs };
+}
+
+async function finalizeInputInternal(payload, sender) {
+  const state = await getState();
+  if (!state.recording || !state.sessionId || sender?.tab?.id !== state.tabId) return { ok: false, reason: 'not_recording' };
+  if (state.pendingSave) return { ok: false, reason: 'storage_failed', message: state.storageError };
+  const base = await loadSession(state.sessionId);
+  const index = base?.steps.findIndex((step) => step.id === payload.id) ?? -1;
+  if (index < 0) return { ok: false, reason: 'input_step_missing' };
+  const settings = await getSettings();
+  const samples = inputSamplesById.get(payload.id) || [];
+  const input = { ...payload.input, ...(samples.length && !payload.input?.masked ? {
+    renderMode: 'micro-clip', microFrames: samples.map((frame) => ({ timeMs: frame.timeMs, src: null })),
+  } : {}) };
+  const step = createStep({ ...base.steps[index], input, regions: [
+    ...base.steps[index].regions, ...captureRegions(payload, settings).map((region) => ({ ...region, baked: false })),
+  ] });
+  const frames = {};
+  if (settings.captureFrames && sender.tab.active !== false) {
+    const raw = await safeCaptureRaw(state.tabId, sender.tab.windowId, { respectQuota: false, waitForQuota: true });
+    if (raw) {
+      const after = await processCapturedFrame(raw, step.regions, { quality: settings.webpQuality, reconcileViewport: step.viewport });
+      frames[`${step.id}:after`] = after.dataUrl;
+    } else step.captureError = 'Input after-frame unavailable; the editable typing animation is preserved.';
+    // Newly detected PII also covers the starting frame and every earlier suggestion sample.
+    if (step.input?.masked && step.frameId) {
+      const before = await loadFrame(step.frameId);
+      if (before) frames[step.id] = (await processCapturedFrame(before.dataUrl, step.regions, { quality: settings.webpQuality })).dataUrl;
+    }
+    if (!step.input?.masked) {
+      for (const [i, sample] of samples.entries()) frames[`${step.id}:micro:${i}`] =
+        (await processCapturedFrame(sample.dataUrl, step.regions, { quality: settings.webpQuality })).dataUrl;
+    }
+    // Bake only if every referenced image was actually protected in this transaction.
+    if (step.input?.masked && frames[step.id]) step.regions = step.regions.map((region) => ({ ...region, baked: true }));
+  }
+  const next = createSession({ ...base, steps: base.steps.map((item, i) => i === index ? step : item) });
+  const result = await saveRecordingCapture(base, next, next.steps[index], frames);
+  if (result.ok) inputSamplesById.delete(step.id);
+  return result;
+}
+
+function queueInput(operation, payload, sender) {
+  const run = recordQueue.then(() => operation(payload, sender));
   recordQueue = run.catch(() => {});
   return run;
 }
@@ -669,6 +751,10 @@ const HANDLERS = {
   async RECORD_STEP(message, sender) {
     return await recordStep(message.payload, sender);
   },
+
+  async BEGIN_INPUT(message, sender) { return recordStep(message.payload, sender); },
+  async FINALIZE_INPUT(message, sender) { return queueInput(finalizeInputInternal, message.payload, sender); },
+  async CAPTURE_INPUT_SAMPLE(message, sender) { return queueInput(captureInputSample, message.payload, sender); },
 
   async GET_SETTINGS() {
     return { ok: true, settings: await getSettings() };

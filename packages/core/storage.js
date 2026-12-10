@@ -13,6 +13,7 @@
 
 import { createId, createSession, MAX_STEPS, SESSION_SCHEMA_VERSION } from './model.js';
 import { matchesProjectBase } from './project-versions.js';
+import { referencedFrameIds, remapSceneReferences, setStepFrameId, stepFrameAssets } from './frame-assets.js';
 
 export const DB_NAME = 'clickdemo_db';
 export const DB_VERSION = 2;
@@ -118,7 +119,7 @@ export function createMemoryBackend() {
       return { sessions: sessions.size, frames: frames.size, bytes };
     },
     async cleanupOrphans() {
-      const used = new Set([...sessions.values()].flatMap((session) => session.steps.map((step) => step.frameId).filter(Boolean)));
+      const used = new Set([...sessions.values()].flatMap(referencedFrameIds));
       let removed = 0, bytes = 0;
       for (const [id, frame] of frames) {
         if (used.has(id)) continue;
@@ -342,7 +343,7 @@ function createIndexedDbBackend() {
       const tx = database.transaction([STORE_SESSIONS, STORE_FRAMES], 'readwrite');
       const done = transactionDone(tx);
       const rows = await idbRequest(tx.objectStore(STORE_SESSIONS).getAll());
-      const used = new Set(rows.flatMap((session) => session.steps.map((step) => step.frameId).filter(Boolean)));
+      const used = new Set(rows.flatMap(referencedFrameIds));
       let removed = 0, bytes = 0;
       await new Promise((resolve, reject) => {
         const request = tx.objectStore(STORE_FRAMES).openCursor();
@@ -416,17 +417,20 @@ export async function commitProject({ guard, entries }) {
     const session = createSession(raw);
     const records = [];
     for (const step of session.steps) {
-      if (!Object.hasOwn(frames, step.id)) continue;
-      const dataUrl = frames[step.id];
-      const mime = /^data:(image\/(?:webp|png|jpeg));base64,/i.exec(dataUrl)?.[1];
-      if (!mime) throw new Error('Invalid project image.');
-      const frame = makeFrame({
-        sessionId: session.id, stepId: step.id, dataUrl, width: step.viewport.width, height: step.viewport.height, mime,
-      });
-      step.frameId = frame.id;
-      records.push(frame);
+      for (const asset of stepFrameAssets(step)) {
+        if (!Object.hasOwn(frames, asset.key)) continue;
+        const dataUrl = frames[asset.key];
+        const mime = /^data:(image\/(?:webp|png|jpeg));base64,/i.exec(dataUrl)?.[1];
+        if (!mime) throw new Error('Invalid project image.');
+        const frame = makeFrame({
+          sessionId: session.id, stepId: step.id, dataUrl, width: step.viewport.width, height: step.viewport.height, mime,
+        });
+        frame.role = asset.role;
+        setStepFrameId(step, asset, frame.id);
+        records.push(frame);
+      }
     }
-    return { session, frames: records, replaceFrames };
+    return { session: createSession(session), frames: records, replaceFrames };
   });
   await getBackend().commitProject(guard, prepared);
   return prepared.at(-1).session;
@@ -467,10 +471,13 @@ export async function loadSessionFrames(sessionId) {
   const [session, frames] = await Promise.all([loadSession(sessionId), getBackend().framesForSession(sessionId)]);
   const map = new Map();
   const byId = new Map(frames.map((frame) => [frame.id, frame]));
-  const legacy = new Map([...frames].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map((frame) => [frame.stepId, frame]));
+  const legacy = new Map([...frames].filter((frame) => !frame.role || frame.role === 'before')
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map((frame) => [frame.stepId, frame]));
   for (const step of session?.steps || []) {
-    const frame = step.frameId ? byId.get(step.frameId) : step.captureStatus !== 'missing' ? legacy.get(step.id) : null;
-    if (frame) map.set(step.id, { ...frame, dataUrl: bytesToDataUrl(frame.bytes, frame.mime) });
+    for (const asset of stepFrameAssets(step)) {
+      const frame = asset.frameId ? byId.get(asset.frameId) : asset.role === 'before' && step.captureStatus !== 'missing' ? legacy.get(step.id) : null;
+      if (frame) map.set(asset.key, { ...frame, dataUrl: bytesToDataUrl(frame.bytes, frame.mime) });
+    }
   }
   return map;
 }
@@ -606,17 +613,29 @@ export function parseImportedBundle(raw) {
   const rawFrames = raw?.frames && typeof raw.frames === 'object' ? raw.frames : {};
   const freshSessionId = createId('session');
   const frames = {};
+  const sceneIds = new Map(base.tracks.visual.map((scene) => [scene.id, createId(scene.type === 'capture-step' ? 'step' : 'scn')]));
   const steps = base.steps.map((step, index) => {
-    const freshStepId = createId('step');
+    const freshStepId = sceneIds.get(step.id) || createId('step');
     const url = [step.id, `f${index}`, String(index)]
       .map((key) => Object.hasOwn(rawFrames, key) ? rawFrames[key] : null).find(Boolean);
     const validUrl = typeof url === 'string' && /^data:image\/(webp|png|jpeg);base64,/i.test(url) ? url : null;
     if ((url || (versioned && step.frameId)) && !validUrl) throw new Error(`Invalid image for step ${index + 1}`);
     if (validUrl) frames[freshStepId] = validUrl;
+    const input = step.input ? structuredClone(step.input) : null;
+    for (const asset of stepFrameAssets(step).slice(1)) {
+      const value = rawFrames[asset.key] || (asset.role === 'after' ? rawFrames[`${step.id}_after`] : null) || asset.src;
+      if (value && !/^data:image\/(webp|png|jpeg);base64,/i.test(value)) throw new Error(`Invalid ${asset.role} image for step ${index + 1}`);
+      if (!value && versioned && asset.frameId) throw new Error(`Missing ${asset.role} image for step ${index + 1}`);
+      if (value) frames[asset.key.replace(step.id, freshStepId)] = value;
+      if (asset.role === 'micro') { input.microFrames[asset.index].frameId = null; input.microFrames[asset.index].src = null; }
+    }
     return {
       ...step,
       id: freshStepId,
       frameId: null,
+      afterFrameId: null,
+      frame: { before: null, after: null },
+      input,
       ocrStatus: !validUrl ? 'skipped' : step.ocrStatus === 'pending' ? 'failed' : step.ocrStatus,
     };
   });
@@ -624,6 +643,8 @@ export function parseImportedBundle(raw) {
     ...base,
     id: freshSessionId,
     steps,
+    tracks: remapSceneReferences(base.tracks, sceneIds),
+    script: remapSceneReferences(base.script, sceneIds),
     projectId: versioned ? base.projectId : freshSessionId,
     revisionId: versioned ? base.revisionId : null,
     ancestors: versioned ? base.ancestors : [],
