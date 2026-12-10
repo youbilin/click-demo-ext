@@ -1,7 +1,7 @@
 /**
  * Minimal ISO-BMFF (MP4) muxer for WebCodecs H.264 output.
  *
- * Scope: exactly what ClickDemo needs — a single video track, non-fragmented,
+ * Scope: exactly what ClickVideo needs — a single video track, non-fragmented,
  * `ftyp` + `mdat` + `moov` in that order so no size prediction is required.
  * The `avcC` box is taken verbatim from WebCodecs' decoder configuration
  * description, which is already an AVCDecoderConfigurationRecord.
@@ -333,7 +333,7 @@ export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIM
     u32(0),
     ascii('vide'),
     new Uint8Array(12),
-    ascii('ClickDemo Video'),
+    ascii('ClickVideo Video'),
     u8(0),
   ]));
   const mdia = box('mdia', concat([mdhd, hdlr, minf]));
@@ -391,7 +391,7 @@ export function muxMp4({ width, height, fps = 30, avcC, samples, timescale = TIM
       u32(0),
       ascii('soun'),
       new Uint8Array(12),
-      ascii('ClickDemo Audio'),
+      ascii('ClickVideo Audio'),
       u8(0),
     ]));
     const aMdia = box('mdia', concat([aMdhd, aHdlr, aMinf]));

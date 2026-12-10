@@ -68,21 +68,64 @@ async function drawWebcam(timeMs, state) {
 function drawCaptions(timeMs, state) {
   captions.replaceChildren(); const cue = (project.tracks.captions || []).find((item) => timeMs >= item.startMs && timeMs < item.endMs);
   if (!cue) return null;
-  const style = timeline.director.captionStyle, block = document.createElement('div'); block.className = 'caption-cue'; block.style.fontSize = `${style.fontSize * width / 1920}px`; block.style.fontFamily = style.fontFamily;
-  block.style.background = style.template === 'minimal-outline' ? 'transparent' : style.template === 'apple-glass' ? '#12141bd9' : '#0b1123e6';
+  const smooth = (x) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
+  const style = timeline.director.captionStyle, block = document.createElement('div');
+  block.className = `caption-cue caption-${style.template || 'apple-glass'}`;
+  block.style.fontSize = `${style.fontSize * width / 1920}px`; block.style.fontFamily = style.fontFamily;
+  block.style.background = style.template === 'minimal-outline' ? 'transparent' : style.template === 'apple-glass' ? 'rgba(13, 18, 30, 0.78)' : 'rgba(11, 17, 35, 0.88)';
   const showTop = style.position.startsWith('top') || (style.autoAvoidTarget && state.targetRectStage?.y > .68); captions.style.top = showTop ? '7%' : ''; captions.style.bottom = showTop ? '' : '7%';
   let activeWord = null;
+  const accent = style.accentColor || '#38bdf8';
   for (const [index, word] of (cue.words || []).entries()) {
     const span = document.createElement('span'); span.className = 'caption-word';
-    span.textContent = `${index && !/\p{Script=Han}/u.test(word.word + cue.words[index - 1].word) ? ' ' : ''}${word.word}`;
-    const active = timeMs >= word.startMs && timeMs < word.endMs;
-    span.style.color = active || word.emphasis ? style.accentColor : '#fff';
-    span.style.transform = active && style.template === 'kinetic-pop' ? `scale(${1 + .08 * Math.sin(Math.PI * Math.min(1, (timeMs - word.startMs) / 150))})` : '';
+    const gap = index && !/\p{Script=Han}/u.test(word.word + cue.words[index - 1].word) ? ' ' : '';
+    span.textContent = `${gap}${word.word}`;
+    const spanMs = Math.max(1, word.endMs - word.startMs);
+    const rawP = (timeMs - word.startMs) / spanMs;
+    const active = rawP >= 0 && rawP < 1;
+    const spoken = rawP >= 1;
+    const p = smooth(rawP);
+    if (style.template === 'kinetic-pop') {
+      if (active) {
+        const lift = Math.sin(Math.PI * p);
+        span.style.color = accent;
+        span.style.transform = `translateY(${(-2.2 * lift).toFixed(2)}px) scale(${(1 + .055 * lift).toFixed(4)})`;
+      } else if (spoken || word.emphasis) {
+        span.style.color = word.emphasis ? accent : '#ffffff';
+      } else {
+        span.style.color = 'rgba(255, 255, 255, 0.56)';
+      }
+    } else if (active) {
+      // Smooth deterministic karaoke gradient sweep (Apple Music / Keynote style)
+      const sweep = Math.round(p * 100);
+      const feather = Math.min(100, sweep + 30);
+      span.style.backgroundImage = `linear-gradient(90deg, #ffffff 0%, ${accent} ${sweep}%, rgba(255,255,255,0.58) ${feather}%)`;
+      span.style.webkitBackgroundClip = 'text';
+      span.style.backgroundClip = 'text';
+      span.style.color = 'transparent';
+      span.style.textShadow = 'none';
+      span.style.transform = `translateY(${(-1.0 * Math.sin(Math.PI * p)).toFixed(2)}px)`;
+    } else if (spoken) {
+      const trail = 1 - smooth((timeMs - word.endMs) / 220);
+      if (word.emphasis) {
+        span.style.color = accent;
+      } else if (trail > 0.02) {
+        span.style.color = `color-mix(in srgb, ${accent} ${Math.round(trail * 42)}%, #ffffff)`;
+      } else {
+        span.style.color = '#ffffff';
+      }
+    } else {
+      const pre = smooth((timeMs - (word.startMs - 110)) / 110);
+      span.style.color = word.emphasis ? accent : `rgba(255, 255, 255, ${(0.56 + 0.16 * pre).toFixed(3)})`;
+    }
     if (active) activeWord = word.word; block.append(span);
   }
   if (!cue.words?.length) block.textContent = cue.text;
   if (style.template === 'dual-lang' && cue.translation) { const translation = document.createElement('span'); translation.className = 'caption-translation'; translation.textContent = cue.translation; block.append(translation); }
-  block.style.opacity = Math.min(1, (timeMs - cue.startMs) / 120); captions.append(block); return activeWord;
+  const inP = smooth((timeMs - cue.startMs) / 140), outP = smooth((cue.endMs - timeMs) / 120);
+  block.style.opacity = (inP * outP).toFixed(4);
+  block.style.transform = `translateY(${((1 - inP) * 6).toFixed(2)}px)`;
+  captions.append(block); return activeWord;
 }
 window.__CV_STAGE__ = {
   async prepare(timeMs) {

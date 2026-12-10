@@ -1,13 +1,13 @@
 # AI Director Protocol & Agent CLI
 
-ClickDemo separates **raw recording data** (screenshots, coordinates, redaction boxes) from a clean, declarative **`director` JSON layer** so any LLM or Coding Agent (Antigravity, Claude Code, Cursor, ChatGPT, Gemini) can handle post-production automatically — writing promo copy, subtitles, anchored floating callouts, intro/outro cards, backdrop styling, and zoom pacing with zero manual clicking.
+ClickVideo separates **raw recording data** (screenshots, coordinates, redaction boxes) from a clean, declarative **`director` JSON layer** so any LLM or Coding Agent (Antigravity, Claude Code, Cursor, ChatGPT, Gemini) can handle post-production automatically — writing promo copy, subtitles, anchored floating callouts, intro/outro cards, backdrop styling, and zoom pacing with zero manual clicking.
 
 ## 1. Studio Workflow (Zero API Key)
 
-1. Record your product flow in Chrome and open **ClickDemo Studio**.
+1. Record your product flow in Chrome and open **ClickVideo Studio**.
 2. Click **✨ AI Director** (`✨ AI 导演`) in the editor toolbar.
 3. (Optional) Enter your promo goal/audience and click **1. Copy script & prompt for AI**.
-   - ClickDemo strips heavy base64 screenshots so the prompt stays tiny and token-efficient.
+   - ClickVideo strips heavy base64 screenshots so the prompt stays tiny and token-efficient.
 4. Paste into any AI chat or Coding Agent, then paste the returned JSON (or ```` ```json ```` block) back into Studio and click **Apply AI Director Script**.
 5. Studio updates the live stage immediately (with full `Ctrl+Z` Undo) — ready to export as **Interactive HTML**, **GIF**, or **MP4**.
 

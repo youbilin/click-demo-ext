@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Desktop lifecycle runner for ClickDemo Windows Tauri v2 app.
+ * Desktop lifecycle runner for ClickVideo Windows Tauri v2 app.
  *
  * Ensures the zero-dependency web payload (`apps/desktop/dist-web`) is up to
  * date before invoking Cargo inside `apps/desktop/src-tauri`. On Windows hosts

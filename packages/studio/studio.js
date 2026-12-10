@@ -1,5 +1,5 @@
 /**
- * ClickDemo Studio — the local workbench.
+ * ClickVideo Studio — the local workbench.
  *
  * Everything in this file runs inside the extension's own page: no network, no
  * analytics, no remote fonts. It reads sessions from IndexedDB through the

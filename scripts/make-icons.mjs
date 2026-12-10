@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generates the ClickDemo icon set (PNG) with zero dependencies.
+ * Generates the ClickVideo icon set (PNG) with zero dependencies.
  *
  * Design: a dark rounded square with an aqua-to-cyan gradient and a white cursor
  * arrow offset by a focus ring — the same mark used in the popup and the Studio

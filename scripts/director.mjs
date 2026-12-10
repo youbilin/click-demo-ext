@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ClickDemo Agent CLI — local AI post-production pipeline.
+ * ClickVideo Agent CLI — local AI post-production pipeline.
  *
  * Lets any Coding Agent (Antigravity, Claude Code, Cursor, Codex) or script:
  *   1. `inspect` a recorded `.clickdemo.json` bundle into a token-light script.
@@ -61,7 +61,7 @@ function writeOut(filePath, content) {
 
 function printUsage() {
   console.log([
-    'ClickDemo AI Director CLI (100% local)',
+    'ClickVideo AI Director CLI (100% local)',
     '',
     'Commands:',
     '  inspect <bundle.json>',

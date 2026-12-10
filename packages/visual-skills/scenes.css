@@ -1,5 +1,5 @@
 .scene { position: relative; width: 100%; height: 100%; padding: 6.4% 7%; overflow: hidden; -webkit-font-smoothing: antialiased; }
-.hero-word, .hero .badge, .hero p, .rank-heading, .rank-row, .repo-copy, .repo-visual, .code-window, .compare-frame, .editorial-copy, .editorial-data, .outro > * { will-change: transform, opacity; }
+.hero-word, .hero .badge, .hero p, .rank-heading, .rank-row, .repo-copy, .repo-visual, .code-window, .editorial-copy, .editorial-data, .outro > * { will-change: transform, opacity; }
 .scene h1, .scene h2, .scene p { margin: 0; }
 .scene h1 { font: 700 clamp(36px, 5.1vw, 104px)/1.06 var(--cv-font-display); letter-spacing: -.045em; max-width: 15ch; }
 .scene h2 { font: 600 clamp(24px, 3vw, 62px)/1.16 var(--cv-font-display); letter-spacing: -.03em; }

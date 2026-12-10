@@ -45,7 +45,9 @@ export function alignKnownScript(text, samples, sampleRate = 48000, options = {}
   return { words, regions, alignment: detected.length ? 'vad-estimated' : 'duration-estimated', durationMs: Math.round(durationMs) };
 }
 
-export function captionsForVoiceover(voiceover, words, { maxWords = 7, maxDurationMs = 4000, alignment = 'provider' } = {}) {
+const flushWidth = (group) => group.reduce((sum, item) => sum + (/\p{Script=Han}/u.test(item.word) ? Array.from(item.word).length : Math.max(1.8, item.word.length * 0.55)), 0);
+
+export function captionsForVoiceover(voiceover, words, { maxWords = 18, maxUnits = 16, maxDurationMs = 4200, alignment = 'provider' } = {}) {
   const captions = []; let group = [];
   const flush = () => {
     if (!group.length) return;
@@ -56,8 +58,11 @@ export function captionsForVoiceover(voiceover, words, { maxWords = 7, maxDurati
     group = [];
   };
   for (const word of words) {
-    if (group.length && (group.length >= maxWords || word.endMs - group[0].startMs > maxDurationMs)) flush();
-    group.push(word); if (/[.!?。！？]$/u.test(word.word)) flush();
+    const nextWidth = flushWidth(group) + (/\p{Script=Han}/u.test(word.word) ? Array.from(word.word).length : Math.max(1.8, word.word.length * 0.55));
+    if (group.length && (group.length >= maxWords || nextWidth > maxUnits || word.endMs - group[0].startMs > maxDurationMs)) flush();
+    group.push(word);
+    const width = flushWidth(group);
+    if (/[.!?。！？]$/u.test(word.word) || (/[，、；：,;]$/.test(word.word) && width >= 8)) flush();
   }
   flush(); return captions;
 }

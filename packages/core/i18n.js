@@ -344,7 +344,7 @@ export const MESSAGES = {
     playerPlaceholder: 'Frame missing — record again to include screenshots',
     playerClickContinue: 'Step {n}: {label} (click to continue)',
     playerReplay: 'Replay demo from step 1',
-    playerFooter: 'Made with <a href="https://github.com/youbilin/click-demo-ext" rel="noreferrer noopener" target="_blank">ClickDemo</a> · 100% local, zero backend',
+    playerFooter: 'Made with <a href="https://github.com/youbilin/click-demo-ext" rel="noreferrer noopener" target="_blank">ClickVideo</a> · 100% local, zero backend',
     playerScrubTitle: 'Click to jump to a step',
 
     // Toasts
@@ -946,7 +946,7 @@ export const MESSAGES = {
     playerPlaceholder: '缺少画面帧 — 请重新录制以包含截图',
     playerClickContinue: '第 {n} 步：{label}（点击继续）',
     playerReplay: '从第 1 步重新播放',
-    playerFooter: '由 <a href="https://github.com/youbilin/click-demo-ext" rel="noreferrer noopener" target="_blank">ClickDemo</a> 本地生成 · 零后端无上传',
+    playerFooter: '由 <a href="https://github.com/youbilin/click-demo-ext" rel="noreferrer noopener" target="_blank">ClickVideo</a> 本地生成 · 零后端无上传',
     playerScrubTitle: '点击跳转至对应步骤',
 
     // Toasts

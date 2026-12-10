@@ -124,11 +124,11 @@ async function captureRawInternal(tabId, windowId, { respectQuota = true, waitFo
       try {
         return await captureActiveTab(tabId, windowId);
       } catch (retryErr) {
-        console.warn('[ClickDemo] captureVisibleTab retry failed:', retryErr?.message || retryErr);
+        console.warn('[ClickVideo] captureVisibleTab retry failed:', retryErr?.message || retryErr);
         return null;
       }
     }
-    console.warn('[ClickDemo] captureVisibleTab failed:', msg);
+    console.warn('[ClickVideo] captureVisibleTab failed:', msg);
     return null;
   }
 }
@@ -196,10 +196,10 @@ async function updateBadge(state) {
     } else if (state.recording) {
       await chrome.action.setBadgeText({ text: String(Math.min(99, state.stepCount || 0)) });
       await chrome.action.setBadgeBackgroundColor({ color: '#f43f5e' });
-      await chrome.action.setTitle({ title: `ClickDemo — recording (${state.stepCount || 0} steps)` });
+      await chrome.action.setTitle({ title: `ClickVideo — recording (${state.stepCount || 0} steps)` });
     } else {
       await chrome.action.setBadgeText({ text: '' });
-      await chrome.action.setTitle({ title: 'ClickDemo Studio' });
+      await chrome.action.setTitle({ title: 'ClickVideo Studio' });
     }
   } catch {
     /* badge is cosmetic; never let it break the state machine */
@@ -425,7 +425,7 @@ async function finishRecording(initialState, reason) {
     try {
       await chrome.action.setBadgeText({ text: '!' });
       await chrome.action.setBadgeBackgroundColor({ color: '#f59e0b' });
-      await chrome.action.setTitle({ title: 'ClickDemo — recording stopped after cross-origin navigation (saved locally)' });
+      await chrome.action.setTitle({ title: 'ClickVideo — recording stopped after cross-origin navigation (saved locally)' });
       setTimeout(() => {
         chrome.action.setBadgeText({ text: '' }).catch(() => {});
       }, 6000);
@@ -500,7 +500,7 @@ async function captureFrameFor(tabId, windowId, stepInput, settings) {
       report: processed.report,
     };
   } catch (error) {
-    console.warn('[ClickDemo] frame capture failed:', error?.message || error);
+    console.warn('[ClickVideo] frame capture failed:', error?.message || error);
     return null;
   }
 }

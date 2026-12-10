@@ -7,6 +7,7 @@ import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject
 import { createSecretStore, readUserConfig, validateProviderUrl } from '../config/index.mjs';
 import { decodeAudio, pcmToWav, probeMedia, runMediaCommand } from '../render/media.mjs';
 import { synthesizeEdge } from './edge-tts.mjs';
+import { isDashScopeUrl, synthesizeDashScope } from './dashscope-tts.mjs';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const pending = new Map();
@@ -33,10 +34,11 @@ export function narrationParts(text) {
 function settings(config, options) {
   const provider = options.provider || config.providers.tts.activeProvider;
   const base = provider === 'openai-compatible' ? config.providers.tts.openaiCompatible
+    : provider === 'dashscope-tts' ? config.providers.tts.dashscopeTts
     : provider === 'custom-script' ? config.providers.tts.customScript : config.providers.tts.edgeTts;
   return { ...base, provider, voice: options.voice || base.voice, speed: options.speed ?? base.speed ?? (1 + (parseInt(base.rate) || 0) / 100),
     pitch: options.pitch || base.pitch || '+0Hz', instructions: options.instructions ?? config.stylePresets.ttsStylePrompt ?? '',
-    baseUrl: provider === 'openai-compatible' ? validateProviderUrl(base.baseUrl) : '', extraBody: base.extraBody || {}, extraHeaders: base.extraHeaders || {} };
+    baseUrl: provider === 'openai-compatible' || provider === 'dashscope-tts' ? validateProviderUrl(base.baseUrl) : '', extraBody: base.extraBody || {}, extraHeaders: base.extraHeaders || {} };
 }
 
 export async function requestCompatibleSpeech(text, profile, { secretStore, signal, fetchImpl = fetch } = {}) {
@@ -64,6 +66,12 @@ export async function requestCompatibleSpeech(text, profile, { secretStore, sign
 
 async function providerRequest(text, profile, options) {
   if (options.providerRequest) return options.providerRequest(text, profile);
+  if (profile.provider === 'dashscope-tts' || (profile.provider === 'openai-compatible' && isDashScopeUrl(profile.baseUrl))) {
+    const apiKey = await options.secretStore?.get(profile.secretRef);
+    return synthesizeDashScope(text, { ...options, apiKey, baseUrl: profile.baseUrl, model: profile.model, voice: profile.voice,
+      speed: profile.speed, pitch: profile.pitch, format: profile.format || 'mp3', sampleRate: profile.sampleRate || 24000,
+      instructions: profile.instructions, extraBody: profile.extraBody, extraHeaders: profile.extraHeaders });
+  }
   if (profile.provider === 'openai-compatible') return requestCompatibleSpeech(text, profile, options);
   if (profile.provider === 'edge-tts-builtin') return synthesizeEdge(text, { ...options, voice: profile.voice,
     rate: `${profile.speed >= 1 ? '+' : ''}${Math.round((profile.speed - 1) * 100)}%`, pitch: profile.pitch });

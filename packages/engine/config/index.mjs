@@ -11,6 +11,7 @@ export const DEFAULT_CONFIG = {
   providers: {
     tts: { activeProvider: 'edge-tts-builtin',
       openaiCompatible: { baseUrl: '', secretRef: '', model: 'cosyvoice-v2', voice: 'longxiaochun', speed: 1.12, extraHeaders: {}, extraBody: {} },
+      dashscopeTts: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', secretRef: '', model: 'qwen-audio-3.1-tts-flash', voice: 'longanhuan_v3.1', speed: 1.05, format: 'mp3', sampleRate: 24000, extraHeaders: {}, extraBody: {} },
       edgeTts: { mode: 'builtin', pythonBin: 'python', voice: 'zh-CN-YunxiNeural', rate: '+10%', pitch: '+0Hz' },
       customScript: { command: '', args: [], voice: 'default', speed: 1 } },
     imageGen: { agentCallPolicy: 'delegate-to-agent', activeProvider: 'procedural', openaiCompatible: { baseUrl: '', secretRef: '', model: 'gpt-image-1' } },
@@ -51,7 +52,8 @@ export function validateProviderUrl(raw) {
   if (!raw) return '';
   const url = new URL(raw);
   if (url.username || url.password || url.search || url.hash) throw new Error('Provider URLs must not contain credentials, queries or fragments.');
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('Use HTTPS or a local loopback provider.');
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (!['https:', 'wss:'].includes(url.protocol) && !(['http:', 'ws:'].includes(url.protocol) && local)) throw new Error('Use HTTPS/WSS or a local loopback provider.');
   return url.href.replace(/\/$/, '');
 }
 
@@ -74,8 +76,11 @@ export function writeUserConfig(patch, { configDir = DEFAULT_CONFIG_DIR, expecte
     if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new Error('The configuration changed. Reload before saving.');
     const next = merge(current, patch);
     next.configVersion = 2; next.revision = current.revision + 1;
-    for (const provider of Object.values(next.providers)) if (provider.openaiCompatible) provider.openaiCompatible.baseUrl = validateProviderUrl(provider.openaiCompatible.baseUrl);
-    if (!['openai-compatible', 'edge-tts-builtin', 'edge-tts-python', 'custom-script'].includes(next.providers.tts.activeProvider)) throw new Error('Unknown TTS provider.');
+    for (const provider of Object.values(next.providers)) {
+      if (provider.openaiCompatible) provider.openaiCompatible.baseUrl = validateProviderUrl(provider.openaiCompatible.baseUrl);
+      if (provider.dashscopeTts) provider.dashscopeTts.baseUrl = validateProviderUrl(provider.dashscopeTts.baseUrl);
+    }
+    if (!['openai-compatible', 'dashscope-tts', 'edge-tts-builtin', 'edge-tts-python', 'custom-script'].includes(next.providers.tts.activeProvider)) throw new Error('Unknown TTS provider.');
     next.workspaceDir = resolve(next.workspaceDir);
     atomicConfigWrite(join(root, 'app-config.json'), next);
     return next;
@@ -132,6 +137,9 @@ export function getUserPresets(configDir = DEFAULT_CONFIG_DIR) {
   const clean = (value) => Array.isArray(value) ? value.map(clean) : value && typeof value === 'object'
     ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'secretRef').map(([key, item]) => [key, clean(item)])) : value;
   const result = clean(config);
-  for (const [name, provider] of Object.entries(config.providers)) if (provider.openaiCompatible) result.providers[name].openaiCompatible.hasCredential = vault.has(provider.openaiCompatible.secretRef);
+  for (const [name, provider] of Object.entries(config.providers)) {
+    if (provider.openaiCompatible) result.providers[name].openaiCompatible.hasCredential = vault.has(provider.openaiCompatible.secretRef);
+    if (provider.dashscopeTts) result.providers[name].dashscopeTts.hasCredential = vault.has(provider.dashscopeTts.secretRef);
+  }
   return result;
 }

@@ -1,5 +1,5 @@
 /**
- * Platform adapter abstraction for ClickDemo Studio.
+ * Platform adapter abstraction for ClickVideo Studio.
  *
  * Isolates host-specific capabilities (Chrome MV3 extension runtime, standalone
  * browser mode, or Tauri v2 Windows desktop app) so Studio UI code stays free

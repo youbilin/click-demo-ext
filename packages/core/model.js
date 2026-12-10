@@ -1,5 +1,5 @@
 /**
- * ClickDemo data model.
+ * ClickVideo data model.
  *
  * Pure, dependency-free helpers shared by the MV3 service worker, the injected
  * content recorder, the Studio UI and the Node.js test-suite.

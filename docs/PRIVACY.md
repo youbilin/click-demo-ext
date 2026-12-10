@@ -58,7 +58,7 @@ The naive implementation of "blur" is a CSS layer: `backdrop-filter: blur(12px)`
 over a region of the screenshot. Anyone can open DevTools, delete that element, and
 read the original pixels, because the original pixels were always in the file.
 
-ClickDemo never does that. `applyRedactions()` reads the frame's `ImageData`,
+ClickVideo never does that. `applyRedactions()` reads the frame's `ImageData`,
 rewrites the covered pixels (mosaic block average, box blur, or solid fill), and
 the WebP encoder is fed the **rewritten** buffer. The exported file's bytes simply
 do not contain the private content — there is nothing to un-hide.
@@ -81,7 +81,7 @@ anything that is visible.
 
 ## Threat model boundaries
 
-ClickDemo protects against **accidental disclosure in the artifact you publish**:
+ClickVideo protects against **accidental disclosure in the artifact you publish**:
 you record a demo and accidentally ship a screenshot with a customer's e-mail in
 it. It is not a screen-recording DLP product and makes no claim about a hostile
 local process reading your Chrome profile directly — that is outside the browser

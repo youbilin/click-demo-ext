@@ -4,7 +4,7 @@
  *
  * Node has no `captureVisibleTab`, so this script cannot produce frames. What it does
  * produce is the gallery index that links to the checked-in real recordings under
- * `docs/demos/` (recorded and exported by ClickDemo itself), plus a frame-less
+ * `docs/demos/` (recorded and exported by ClickVideo itself), plus a frame-less
  * sample that still exercises the camera math.
  *
  * Run: node scripts/export-sample.mjs [--output dist/sample-demo.html]
@@ -138,7 +138,7 @@ const galleryPath = resolve(distDir, 'index.html');
 writeFileSync(
   galleryPath,
   exportGalleryHtml(entries, {
-    title: 'ClickDemo Gallery',
+    title: 'ClickVideo Gallery',
     lead: 'Demos recorded and exported entirely in the browser — no server, no upload.',
   }),
   'utf8',

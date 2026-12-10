@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * ClickDemo MCP Server — local JSON-RPC 2.0 stdio server.
+ * ClickVideo MCP Server — local JSON-RPC 2.0 stdio server.
  *
  * Gives Claude Desktop, Claude Code, Gemini CLI, Cursor, Windsurf, and
- * Antigravity full 1:1 parity with ClickDemo Studio over local `.clickdemo.json`
+ * Antigravity full 1:1 parity with ClickVideo Studio over local `.clickdemo.json`
  * project bundles — including multimodal screenshot vision (`get_step_screenshot`),
  * atomic cursor/motion/caption/callout/backdrop/step editing, single-file HTML
  * export, and Remotion/FFmpeg asset unpacking.
@@ -301,15 +301,15 @@ function textResult(obj) {
 const LEGACY_TOOLS = [
   {
     name: 'list_projects',
-    description: 'List local ClickDemo projects (.clickdemo.json bundles and workspace folders with session.json + frames/), scanning workspace, ~/Documents/ClickDemo, and ~/Downloads sorted newest-first.',
+    description: 'List local ClickVideo projects (.clickdemo.json bundles and workspace folders with project.json / session.json + frames/), scanning workspace, ~/Documents/ClickVideo (and legacy ClickDemo), and ~/Downloads sorted newest-first.',
     inputSchema: {
       type: 'object',
-      properties: { dir: { type: 'string', description: 'Optional directory path (defaults to workspace + ~/Documents/ClickDemo + ~/Downloads).' } },
+      properties: { dir: { type: 'string', description: 'Optional directory path (defaults to workspace + ~/Documents/ClickVideo + ~/Downloads).' } },
     },
   },
   {
     name: 'inspect_project',
-    description: 'Inspect a ClickDemo project bundle: returns compact semantic timeline, step metadata, and full director settings (cursor, motion preset, caption/callout styling, backdrop, title cards).',
+    description: 'Inspect a ClickVideo project bundle: returns compact semantic timeline, step metadata, and full director settings (cursor, motion preset, caption/callout styling, backdrop, title cards).',
     inputSchema: {
       type: 'object',
       required: ['projectPath'],
@@ -662,7 +662,7 @@ async function handleLegacyToolCall(name, args = {}) {
             _mtime: sSt.mtimeMs,
           });
         } catch {
-          /* skip unreadable or non-ClickDemo session.json */
+          /* skip unreadable or non-ClickVideo session.json */
         }
       };
 
@@ -697,7 +697,7 @@ async function handleLegacyToolCall(name, args = {}) {
               _mtime: st.mtimeMs,
             });
           } catch {
-            /* skip unreadable or non-ClickDemo entry */
+            /* skip unreadable or non-ClickVideo entry */
           }
         }
       }

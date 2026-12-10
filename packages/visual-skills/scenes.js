@@ -4,7 +4,17 @@ const format = (value) => new Intl.NumberFormat('en-US', { maximumFractionDigits
 const enter = (element, amount, distance = 32) => { element.style.opacity = clamp01(amount); element.style.transform = `translateY(${(1 - amount) * distance}px)`; };
 const asset = (path, context) => !path ? '' : /^(data:image\/|http:\/\/127\.0\.0\.1:)/.test(path) ? path : new URL(path, context.assetsBaseUrl).href;
 const image = (path, context) => new Promise((resolve, reject) => { const img = new Image(); img.crossOrigin = 'anonymous'; img.onload = () => resolve(img); img.onerror = () => reject(new Error('Scene image could not be loaded.')); img.src = asset(path, context); });
-const waitImg = (img) => img.complete ? (img.naturalWidth > 0 ? Promise.resolve() : Promise.reject(new Error('Scene image could not be loaded.'))) : new Promise((resolve, reject) => { img.addEventListener('load', () => resolve(), { once: true }); img.addEventListener('error', () => reject(new Error('Scene image could not be loaded.')), { once: true }); });
+const waitImg = async (img) => {
+  if (!img.complete) {
+    await new Promise((resolve, reject) => {
+      img.addEventListener('load', () => resolve(), { once: true });
+      img.addEventListener('error', () => reject(new Error('Scene image could not be loaded.')), { once: true });
+    });
+  }
+  if (!(img.naturalWidth > 0)) throw new Error('Scene image could not be loaded.');
+  const probe = document.createElement('canvas'); probe.width = 1; probe.height = 1;
+  probe.getContext('2d').drawImage(img, 0, 0, 1, 1);
+};
 const windowBar = (title) => `<div class="window-bar"><i class="window-dot"></i><i class="window-dot"></i><i class="window-dot"></i><span class="meta">${escape(title)}</span></div>`;
 function ambient(canvas, timeMs, context) {
   const ctx = canvas.getContext('2d'); canvas.width = context.width; canvas.height = context.height;

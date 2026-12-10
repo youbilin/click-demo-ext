@@ -1,7 +1,7 @@
 /**
  * Minimal, dependency-free GIF89a encoder.
  *
- * Why hand-rolled: the whole point of ClickDemo is "zero backend, zero CDN, zero
+ * Why hand-rolled: the whole point of ClickVideo is "zero backend, zero CDN, zero
  * npm dependency", and a GIF is the one format that renders inline in every
  * GitHub README. The encoder uses a fixed 6-6-6 web-safe cube plus a 40-step
  * greyscale ramp (256 entries), maps pixels through a 32³ lookup table so the

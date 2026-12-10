@@ -1,5 +1,5 @@
 /**
- * Tauri v2 desktop bridge for ClickDemo Studio & Storage.
+ * Tauri v2 desktop bridge for ClickVideo Studio & Storage.
  *
  * Bridges Studio's PlatformAdapter contract and StorageBackend interface to the
  * Rust Tauri commands managing local workspace folders, native dialogs, tray

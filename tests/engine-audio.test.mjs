@@ -14,6 +14,7 @@ import { ensureWorkspace, writeAsset, writeProject, readProject, resolveProjectA
 import { DEFAULT_CONFIG, writeUserConfig, getUserPresets, createSecretStore } from '../packages/engine/config/index.mjs';
 import { edgeGec } from '../packages/engine/ai-router/edge-gec.mjs';
 import { synthesizeEdge } from '../packages/engine/ai-router/edge-tts.mjs';
+import { isDashScopeUrl, normalizeDashScopeWords, resolveDashScopeWsUrl, synthesizeDashScope } from '../packages/engine/ai-router/dashscope-tts.mjs';
 import { narrationParts, synthesizeVoiceover } from '../packages/engine/ai-router/tts.mjs';
 import { pcmToWav, probeMedia, runMediaCommand } from '../packages/engine/render/media.mjs';
 import { duckingEnvelope, mixProjectAudio, exportMuxedVideo, normalizedVoice, synthesizeSfx } from '../packages/engine/render/audio-mixer.mjs';
@@ -69,6 +70,62 @@ test('Edge WebSocket waits for turn.end, parses native word timings and discards
   const result = await synthesizeEdge('测试 & UI', options);
   assert.equal(result.audio.length, 32); assert.deepEqual(result.words[0], { word: '测试', startMs: 120, endMs: 440, emphasis: false });
   truncated = true; await assert.rejects(synthesizeEdge('测试 & UI', options), /incomplete audio/);
+});
+
+test('Alibaba Cloud Bailian / DashScope WebSocket TTS derives endpoint, streams duplex events and normalizes native word timings', async (t) => {
+  assert.equal(isDashScopeUrl('https://ws-abc.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'), true);
+  assert.equal(isDashScopeUrl('https://dashscope.aliyuncs.com/compatible-mode/v1'), true);
+  assert.equal(isDashScopeUrl('https://api.openai.com/v1'), false);
+  assert.equal(resolveDashScopeWsUrl('https://ws-abc.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'), 'wss://ws-abc.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference');
+  assert.equal(resolveDashScopeWsUrl('wss://ws-abc.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference'), 'wss://ws-abc.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference');
+
+  const normalized = normalizeDashScopeWords(new Map([[0, [
+    { text: '你', begin_time: 80, end_time: 220 },
+    { text: '好', begin_time: 220, end_time: 340 },
+    { text: '！ClickVideo', begin_time: 400, end_time: 980 },
+  ]]]));
+  assert.deepEqual(normalized.map((w) => w.word), ['你', '好！', 'ClickVideo']);
+
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' }); await once(server, 'listening'); t.after(() => server.close());
+  let seenAuth = '', seenModel = '', seenInstruction = '';
+  server.on('connection', (socket, req) => {
+    seenAuth = req.headers.authorization || '';
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(raw.toString('utf8'));
+      const taskId = msg.header.task_id;
+      if (msg.header.action === 'run-task') {
+        seenModel = msg.payload.model;
+        seenInstruction = msg.payload.parameters.instruction || '';
+        socket.send(JSON.stringify({ header: { task_id: taskId, event: 'task-started' }, payload: {} }));
+      } else if (msg.header.action === 'finish-task') {
+        socket.send(Buffer.alloc(48, 7));
+        socket.send(JSON.stringify({
+          header: { task_id: taskId, event: 'result-generated' },
+          payload: { output: { type: 'sentence-end', sentence: { index: 0, words: [
+            { text: '丝', begin_time: 50, end_time: 180 },
+            { text: '滑', begin_time: 180, end_time: 340 },
+          ] } } },
+        }));
+        socket.send(JSON.stringify({ header: { task_id: taskId, event: 'task-finished' }, payload: {} }));
+      }
+    });
+  });
+  const result = await synthesizeDashScope('丝滑演示', {
+    apiKey: 'test-bailian-key',
+    baseUrl: `http://127.0.0.1:${server.address().port}/compatible-mode/v1`,
+    model: 'qwen-audio-3.1-tts-flash',
+    voice: 'longanhuan_v3.1',
+    instructions: '请用清晰自然的科技视频口吻朗读。',
+  });
+  assert.equal(seenAuth, 'bearer test-bailian-key');
+  assert.equal(seenModel, 'qwen-audio-3.1-tts-flash');
+  assert.equal(seenInstruction, '请用清晰自然的科技视频口吻朗读。');
+  assert.equal(result.audio.length, 48);
+  assert.equal(result.alignment, 'provider');
+  assert.deepEqual(result.words, [
+    { word: '丝', startMs: 50, endMs: 180, emphasis: false },
+    { word: '滑', startMs: 180, endMs: 340, emphasis: false },
+  ]);
 });
 
 test('known-script VAD follows speech regions, retains Unicode words and imports SRT/VTT', () => {

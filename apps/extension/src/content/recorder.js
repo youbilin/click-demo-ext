@@ -1,5 +1,5 @@
 /**
- * ClickDemo content recorder.
+ * ClickVideo content recorder.
  *
  * Injected on demand through `chrome.scripting.executeScript` (activeTab only —
  * no `<all_urls>` host permission). It observes real user interaction and posts

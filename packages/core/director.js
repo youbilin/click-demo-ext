@@ -1,5 +1,5 @@
 /**
- * Declarative Director & AI Post-Production Protocol for ClickDemo.
+ * Declarative Director & AI Post-Production Protocol for ClickVideo.
  *
  * Every high-craft visual setting (wallpaper backdrop, macOS window chrome,
  * spotlight dimming, anchored floating callouts, intro/outro promo title cards,

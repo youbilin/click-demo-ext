@@ -1,4 +1,4 @@
-# ClickDemo Architecture
+# ClickVideo Architecture
 
 ## 1. Data flow
 

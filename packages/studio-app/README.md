@@ -1,4 +1,4 @@
-# ClickVideo Studio 2.0
+# ClickVideo Studio
 
 React / TypeScript 工作台，通过已鉴权的本机 Engine 读写 v4 工程。包含项目大厅、V1/Z1/V2/T1/A1/A2 时间轴、逐镜脚本、上下文属性、封面工坊、图文导览、分轨 ADR 与导出队列。预览和导出使用同一套 Stage、虚拟片头片尾、非破坏裁切与音频混音。
 

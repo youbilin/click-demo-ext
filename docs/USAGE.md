@@ -1,4 +1,4 @@
-# Using ClickDemo
+# Using ClickVideo
 
 The browser extension and Windows desktop app each record, edit, and export independently. Both open the same portable project format.
 
@@ -13,7 +13,7 @@ node scripts/build-ext.mjs
 1. Open `chrome://extensions/`
 2. Turn on **Developer mode** (top right)
 3. **Load unpacked** → pick `apps/extension/dist-unpacked/`
-4. Pin the ClickDemo icon to the toolbar
+4. Pin the ClickVideo icon to the toolbar
 
 Requirements: Chrome / Edge 116+ (Manifest V3, `OffscreenCanvas` in service
 workers, WebCodecs for MP4).
@@ -24,7 +24,7 @@ For the Windows app, follow the [desktop quick start](../apps/desktop/README.md)
 
 1. Open the page you want to explain, in a normal tab.
 2. Click the toolbar icon → **Start recording**, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>.
-3. A small `ClickDemo · N steps` pill appears bottom-right of the page — that is
+3. A small `ClickVideo · N steps` pill appears bottom-right of the page — that is
    the recorder confirming it is live.
 4. Click through the flow at normal speed. Each click waits ~220 ms so the page can
    finish re-rendering before the screenshot is taken.

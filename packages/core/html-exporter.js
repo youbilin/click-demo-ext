@@ -1735,7 +1735,7 @@ export function exportInteractiveHtml(session, options = {}) {
   const watermark = options.watermark === false || options.hideFooter
     ? ''
     : options.watermark
-      ? `<div class="cd-foot">Made with ClickDemo · ${escapeHtml(options.watermark)}</div>`
+      ? `<div class="cd-foot">Made with ClickVideo · ${escapeHtml(options.watermark)}</div>`
       : `<div class="cd-foot">${t(lang, 'playerFooter')}</div>`;
 
   const bodyClass = mode === 'embed' ? 'cd-embed' : '';
@@ -1788,7 +1788,7 @@ export function exportInteractiveHtml(session, options = {}) {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="generator" content="ClickDemo" />
+<meta name="generator" content="ClickVideo" />
 <title>${title}</title>
 <style>
 :root{${themeVars}${directorVars}--cd-aspect:${aspect.toFixed(4)};}
@@ -1879,7 +1879,7 @@ export function exportGalleryHtml(entries, options = {}) {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(options.title || 'ClickDemo Gallery')}</title>
+<title>${escapeHtml(options.title || 'ClickVideo Gallery')}</title>
 <style>
 body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0b1020;color:#e6edf7;}
 .wrap{max-width:960px;margin:0 auto;padding:48px 22px 80px;}
@@ -1895,7 +1895,7 @@ p.lead{opacity:.65;margin:0 0 32px;font-size:14px;}
 </head>
 <body>
   <div class="wrap">
-    <h1>${escapeHtml(options.title || 'ClickDemo Gallery')}</h1>
+    <h1>${escapeHtml(options.title || 'ClickVideo Gallery')}</h1>
     <p class="lead">${escapeHtml(options.lead || 'Interactive product demos recorded and exported entirely in the browser.')}</p>
     <div class="grid">
 ${items}
