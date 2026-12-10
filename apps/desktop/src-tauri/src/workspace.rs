@@ -14,6 +14,51 @@ const IMAGE_EXTENSIONS: &[(&str, &str)] = &[
     ("jpeg", "image/jpeg"),
 ];
 
+/// Portable keys are never used as Windows filenames (after/micro keys contain ':').
+fn step_frame_assets(step: &Value) -> Vec<(String, Option<String>, Option<usize>)> {
+    let Some(id) = step["id"].as_str() else { return vec![] };
+    let before = if step["captureStatus"].as_str() == Some("missing") && step["frameId"].is_null() {
+        None
+    } else { Some(step["frameId"].as_str().unwrap_or(id).to_string()) };
+    let mut assets = vec![
+        (id.to_string(), before, None),
+        (format!("{id}:after"), step["afterFrameId"].as_str().map(str::to_string), None),
+    ];
+    if let Some(frames) = step["input"]["microFrames"].as_array() {
+        assets.extend(frames.iter().enumerate().map(|(index, frame)| (
+            format!("{id}:micro:{index}"), frame["frameId"].as_str().map(str::to_string), Some(index),
+        )));
+    }
+    assets
+}
+
+fn set_step_frame_asset(step: &mut Value, key: &str, index: Option<usize>, frame_id: &str, ext: &str) {
+    let source = json!(format!("frames/{frame_id}.{ext}"));
+    if let Some(index) = index {
+        step["input"]["microFrames"][index]["frameId"] = json!(frame_id);
+        step["input"]["microFrames"][index]["src"] = source;
+    } else {
+        let after = key.ends_with(":after");
+        step[if after { "afterFrameId" } else { "frameId" }] = json!(frame_id);
+        if !step["frame"].is_object() { step["frame"] = json!({ "before": null, "after": null }); }
+        step["frame"][if after { "after" } else { "before" }] = source;
+    }
+}
+
+fn sync_capture_assets(session: &mut Value) {
+    let steps: HashMap<String, Value> = session["steps"].as_array().into_iter().flatten()
+        .filter_map(|step| step["id"].as_str().map(|id| (id.to_string(), step.clone()))).collect();
+    if let Some(scenes) = session.get_mut("tracks").and_then(|tracks| tracks.get_mut("visual")).and_then(Value::as_array_mut) {
+        for scene in scenes.iter_mut().filter(|scene| scene["type"] == "capture-step") {
+            if let Some(step) = scene["id"].as_str().and_then(|id| steps.get(id)) {
+                for field in ["frameId", "afterFrameId", "frame", "input"] {
+                    if let Some(value) = step.get(field) { scene[field] = value.clone(); }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopConfig {
@@ -616,6 +661,7 @@ impl WorkspaceStore {
             }
         };
 
+        sync_capture_assets(&mut session);
         fs::create_dir_all(project_dir.join("frames"))
             .map_err(|e| format!("Failed to create frames directory: {e}"))?;
         let json = serde_json::to_vec_pretty(&session)
@@ -751,20 +797,23 @@ impl WorkspaceStore {
                 let steps = session.get_mut("steps").and_then(Value::as_array_mut)
                     .ok_or("Session is missing steps")?;
                 for step in steps {
-                    let step_id = step.get("id").and_then(Value::as_str).ok_or("Step missing id")?;
-                    if let Some(data_url) = entry.frames.get(step_id) {
+                    let step_id = step.get("id").and_then(Value::as_str).ok_or("Step missing id")?.to_string();
+                    for (key, previous, micro_index) in step_frame_assets(step) {
+                    if let Some(data_url) = entry.frames.get(&key) {
                         // Replacements get a fresh file. Until metadata commits, readers still
                         // resolve the old file; failed writes and process crashes preserve it.
-                        let frame_stem = if updating && self.get_frame_raw_bytes(&id, step_id)?.is_some() {
-                            format!("frame_{:x}", SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos())
-                        } else { step_id.to_string() };
+                        let frame_stem = if updating || key != step_id {
+                            format!("frame_{:x}_{}", SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos(), staged.len())
+                        } else { step_id.clone() };
+                        let (ext, _, _) = parse_image_data_url(data_url)?;
                         let frame = self.save_frame(&id, &frame_stem, data_url, None)?;
                         if updating {
                             staged.push((id.clone(), frame.clone()));
                         }
-                        step["frameId"] = json!(frame);
-                    } else if entry.replace_frames && step.get("frameId").and_then(Value::as_str).is_some() {
+                        set_step_frame_asset(step, &key, micro_index, &frame, ext);
+                    } else if entry.replace_frames && previous.is_some() && (key != step_id || step["frameId"].is_string()) {
                         return Err("A project screenshot is missing.".into());
+                    }
                     }
                 }
                 if updating && !entry.replace_frames {
@@ -773,17 +822,8 @@ impl WorkspaceStore {
                     }
                 }
                 let session = self.save_session(session)?;
-                if entry.replace_frames && updating {
-                    if let Ok(Some(dir)) = self.find_project_dir_by_session_id(&id) {
-                        if let Some(steps) = current.as_ref().and_then(|s| s.get("steps")).and_then(Value::as_array) {
-                            for old_id in steps.iter().filter_map(|step| step.get("id").and_then(Value::as_str)) {
-                                if !entry.frames.contains_key(old_id) {
-                                    remove_matching_frame_files(&dir.join("frames"), old_id, None);
-                                }
-                            }
-                        }
-                    }
-                }
+                // Old assets belong to the previous metadata/undo baseline. The orphan
+                // collector removes them only after no retained version references them.
                 saved = Some(session);
             }
             saved.ok_or_else(|| "No project change was supplied.".into())
@@ -894,10 +934,9 @@ impl WorkspaceStore {
         let mut mapped = HashMap::new();
         if let Some(steps) = session["steps"].as_array() {
             for step in steps {
-                let Some(step_id) = step["id"].as_str() else { continue };
-                let frame_id = step["frameId"].as_str().unwrap_or(step_id);
-                if step["captureStatus"].as_str() == Some("missing") && step["frameId"].is_null() { continue; }
-                if let Some(image) = out.get(frame_id) { mapped.insert(step_id.to_string(), image.clone()); }
+                for (key, frame_id, _) in step_frame_assets(step) {
+                    if let Some(image) = frame_id.as_ref().and_then(|id| out.get(id)) { mapped.insert(key, image.clone()); }
+                }
             }
         }
         Ok(mapped)
@@ -945,10 +984,9 @@ impl WorkspaceStore {
         let mut mapped = std::collections::BTreeMap::new();
         if let Some(steps) = session["steps"].as_array() {
             for step in steps {
-                let Some(step_id) = step["id"].as_str() else { continue };
-                let frame_id = step["frameId"].as_str().unwrap_or(step_id);
-                if step["captureStatus"].as_str() == Some("missing") && step["frameId"].is_null() { continue; }
-                if let Some(url) = out.get(frame_id) { mapped.insert(step_id.to_string(), url.clone()); }
+                for (key, frame_id, _) in step_frame_assets(step) {
+                    if let Some(url) = frame_id.as_ref().and_then(|id| out.get(id)) { mapped.insert(key, url.clone()); }
+                }
             }
         }
         Ok(mapped)
@@ -1108,9 +1146,7 @@ impl WorkspaceStore {
                 let session = if name == ".capture-pending.json" { &value["session"] } else { &value };
                 let Some(steps) = session["steps"].as_array() else { valid = false; break };
                 for step in steps {
-                    for key in ["id", "frameId"] {
-                        if let Some(id) = step[key].as_str() { used.insert(id.to_string()); }
-                    }
+                    used.extend(step_frame_assets(step).into_iter().filter_map(|(_, id, _)| id));
                 }
             }
             if !valid { continue; }
@@ -1233,6 +1269,40 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("clickdemo-ws-test-{tag}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn input_variants_survive_import_replacement_restart_and_cleanup() {
+        let root = make_temp_root("input_variants");
+        let config = root.join("config.json");
+        let workspace = root.join("projects");
+        let store = WorkspaceStore::new_with_paths(config.clone(), workspace.clone()).unwrap();
+        let step = json!({ "id": "input", "frameId": "browser_before", "afterFrameId": "browser_after",
+            "captureStatus": "ready", "input": { "typedText": "hello", "microFrames": [{ "frameId": "browser_micro", "timeMs": 100 }] } });
+        let session = json!({ "id": "import", "projectId": "project", "revisionId": "one", "updatedAt": 1,
+            "schemaVersion": 4, "steps": [step], "tracks": { "visual": [{ "id": "input", "type": "capture-step" }] } });
+        let frames = HashMap::from([("input".into(), TINY_PNG_DATA_URL.into()),
+            ("input:after".into(), "data:image/webp;base64,UklGRg==".into()),
+            ("input:micro:0".into(), TINY_PNG_DATA_URL.into())]);
+        let imported = store.commit_project(None, vec![ProjectEntry { session, frames: frames.clone(), replace_frames: true }]).unwrap();
+        assert_eq!(store.get_session_frames("import").unwrap(), frames);
+        assert_eq!(imported["tracks"]["visual"][0]["afterFrameId"], imported["steps"][0]["afterFrameId"]);
+        assert_eq!(store.get_session_frame_urls("import").unwrap().len(), 3);
+        assert!(!imported["steps"][0]["afterFrameId"].as_str().unwrap().contains(':'));
+        let restarted = WorkspaceStore::new_with_paths(config, workspace).unwrap();
+        restarted.cleanup_orphans().unwrap();
+        assert_eq!(restarted.get_session_frames("import").unwrap(), frames);
+        let mut next = imported.clone(); next["revisionId"] = json!("two"); next["updatedAt"] = json!(2);
+        let mut missing = frames.clone(); missing.remove("input:after");
+        assert!(restarted.commit_project(Some(ProjectGuard { id: "import".into(), base: json!({ "revisionId": "one" }) }),
+            vec![ProjectEntry { session: next.clone(), frames: missing, replace_frames: true }]).is_err());
+        assert_eq!(restarted.get_session("import").unwrap().unwrap(), imported);
+        assert_eq!(restarted.get_session_frames("import").unwrap(), frames);
+        restarted.commit_project(Some(ProjectGuard { id: "import".into(), base: json!({ "revisionId": "one" }) }),
+            vec![ProjectEntry { session: next, frames: frames.clone(), replace_frames: true }]).unwrap();
+        restarted.cleanup_orphans().unwrap();
+        assert_eq!(restarted.get_session_frames("import").unwrap(), frames);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

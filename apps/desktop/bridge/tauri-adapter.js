@@ -12,6 +12,7 @@ import {
   dataUrlToBytes,
   parseImportedBundle,
 } from '../../../packages/core/storage.js';
+import { stepFrameAssets, setStepFrameId } from '../../../packages/core/frame-assets.js';
 
 function resolveDefaultInvoke() {
   return globalThis.window?.__TAURI__?.core?.invoke;
@@ -128,7 +129,7 @@ export function createTauriStorageBackend({ invoke } = {}) {
       const res = await call('workspace_get_session_frames', { id: sessionId });
       if (!res?.ok || !res.frames) return [];
       const detail = await call('workspace_get_session', { id: sessionId });
-      const ids = new Map((detail?.session?.steps || []).map((step) => [step.id, step.frameId || step.id]));
+      const ids = new Map((detail?.session?.steps || []).flatMap((step) => stepFrameAssets(step).map((asset) => [asset.key, asset.frameId || step.id])));
       return Object.entries(res.frames).map(([stepId, dataUrl]) => {
         const mime = mimeFromDataUrl(dataUrl);
         const bytes = dataUrlToBytes(dataUrl);
@@ -246,11 +247,12 @@ export function createTauriAdapter({ invoke, listen } = {}) {
             const persistedSession = created.session || session;
             try {
               for (const step of persistedSession.steps || []) {
-                const dataUrl = frames[step.id];
+                for (const asset of stepFrameAssets(step)) {
+                const dataUrl = frames[asset.key];
                 if (!dataUrl) continue;
                 const saved = await call('workspace_save_frame', {
                   sessionId: persistedSession.id,
-                  stepId: step.id,
+                  stepId: asset.role === 'before' ? step.id : `${step.id}_${asset.role}_${asset.index ?? 0}`,
                   dataUrl,
                   width: step.viewport?.width || persistedSession.viewport?.width || 1280,
                   height: step.viewport?.height || persistedSession.viewport?.height || 800,
@@ -258,7 +260,8 @@ export function createTauriAdapter({ invoke, listen } = {}) {
                   previousFrameId: null,
                 });
                 if (!saved?.ok) throw new Error(saved?.message || saved?.reason || 'Could not save project frame');
-                step.frameId = saved.frameId;
+                setStepFrameId(step, asset, saved.frameId);
+                }
               }
               const finalized = await call('workspace_save_session', { session: persistedSession });
               if (!finalized?.ok) throw new Error(finalized?.message || finalized?.reason || 'Could not save project');

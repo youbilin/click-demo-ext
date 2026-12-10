@@ -7,6 +7,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { stepFrameAssets } from '../packages/core/frame-assets.js';
 
 if (process.platform !== 'win32') throw new Error('Desktop E2E requires Windows');
 const root = new URL('../', import.meta.url);
@@ -389,7 +390,7 @@ try {
   const nativeBackup = await waitFor('native bulk backup', () => studio.evaluate(() => globalThis.__libraryBackup));
   assert.equal(nativeBackup.projects.length, 2);
   for (const project of nativeBackup.projects) {
-    assert.equal(Object.keys(project.frames).length, project.session.steps.filter((step) => step.frameId).length);
+    assert.equal(Object.keys(project.frames).length, project.session.steps.flatMap(stepFrameAssets).filter((asset) => asset.frameId).length);
     assert.ok(project.session.steps.every((step) => step.regions.every((region) => region.baked)));
   }
   const preservedFrames = (await invoke('workspace_get_session_frames', { id })).frames;
