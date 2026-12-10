@@ -1,20 +1,25 @@
 pub mod capture;
+pub mod drag;
+pub mod engine;
 pub mod input_hook;
 pub mod ocr;
 pub mod overlay;
 pub mod session;
+pub mod teleprompter;
 pub mod tray;
 pub mod uia;
 pub mod workspace;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use capture::list_capture_targets;
+use engine::EngineSupervisor;
 use overlay::{close_selector_overlay, open_selector_overlay};
 use serde_json::{json, Value};
 use session::{CaptureTarget, RecordingController};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
+use teleprompter::{close_teleprompter_window, show_teleprompter_for_request, TeleprompterController, TeleprompterPayload};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
@@ -27,6 +32,8 @@ use workspace::{DesktopConfigPatch, ProjectEntry, ProjectGuard, WorkspaceStore};
 pub struct AppState {
     pub workspace: Mutex<WorkspaceStore>,
     pub recording: RecordingController,
+    pub engine: EngineSupervisor,
+    pub teleprompter: TeleprompterController,
     pub is_quitting: AtomicBool,
     pub tray_items: Mutex<Option<TrayMenuHandles>>,
     pub shortcut_warnings: Mutex<Vec<String>>,
@@ -185,6 +192,11 @@ fn desktop_set_config(
     if updated.workspace_dir != prev.workspace_dir {
         let _ = app.emit("clickdemo://workspace-changed", &updated);
         ocr::resume_pending_jobs(app.clone());
+        let app_clone = app.clone();
+        let next_ws = std::path::PathBuf::from(&updated.workspace_dir);
+        let _ = std::thread::spawn(move || {
+            let _ = app_clone.state::<AppState>().engine.restart(&app_clone, next_ws);
+        });
     }
 
     json!({ "ok": true, "config": updated })
@@ -226,6 +238,11 @@ async fn desktop_pick_workspace_dir(
 
     let _ = app.emit("clickdemo://workspace-changed", &updated);
     ocr::resume_pending_jobs(app.clone());
+    let app_clone = app.clone();
+    let next_ws = std::path::PathBuf::from(&updated.workspace_dir);
+    let _ = std::thread::spawn(move || {
+        let _ = app_clone.state::<AppState>().engine.restart(&app_clone, next_ws);
+    });
     Ok(json!({ "ok": true, "config": updated }))
 }
 
@@ -495,11 +512,131 @@ fn desktop_get_recording_status(state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command]
+async fn desktop_engine_runtime(app: AppHandle) -> Result<Value, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let workspace_dir = state
+            .workspace
+            .lock()
+            .map_err(|e| e.to_string())?
+            .workspace_path();
+        let runtime = state.engine.ensure_started(&app_clone, workspace_dir)?;
+        serde_json::to_value(runtime).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Engine task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn desktop_restart_engine(app: AppHandle) -> Result<Value, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let workspace_dir = state
+            .workspace
+            .lock()
+            .map_err(|e| e.to_string())?
+            .workspace_path();
+        let runtime = state.engine.restart(&app_clone, workspace_dir)?;
+        serde_json::to_value(runtime).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Engine restart failed: {e}"))?
+}
+
+#[tauri::command]
+async fn desktop_teleprompter_show(
+    app: AppHandle,
+    project_id: Option<String>,
+    block_id: Option<String>,
+    payload: Option<TeleprompterPayload>,
+) -> Result<Value, String> {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = show_teleprompter_for_request(&app_clone, project_id, block_id, payload)?;
+        Ok::<Value, String>(json!({ "ok": true, "payload": state }))
+    })
+    .await
+    .map_err(|e| format!("Teleprompter task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn desktop_teleprompter_hide(app: AppHandle) -> Value {
+    let app_clone = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        close_teleprompter_window(&app_clone);
+    })
+    .await;
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn desktop_teleprompter_state(state: State<'_, AppState>) -> Value {
+    json!({ "ok": true, "payload": state.teleprompter.snapshot() })
+}
+
+#[tauri::command]
+fn desktop_start_teleprompter_drag(window: WebviewWindow) -> Value {
+    match window.start_dragging() {
+        Ok(()) => json!({ "ok": true }),
+        Err(err) => json!({ "ok": false, "message": err.to_string() }),
+    }
+}
+
+#[tauri::command]
+async fn desktop_drag_export(
+    app: AppHandle,
+    project_id: String,
+    src: String,
+) -> Result<Value, String> {
+    let workspace_dir = app
+        .state::<AppState>()
+        .workspace
+        .lock()
+        .map_err(|e| e.to_string())?
+        .workspace_path();
+    let target = drag::resolve_safe_export_file(&workspace_dir, &project_id, &src)?;
+    let (tx, rx) = crossbeam_channel::bounded::<Result<(), String>>(1);
+    std::thread::Builder::new()
+        .name("clickvideo-ole-drag".to_string())
+        .spawn(move || {
+            let _ = tx.send(drag::start_native_file_drag(&target));
+        })
+        .map_err(|e| format!("Failed to spawn drag thread: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|e| format!("Drag thread failed: {e}"))?
+            .map(|()| json!({ "ok": true }))
+    })
+    .await
+    .map_err(|e| format!("Drag task failed: {e}"))?
+}
+
+#[tauri::command]
+fn desktop_reveal_export(
+    state: State<'_, AppState>,
+    project_id: String,
+    src: String,
+) -> Result<Value, String> {
+    let workspace_dir = state
+        .workspace
+        .lock()
+        .map_err(|e| e.to_string())?
+        .workspace_path();
+    let target = drag::resolve_safe_export_file(&workspace_dir, &project_id, &src)?;
+    drag::reveal_file_in_explorer(&target)?;
+    Ok(json!({ "ok": true, "path": target.to_string_lossy() }))
+}
+
+#[tauri::command]
 async fn desktop_quit_app(app: AppHandle) -> Value {
     let app_clone = app.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<AppState>();
         let _ = state.recording.stop_recording(&app_clone);
+        close_teleprompter_window(&app_clone);
+        state.engine.stop();
         state.is_quitting.store(true, Ordering::SeqCst);
         app_clone.exit(0);
     })
@@ -803,6 +940,8 @@ pub fn run() {
         .manage(AppState {
             workspace: Mutex::new(store),
             recording: RecordingController::default(),
+            engine: EngineSupervisor::default(),
+            teleprompter: TeleprompterController::default(),
             is_quitting: AtomicBool::new(false),
             tray_items: Mutex::new(None),
             shortcut_warnings: Mutex::new(Vec::new()),
@@ -810,6 +949,26 @@ pub fn run() {
         .manage(UpdateState::default())
         .setup(move |app| {
             let handle = app.handle();
+            let lite_ui = std::env::var("CLICKVIDEO_DESKTOP_UI")
+                .map(|v| v.eq_ignore_ascii_case("lite"))
+                .unwrap_or(false);
+            if lite_ui {
+                if let Some(main) = handle.get_webview_window("main") {
+                    if let Ok(url) = "http://tauri.localhost/studio/studio.html".parse() {
+                        let _ = main.navigate(url);
+                    }
+                }
+            } else {
+                let bg_handle = handle.clone();
+                let bg_ws = std::path::PathBuf::from(&initial_config.workspace_dir);
+                let _ = std::thread::Builder::new()
+                    .name("clickvideo-engine-boot".to_string())
+                    .spawn(move || {
+                        if let Err(err) = bg_handle.state::<AppState>().engine.ensure_started(&bg_handle, bg_ws) {
+                            eprintln!("[ClickVideo] Engine boot notice: {err}");
+                        }
+                    });
+            }
             ocr::resume_pending_jobs(handle.clone());
             let tray_handles = setup_tray(handle, &initial_config)?;
             if let Ok(mut guard) = app.state::<AppState>().tray_items.lock() {
@@ -875,6 +1034,14 @@ pub fn run() {
             desktop_undo_last_step,
             desktop_start_hud_drag,
             desktop_get_recording_status,
+            desktop_engine_runtime,
+            desktop_restart_engine,
+            desktop_teleprompter_show,
+            desktop_teleprompter_hide,
+            desktop_teleprompter_state,
+            desktop_start_teleprompter_drag,
+            desktop_drag_export,
+            desktop_reveal_export,
             desktop_quit_app,
             workspace_get_settings,
             workspace_set_settings,

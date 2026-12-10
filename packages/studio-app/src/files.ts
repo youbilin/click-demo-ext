@@ -13,3 +13,7 @@ export function dragAsset(event: React.DragEvent, projectId: string, src: string
   if (window.__TAURI__) { event.preventDefault(); window.__TAURI__.core.invoke('desktop_drag_export', { projectId, src }).catch(studio.error); }
   else { event.preventDefault(); studio.set({ notice: '下载后可拖入其他应用；桌面版支持直接拖出文件。' }); }
 }
+export function revealAsset(projectId: string, src: string) {
+  if (window.__TAURI__) return window.__TAURI__.core.invoke('desktop_reveal_export', { projectId, src }).catch(studio.error);
+  return Promise.resolve();
+}

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClickVideo Teleprompter</title>
+  <link rel="stylesheet" href="teleprompter.css" />
+</head>
+<body>
+  <div id="shell" class="shell" role="region" aria-label="隐身提词器">
+    <header id="bar" class="bar">
+      <div id="drag-handle" class="drag-handle" title="按住拖动提词器位置">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="meta" class="meta">隐身提词器 · 录屏不可见</span>
+      </div>
+      <div class="tools">
+        <button id="prev-btn" class="tool-btn" type="button" title="上一镜">‹</button>
+        <span id="counter" class="counter">0 / 0</span>
+        <button id="next-btn" class="tool-btn" type="button" title="下一镜">›</button>
+        <button id="scroll-btn" class="tool-btn accent" type="button" title="自动滚动 / 暂停 (Space)">滚动</button>
+        <button id="slower-btn" class="tool-btn" type="button" title="减慢语速">A-</button>
+        <button id="faster-btn" class="tool-btn" type="button" title="加快语速">A+</button>
+        <button id="mirror-btn" class="tool-btn" type="button" title="镜像文字">镜像</button>
+        <button id="close-btn" class="tool-btn close" type="button" title="关闭提词器 (Esc)">×</button>
+      </div>
+    </header>
+    <div id="viewport" class="viewport">
+      <div id="cue-note" class="cue-note" hidden></div>
+      <div id="script-text" class="script-text">暂无提词稿，请先在脚本栏或通过 MCP 写入分镜文案。</div>
+      <div id="next-line" class="next-line" hidden></div>
+    </div>
+  </div>
+  <script type="module" src="teleprompter.js"></script>
+</body>
+</html>

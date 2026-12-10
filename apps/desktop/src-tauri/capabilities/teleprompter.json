@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "teleprompter-local",
+  "description": "Local stealth teleprompter commands only",
+  "local": true,
+  "windows": [
+    "teleprompter"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-desktop-teleprompter-state",
+    "allow-desktop-teleprompter-hide",
+    "allow-desktop-start-teleprompter-drag"
+  ]
+}

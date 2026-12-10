@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync, readFileSync, statSync, existsSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, request as httpRequest } from 'node:http';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { startBridge } from '../packages/engine/bridge/index.mjs';
@@ -54,4 +56,53 @@ test('listenLoopback binds a safe non-restricted browser port', async (t) => {
   const port = await listenLoopback(server, 0);
   t.after(() => server.close());
   assert.equal(isSafeBrowserPort(port), true);
+});
+test('serve.mjs --stdio-ipc announces runtime, forwards events and cleans up on stdin close', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'clickvideo-serve-ipc-'));
+  const configDir = join(root, 'config');
+  const workspaceDir = join(root, 'workspace');
+  const serveScript = fileURLToPath(new URL('../packages/engine/bridge/serve.mjs', import.meta.url));
+  const child = spawn(process.execPath, [serveScript, '--stdio-ipc', '--port', '0', '--config-dir', configDir, '--workspace', workspaceDir], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  t.after(() => {
+    try { child.kill(); } catch {}
+    rmSync(root, { recursive: true, force: true });
+  });
+  const lines = [];
+  let buffer = '';
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk.toString('utf8');
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (line) lines.push(JSON.parse(line));
+    }
+  });
+  const deadline = Date.now() + 10000;
+  while (!lines.some((msg) => msg.type === 'ready') && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const ready = lines.find((msg) => msg.type === 'ready');
+  assert.ok(ready?.runtime?.port > 0 && ready.runtime.token);
+  const url = `http://127.0.0.1:${ready.runtime.port}`;
+  const headers = { Authorization: `Bearer ${ready.runtime.token}`, 'Content-Type': 'application/json' };
+  assert.equal((await fetch(`${url}/v1/health`, { headers })).status, 200);
+  const created = await (await fetch(`${url}/v1/projects`, { method: 'POST', headers, body: JSON.stringify({ title: 'IPC Test' }) })).json();
+  const tpRes = await fetch(`${url}/v1/teleprompter/launch`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ projectId: created.project.projectId, mode: 'teleprompter' }),
+  });
+  assert.equal(tpRes.status, 200);
+  const evDeadline = Date.now() + 3000;
+  while (!lines.some((msg) => msg.type === 'event' && msg.event?.type === 'teleprompter.launch') && Date.now() < evDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.ok(lines.some((msg) => msg.type === 'event' && msg.event?.type === 'teleprompter.launch'));
+  child.stdin.end();
+  const [code] = await once(child, 'exit');
+  assert.equal(code, 0);
+  assert.equal(existsSync(join(configDir, 'runtime.json')), false);
 });

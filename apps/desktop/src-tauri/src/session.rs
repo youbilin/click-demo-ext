@@ -1388,6 +1388,9 @@ impl RecordingController {
 
         close_hud_window(app);
         show_main_window(app);
+        if !discarded {
+            crate::engine::emit_project_open(app, &session_id);
+        }
 
         let snap = RecordingSnapshot {
             status: RecordingStatus::Idle,

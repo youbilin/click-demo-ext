@@ -61,6 +61,7 @@ const app = spawn(exe, [], {
   env: {
     ...process.env,
     CLICKVIDEO_DATA_DIR: dir,
+    CLICKVIDEO_DESKTOP_UI: 'lite',
     WEBVIEW2_USER_DATA_FOLDER: join(dir, 'webview'),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },

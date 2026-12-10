@@ -15,6 +15,7 @@ const el = {
   displayLayer: document.getElementById('display-layer'),
   toolbar: document.getElementById('toolbar'),
   toolbarHint: document.getElementById('toolbar-hint'),
+  teleprompterBtn: document.getElementById('teleprompter-btn'),
   cancelBtn: document.getElementById('cancel-btn'),
 };
 
@@ -31,6 +32,7 @@ const COPY = {
     hintDisplay: '点击任意显示器卡片立即开始全屏录制',
     displaySub: '点击开始全屏 / 跨应用录制',
     warnElevated: '管理员窗口',
+    teleprompter: '隐身提词器',
   },
   en: {
     modeWindow: 'Lock Window',
@@ -44,6 +46,7 @@ const COPY = {
     hintDisplay: 'Click any display card to start recording',
     displaySub: 'Click to record full display / multi-app',
     warnElevated: 'Administrator window',
+    teleprompter: 'Teleprompter',
   },
 };
 
@@ -66,12 +69,14 @@ let dragState = null;
 let adjustState = null;
 let selectedRegion = null;
 let submitting = false;
+let teleprompterOpen = false;
 
 function applyLocale() {
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   el.toolbar.querySelector('[data-mode="window"]').textContent = T('modeWindow');
   el.toolbar.querySelector('[data-mode="region"]').textContent = T('modeRegion');
   el.toolbar.querySelector('[data-mode="display"]').textContent = T('modeDisplay');
+  if (el.teleprompterBtn) el.teleprompterBtn.textContent = T('teleprompter');
   el.cancelBtn.textContent = T('cancel');
   if (el.regionConfirmLabel) el.regionConfirmLabel.textContent = T('start');
   el.regionReset.textContent = T('reset');
@@ -265,6 +270,18 @@ el.toolbar.addEventListener('click', (event) => {
   if (btn?.dataset.mode) {
     setMode(btn.dataset.mode);
     emit?.('clickdemo://selector-mode', { mode: btn.dataset.mode }).catch?.(() => {});
+  }
+});
+el.teleprompterBtn?.addEventListener('click', async () => {
+  teleprompterOpen = !teleprompterOpen;
+  el.teleprompterBtn.setAttribute('aria-pressed', String(teleprompterOpen));
+  el.teleprompterBtn.classList.toggle('primary', teleprompterOpen);
+  try {
+    await invoke?.(teleprompterOpen ? 'desktop_teleprompter_show' : 'desktop_teleprompter_hide');
+  } catch {
+    teleprompterOpen = false;
+    el.teleprompterBtn.setAttribute('aria-pressed', 'false');
+    el.teleprompterBtn.classList.remove('primary');
   }
 });
 el.cancelBtn.addEventListener('click', () => cancelSelector());

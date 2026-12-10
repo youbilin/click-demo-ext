@@ -222,6 +222,8 @@ pub fn setup_tray(app: &AppHandle, config: &DesktopConfig) -> Result<TrayMenuHan
                     let _ = std::thread::spawn(move || {
                         let st = app_handle.state::<AppState>();
                         let _ = st.recording.stop_recording(&app_handle);
+                        crate::teleprompter::close_teleprompter_window(&app_handle);
+                        st.engine.stop();
                         st.is_quitting
                             .store(true, std::sync::atomic::Ordering::SeqCst);
                         app_handle.exit(0);

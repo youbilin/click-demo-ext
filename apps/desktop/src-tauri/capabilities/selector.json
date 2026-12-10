@@ -14,6 +14,8 @@
     "allow-workspace-get-settings",
     "allow-desktop-list-capture-targets",
     "allow-desktop-cancel-selector",
-    "allow-desktop-confirm-capture-target"
+    "allow-desktop-confirm-capture-target",
+    "allow-desktop-teleprompter-show",
+    "allow-desktop-teleprompter-hide"
   ]
 }

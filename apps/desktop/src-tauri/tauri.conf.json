@@ -12,7 +12,7 @@
       {
         "label": "main",
         "title": "ClickVideo Studio",
-        "url": "studio/studio.html",
+        "url": "studio-app/index.html",
         "width": 1280,
         "height": 820,
         "minWidth": 960,
@@ -26,13 +26,13 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "connect-src": "'self' ipc: http://ipc.localhost clickvideo: http://clickvideo.localhost",
-        "img-src": "'self' data: blob: clickvideo: http://clickvideo.localhost",
-        "media-src": "'self' data: blob:",
-        "font-src": "'self'",
+        "connect-src": "'self' ipc: http://ipc.localhost clickvideo: http://clickvideo.localhost http://127.0.0.1:* ws://127.0.0.1:*",
+        "img-src": "'self' data: blob: clickvideo: http://clickvideo.localhost http://127.0.0.1:*",
+        "media-src": "'self' data: blob: http://127.0.0.1:*",
+        "font-src": "'self' data:",
         "worker-src": "'self' blob:",
         "object-src": "'none'",
-        "frame-src": "'none'",
+        "frame-src": "'self' http://127.0.0.1:*",
         "base-uri": "'none'",
         "form-action": "'none'"
       }

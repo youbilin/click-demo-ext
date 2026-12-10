@@ -9,6 +9,7 @@
  * Run: node scripts/build-desktop-web.mjs [--out apps/desktop/dist-web]
  */
 
+import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,10 +66,26 @@ export function buildDesktopWeb({ outDir = DEFAULT_DESKTOP_WEB_DIR } = {}) {
   }
   writeFileSync(studioHtmlPath, patchedHtml, 'utf8');
 
+  // Copy React/TypeScript Studio 2.0 production bundle when present (or build if installed).
+  const studioAppRoot = resolve(ROOT, 'packages/studio-app');
+  const studioAppDist = resolve(studioAppRoot, 'dist');
+  if (!existsSync(resolve(studioAppDist, 'index.html')) && existsSync(resolve(studioAppRoot, 'node_modules'))) {
+    const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const buildRes = spawnSync(npmBin, ['run', 'build'], { cwd: studioAppRoot, stdio: 'inherit', shell: false });
+    if (buildRes.status !== 0) {
+      throw new Error('Failed to build packages/studio-app for desktop web payload.');
+    }
+  }
+  const hasStudioApp = existsSync(resolve(studioAppDist, 'index.html'));
+  if (hasStudioApp) {
+    cpSync(studioAppDist, resolve(dest, 'studio-app'), { recursive: true });
+  }
+
   // Fallback root index redirect in case Tauri or a browser opens `/` directly.
+  const defaultEntry = hasStudioApp ? 'studio-app/index.html' : 'studio/studio.html';
   writeFileSync(
     resolve(dest, 'index.html'),
-    '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta http-equiv="refresh" content="0;url=studio/studio.html" /><title>ClickVideo Studio</title></head><body></body></html>\n',
+    `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta http-equiv="refresh" content="0;url=${defaultEntry}" /><title>ClickVideo Studio</title></head><body></body></html>\n`,
     'utf8',
   );
 

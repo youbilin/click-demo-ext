@@ -129,3 +129,13 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 - Engine 回环绑定与资产服务新增 `packages/engine/net.mjs` 安全端口筛选，规避系统分配到 WHATWG Fetch / Chromium 禁用端口（如 `1723`、`6000`）导致的偶发失败。
 
 已验证：170 项 Node 回归（168 通过、2 项可选真实模型检查跳过）、57 项原扩展全流程 Chromium E2E、扩展 Bridge 联调（含弹窗 2.0 切换、灵动岛暂停/补拍/撤回与推送）、UI 外观回归以及 `node scripts/check.mjs` 全部通过。
+
+## 第十二部分：Windows 桌面端 Engine 托管、Studio 2.0 挂载、隐身提词器与原生文件拖出
+
+- `packages/engine/bridge/serve.mjs` 新增 `--stdio-ipc` / `--studio-dir` 模式：启动后通过 stdout JSON 行协议广播 `ready`（端口、鉴权令牌、工作区与实例信息）与 `event`（转发 `project.open` / `teleprompter.launch`），并在 stdin 关闭时清理退出。
+- Windows Tauri 桌面端新增 `src/engine.rs`（`EngineSupervisor`），随桌面端静默托管 Engine 进程（`CREATE_NO_WINDOW`）、转发 `clickvideo://engine-event` 到前端、在工作区目录变更时自动重启托管、并在退出/托盘关闭时同步清理。
+- 桌面端主窗口正式挂载 React/TypeScript Studio 2.0（`scripts/build-desktop-web.mjs` 自动打包 `packages/studio-app/dist` 到 `apps/desktop/dist-web/studio-app/`，同时保留 `CLICKVIDEO_DESKTOP_UI=lite` 兼容回退），并收紧 CSP 仅允许本机回环 `http://127.0.0.1:*` / `ws://127.0.0.1:*`；桌面端录屏完成后自动发出 `project.open` 唤起 Studio 2.0 打开工程。
+- 新增 Windows 隐身提词器（`src/teleprompter.rs` + `overlay/teleprompter.{html,css,js}` + 最小权限 `capabilities/teleprompter.json`）：无边框置顶透明悬浮窗，调用 `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` 从系统录屏流隐身，支持逐镜切换、自动滚动、字号/镜像调节与快捷键，并在录屏前选择器工具栏和 Studio 脚本栏均可一键唤起。
+- 新增 Windows 原生文件拖出与定位（`src/drag.rs`）：严格白名单校验工程内 `exports/` 与 `covers/` 路径后，通过原生 Shell/OLE `SHParseDisplayName` → `IShellFolder::GetUIObjectOf(IDataObject)` → `DoDragDrop` 发起系统级文件拖拽，并提供「在资源管理器中显示」（`explorer.exe /select`）命令。
+
+已验证：`node scripts/desktop.mjs test --locked`（31 项 Rust 单元测试通过，含 Engine IPC、隐身提词器脚本读取与路径穿越拦截、OLE 导出白名单校验）、`node scripts/test.mjs`（171 项 Node 回归：169 通过、2 项可选真实模型检查跳过，含 `serve.mjs --stdio-ipc` 与 4 窗口安全能力测试）、13 项 Studio 2.0 Chromium E2E 以及 `node scripts/check.mjs` 全部通过。

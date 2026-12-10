@@ -258,8 +258,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Generate icons and desktop web payload
+      - name: Build React Studio 2.0 and desktop web payload
         run: |
+          npm ci --prefix packages/studio-app --no-audit --no-fund
+          npm run build --prefix packages/studio-app
           node scripts/make-icons.mjs
           node scripts/build-desktop-web.mjs
 
