@@ -35,7 +35,7 @@
 .window-dot { width: .62em; height: .62em; border-radius: 50%; background: var(--cv-muted); opacity: .6; }
 .window-bar .meta { margin-left: 1em; }
 .code-body { position: absolute; inset: 8vh 3vw 2vh; font: 400 clamp(13px, 1.55vw, 32px)/1.65 var(--cv-font-mono); }
-.code-char { position: absolute; white-space: pre; will-change: transform; }
+.code-char { position: absolute; white-space: pre; }
 .line-focus { position: absolute; background: color-mix(in srgb, var(--cv-accent) 10%, transparent); border-left: 3px solid var(--cv-accent); left: -1vw; right: 0; }
 .terminal { font: 400 clamp(13px, 1.6vw, 32px)/1.65 var(--cv-font-mono); padding: 2.5vw; white-space: pre-wrap; overflow-wrap: anywhere; }
 .terminal-command { color: var(--cv-ink); }

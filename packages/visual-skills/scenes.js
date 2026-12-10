@@ -4,6 +4,7 @@ const format = (value) => new Intl.NumberFormat('en-US', { maximumFractionDigits
 const enter = (element, amount, distance = 32) => { element.style.opacity = clamp01(amount); element.style.transform = `translateY(${(1 - amount) * distance}px)`; };
 const asset = (path, context) => !path ? '' : /^(data:image\/|http:\/\/127\.0\.0\.1:)/.test(path) ? path : new URL(path, context.assetsBaseUrl).href;
 const image = (path, context) => new Promise((resolve, reject) => { const img = new Image(); img.crossOrigin = 'anonymous'; img.onload = () => resolve(img); img.onerror = () => reject(new Error('Scene image could not be loaded.')); img.src = asset(path, context); });
+const waitImg = (img) => img.complete ? (img.naturalWidth > 0 ? Promise.resolve() : Promise.reject(new Error('Scene image could not be loaded.'))) : new Promise((resolve, reject) => { img.addEventListener('load', () => resolve(), { once: true }); img.addEventListener('error', () => reject(new Error('Scene image could not be loaded.')), { once: true }); });
 const windowBar = (title) => `<div class="window-bar"><i class="window-dot"></i><i class="window-dot"></i><i class="window-dot"></i><span class="meta">${escape(title)}</span></div>`;
 function ambient(canvas, timeMs, context) {
   const ctx = canvas.getContext('2d'); canvas.width = context.width; canvas.height = context.height;
@@ -56,7 +57,9 @@ export function createPresetScene(kind) {
         for (const from of beforeChars) { const to = available.get(from.character)?.shift(); const el = document.createElement('span'); el.className = 'code-char'; el.textContent = from.character; el.style.color = from.color; body.append(el); glyphs.push({ el, from, to }); }
         for (const list of available.values()) for (const to of list) { const el = document.createElement('span'); el.className = 'code-char'; el.textContent = to.character; el.style.color = to.color; body.append(el); glyphs.push({ el, to }); }
         update = (t, state) => {
-          const morph = smoothstep((state.progress - .3) / .35), font = parseFloat(getComputedStyle(body).fontSize), cw = font * .6, lh = font * 1.65;
+          const fallbackFont = context.width < context.height ? context.width * .027 : Math.min(32, Math.max(13, context.width * .0155));
+          const computedFont = parseFloat(getComputedStyle(body).fontSize);
+          const morph = smoothstep((state.progress - .3) / .35), font = computedFont >= 6 ? computedFont : fallbackFont, cw = font * .6, lh = font * 1.65;
           for (const { el, from, to } of glyphs) { const first = from || to, last = to || from; el.style.transform = `translate(${lerp(first.col, last.col, morph) * cw}px,${lerp(first.row, last.row, morph) * lh}px)`; el.style.opacity = from && to ? 1 : from ? 1 - morph : morph; if (to && morph > .5) el.style.color = to.color; else if (from) el.style.color = from.color; }
           const focus = view.querySelector('.line-focus'); focus.style.top = `${Math.max(0, (props.focusLine || 1) - 1) * lh}px`; focus.style.height = `${lh}px`; enter(view.querySelector('.code-window'), spring(t));
         };
@@ -90,14 +93,14 @@ export function createPresetScene(kind) {
         resources.push(() => { frame.geometry.dispose(); glass.dispose(); screen.geometry.dispose(); screenMaterial.dispose(); texture.dispose(); renderer.dispose(); renderer.forceContextLoss(); });
       } else if (kind === 'split-compare') {
         view.classList.add('compare'); view.innerHTML = `<h2>${escape(props.title || '前后变化，一眼看清')}</h2><div class="compare-frame"><div class="compare-pane"><span>${escape(props.beforeLabel || 'Before')}</span>${props.beforeImage ? `<img src="${escape(asset(props.beforeImage, context))}">` : ''}<div class="compare-label">${escape(props.beforeLabel || 'Before')}</div></div><div class="compare-pane after"><span>${escape(props.afterLabel || 'After')}</span>${props.afterImage ? `<img src="${escape(asset(props.afterImage, context))}">` : ''}<div class="compare-label">${escape(props.afterLabel || 'After')}</div></div><div class="compare-handle"></div></div>`;
-        await Promise.all([...view.querySelectorAll('img')].map((img) => img.decode()));
+        await Promise.all([...view.querySelectorAll('img')].map(waitImg));
         update = (t, state) => { const position = lerp(.15, .85, smoothstep(state.progress)); view.querySelector('.after').style.clipPath = `inset(0 0 0 ${position * 100}%)`; view.querySelector('.compare-handle').style.left = `${position * 100}%`; enter(view.querySelector('.compare-frame'), spring(t)); };
       } else if (kind === 'news-editorial') {
         view.classList.add('editorial'); view.innerHTML = `<div class="editorial-copy"><div class="meta">${escape(props.source || '')}</div><h1>${escape(props.title || '值得关注的新进展')}</h1><p>${escape(props.summary || '')}</p></div><div class="editorial-data"><div class="quote"><span class="quote-mark"></span><span class="quote-text">${escape(props.quote || '')}</span></div><div class="tags">${(props.facts || []).map((fact) => `<span class="tag">${escape(fact)}</span>`).join('')}</div></div>`;
         update = (t) => { enter(view.querySelector('.editorial-copy'), spring(t)); enter(view.querySelector('.editorial-data'), spring(t, { delayMs: 180 })); view.querySelector('.quote-mark').style.width = `${clamp01((t - 700) / 1000) * 100}%`; };
       } else if (kind === 'outro-cta') {
         view.classList.add('outro'); view.innerHTML = `${props.logo ? `<img class="brand-logo" src="${escape(asset(props.logo, context))}">` : ''}<h1>${escape(props.title || '现在，开始你的演示')}</h1><p>${escape(props.subtitle || '')}</p>${props.url ? `<div class="outro-address mono">${escape(props.url)}</div>` : ''}`;
-        await Promise.all([...view.querySelectorAll('img')].map((img) => img.decode()));
+        await Promise.all([...view.querySelectorAll('img')].map(waitImg));
         update = (t, state) => { [...view.children].forEach((el, i) => enter(el, stagger(t, i, 100))); view.style.opacity = 1 - smoothstep((state.progress - .88) / .12); };
       } else throw new Error(`Unknown visual skill: ${kind}`);
       await document.fonts.ready;

@@ -104,7 +104,10 @@ window.__CV_STAGE__ = {
     capture.style.display = scene.type === 'capture-step' ? 'block' : 'none'; clip.style.display = scene.type === 'video-clip' ? 'block' : 'none';
     if (scene.type === 'capture-step') drawTimelineFrame(capture.getContext('2d'), timeline, frames, timeMs, width, height, { showLabels: !project.tracks.captions.length });
     else if (scene.type === 'code-scene') {
-      const iframe = await getScene(scene); iframe.style.visibility = 'visible';
+      const iframe = await getScene(scene);
+      const revealed = iframe.style.visibility !== 'visible';
+      iframe.style.visibility = 'visible';
+      if (revealed) await new Promise((resolve) => requestAnimationFrame(resolve));
       const localTime = sourceTime - scene.startMs + (scene.sourceOffsetMs || 0);
       await sceneCommand(iframe, 'seek', [localTime, { progress: Math.min(1, Math.max(0, localTime / (scene.originalDurationMs || scene.durationMs))), frameIndex, audioEnergy, activeWord }]);
     } else await mediaFrame(clip, scene.src, (scene.trimStartMs || 0) + (sourceTime - scene.startMs) * (scene.playbackRate || 1));

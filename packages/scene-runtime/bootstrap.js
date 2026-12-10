@@ -10,14 +10,19 @@ window.__CV_INIT__ = async (props, context) => {
   window.__CV_CLOCK__.syncAnimations();
   window.__CV_READY__ = true;
 };
+let settledFonts = false;
 window.__CV_SEEK__ = async (timeMs, frameState) => {
   if (!window.__CV_READY__) throw new Error('Scene is not initialized.');
   window.__CV_CLOCK__.seek(timeMs, frameState.frameIndex);
   await window.__CLICKVIDEO_SCENE__.seek(timeMs, frameState);
   void document.body.offsetHeight;
-  await document.fonts.ready;
   window.__CV_CLOCK__.syncAnimations();
   await window.__CV_CLOCK__.flush();
+  if (!settledFonts || document.fonts.status !== 'loaded') {
+    await document.fonts.ready;
+    await window.__CV_CLOCK__.flush();
+    settledFonts = true;
+  }
   window.__CV_CLOCK__.syncAnimations();
 };
 window.__CV_DESTROY__ = () => { window.__CLICKVIDEO_SCENE__?.destroy(); window.__CV_READY__ = false; };
