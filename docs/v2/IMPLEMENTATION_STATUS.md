@@ -120,3 +120,12 @@ Windows 工作区补齐 before/after/微帧的事务保存、轻量 URL、Base64
 已验证：169 项 Node 回归（167 通过、2 项可选真实模型检查跳过）、57 项原扩展 Chromium 检查、13 项完整 Studio Chromium/FFmpeg 流程和静态检查通过。补充回归覆盖真实波形、codec WebM、ADR 历史素材、revision、预览能力隔离、快速撤销、全局默认创作预设和窄屏弹窗。已检查真实深/浅界面及封面、图文和录制棚截图。
 
 模拟媒体设备已验证麦克风/摄像头分轨，当前机器无摄像头硬件，不据此宣称实际摄像头验证通过。Windows Engine 进程托管、原生 UIA 输入、连续录屏、隐身提词器和系统文件拖出在下一原生模块完成；macOS SwiftUI 按 Phase 4 后置。
+
+## 第十一部分：Chrome 扩展 2.0 弹窗重塑、灵动岛 HUD 与安全回环端口
+
+- 扩展弹窗按 `UI_UX_DESIGN_SPEC.md` 升级为 360px 紧凑界面：顶部品牌栏集成桌面端连接微光绿点与主题/语言快捷切换，支持 `智能步进` / `出镜讲解` 分段胶囊与按需展开的微型圆形摄像头预览/实时音量条。
+- 网页内录制浮窗升级为 Shadow DOM 隔离的顶部居中「灵动岛」悬浮胶囊：常态紧凑展示录制时长与步数，悬停/聚焦弹簧展开 `[补拍全景] [撤回] [暂停/继续] [悬停高亮] [完成]`，支持任意拖拽并在抓帧瞬间隐身。
+- MV3 Service Worker 新增 `PAUSE_RECORDING`、`RESUME_RECORDING`、`UNDO_LAST_STEP` 与 `CAPTURE_RESULT_STEP`，暂停状态抑制意外点击与输入采集并同步更新徽章。
+- Engine 回环绑定与资产服务新增 `packages/engine/net.mjs` 安全端口筛选，规避系统分配到 WHATWG Fetch / Chromium 禁用端口（如 `1723`、`6000`）导致的偶发失败。
+
+已验证：170 项 Node 回归（168 通过、2 项可选真实模型检查跳过）、57 项原扩展全流程 Chromium E2E、扩展 Bridge 联调（含弹窗 2.0 切换、灵动岛暂停/补拍/撤回与推送）、UI 外观回归以及 `node scripts/check.mjs` 全部通过。

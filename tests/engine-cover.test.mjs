@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { listenLoopback } from '../packages/engine/net.mjs';
 import { createProject } from '../packages/core/model.js';
 import { writeProject, readProject, writeAsset, resolveProjectAsset } from '../packages/engine/workspace.mjs';
 import { DEFAULT_CONFIG } from '../packages/engine/config/index.mjs';
@@ -44,8 +45,8 @@ test('image routing delegates to the agent, generates a local fallback, and acce
   assert.ok(delegated.prompt.includes('No text')); assert.ok(!JSON.stringify(delegated).includes('secretRef'));
   const local = await planCoverAssets(root, { agentCall: false }); assert.equal(local.status, 'ready'); assert.ok(existsSync(resolveProjectAsset(root, local.src)));
   const png = createCanvas(64, 64).toBuffer('image/png'); let received;
-  const server = createServer(async (req, res) => { let body = ''; for await (const chunk of req) body += chunk; received = { url: req.url, body: JSON.parse(body), authorization: req.headers.authorization }; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] })); }); server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
-  const config = structuredClone(DEFAULT_CONFIG); config.providers.imageGen.activeProvider = 'openai-compatible'; config.providers.imageGen.openaiCompatible.baseUrl = `http://127.0.0.1:${server.address().port}/v1`; config.providers.imageGen.openaiCompatible.secretRef = 'clickvideo:img:test';
+  const server = createServer(async (req, res) => { let body = ''; for await (const chunk of req) body += chunk; received = { url: req.url, body: JSON.parse(body), authorization: req.headers.authorization }; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] })); }); const apiPort = await listenLoopback(server, 0); t.after(() => server.close());
+  const config = structuredClone(DEFAULT_CONFIG); config.providers.imageGen.activeProvider = 'openai-compatible'; config.providers.imageGen.openaiCompatible.baseUrl = `http://127.0.0.1:${apiPort}/v1`; config.providers.imageGen.openaiCompatible.secretRef = 'clickvideo:img:test';
   const cloud = await planCoverAssets(root, { agentCall: false, config, secretStore: { get: async () => 'fixture-only' } }); assert.equal(cloud.status, 'ready'); assert.equal(received.url, '/v1/images/generations'); assert.equal(received.authorization, 'Bearer fixture-only'); assert.ok(!JSON.stringify(cloud).includes('fixture-only'));
 });
 test('pinned MODNet runs on CPU and returns cached transparent PNG without a second inference', { skip: process.env.CLICKVIDEO_TEST_MODELS !== '1' }, async (t) => {

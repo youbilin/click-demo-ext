@@ -18,6 +18,7 @@
  */
 
 import { addStep, createSession, createStep, guessTitle, MAX_STEPS, reconcileStepToFrame } from '../core/model.js';
+import { stepFrameAssets } from '../core/frame-assets.js';
 import { applyWorkflowPreset } from '../core/workflow-presets.js';
 import { recordingIntent, validateRecordingIntent } from '../core/recording-intent.js';
 import {
@@ -154,13 +155,14 @@ const DEFAULT_SETTINGS = {
   motion: 'smooth',
   embedAutoplay: false,
   workflowPreset: 'product',
+  recordingMode: 'smart',
 };
 
 /* --------------------------------- state --------------------------------- */
 
 async function getState() {
   const stored = await chrome.storage.session.get(STATE_KEY);
-  return stored[STATE_KEY] ?? { recording: false, sessionId: null, stepCount: 0, tabId: null, startedAt: 0 };
+  return stored[STATE_KEY] ?? { recording: false, paused: false, sessionId: null, stepCount: 0, tabId: null, startedAt: 0 };
 }
 
 async function setState(patch) {
@@ -187,6 +189,10 @@ async function updateBadge(state) {
       await chrome.action.setBadgeText({ text: '!' });
       await chrome.action.setBadgeBackgroundColor({ color: '#d97706' });
       await chrome.action.setTitle({ title: 'ClickVideo — save failed; open the recorder to retry' });
+    } else if (state.recording && state.paused) {
+      await chrome.action.setBadgeText({ text: 'II' });
+      await chrome.action.setBadgeBackgroundColor({ color: '#d97706' });
+      await chrome.action.setTitle({ title: `ClickVideo — paused (${state.stepCount || 0} steps)` });
     } else if (state.recording) {
       await chrome.action.setBadgeText({ text: String(Math.min(99, state.stepCount || 0)) });
       await chrome.action.setBadgeBackgroundColor({ color: '#f43f5e' });
@@ -269,7 +275,7 @@ async function startRecording(tabId) {
     }
     session = await saveSession(session);
   }
-  await setState({ recording: true, sessionId: session.id, stepCount: baselineStepCount, baselineStepCount, continuing: intent.kind === 'continue', tabId, startedAt: Date.now(), settings, storageError: '', pendingSave: false });
+  await setState({ recording: true, paused: false, sessionId: session.id, stepCount: baselineStepCount, baselineStepCount, continuing: intent.kind === 'continue', tabId, startedAt: Date.now(), settings, storageError: '', pendingSave: false });
   volatilePendingSave = null;
   await chrome.storage.session.remove(PENDING_SAVE_KEY);
   await chrome.storage.session.set({ [ACTIVE_SESSION_KEY]: session.id });
@@ -409,12 +415,12 @@ async function finishRecording(initialState, reason) {
   if (session && !finishedState.pendingSave) {
     if (!session.steps.length && !state.continuing) {
       await deleteSession(session.id).catch(() => {});
-      await setState({ recording: false, tabId: null, sessionId: null, stepCount: 0 });
+      await setState({ recording: false, paused: false, tabId: null, sessionId: null, stepCount: 0 });
       return { ok: true, sessionId: null, stepCount: 0, discarded: true, settings };
     }
     session = await retryStorageWrite(() => commitRecordingChange(session, { ...session, recordingState: 'complete' }));
   }
-  await setState({ recording: false, tabId: null, stepCount: session?.steps.length || 0 });
+  await setState({ recording: false, paused: false, tabId: null, stepCount: session?.steps.length || 0 });
   if (reason === 'cross_origin') {
     try {
       await chrome.action.setBadgeText({ text: '!' });
@@ -501,8 +507,8 @@ async function captureFrameFor(tabId, windowId, stepInput, settings) {
 
 async function recordStepInternal(payload, sender) {
   const state = await getState();
-  if (!state.recording || !state.sessionId || sender?.tab?.id !== state.tabId) {
-    return { ok: false, reason: 'not_recording' };
+  if (!state.recording || state.paused || !state.sessionId || sender?.tab?.id !== state.tabId) {
+    return { ok: false, reason: state.paused ? 'paused' : 'not_recording' };
   }
 
   const session = await loadSession(state.sessionId);
@@ -588,7 +594,7 @@ function captureRegions(payload, settings) {
 
 async function captureInputSample(payload, sender) {
   const state = await getState();
-  if (!state.recording || state.pendingSave || sender?.tab?.id !== state.tabId || sender.tab.active === false) return { ok: false, reason: 'not_recording' };
+  if (!state.recording || state.paused || state.pendingSave || sender?.tab?.id !== state.tabId || sender.tab.active === false) return { ok: false, reason: state.paused ? 'paused' : 'not_recording' };
   const settings = await getSettings();
   if (!settings.captureFrames || payload.input?.masked) return { ok: true, skipped: true };
   const samples = inputSamplesById.get(payload.id) || [];
@@ -639,6 +645,78 @@ async function finalizeInputInternal(payload, sender) {
   const result = await saveRecordingCapture(base, next, next.steps[index], frames);
   if (result.ok) inputSamplesById.delete(step.id);
   return result;
+}
+
+async function undoLastStepInternal() {
+  const state = await getState();
+  if (!state.recording || !state.sessionId) return { ok: false, reason: 'not_recording' };
+  if (state.pendingSave) return { ok: false, reason: 'storage_failed', message: state.storageError };
+  const base = await loadSession(state.sessionId);
+  if (!base) return { ok: false, reason: 'session_missing' };
+  const minSteps = state.baselineStepCount || 0;
+  if (base.steps.length <= minSteps) {
+    return { ok: true, skipped: true, stepCount: base.steps.length };
+  }
+  const removed = base.steps[base.steps.length - 1];
+  const next = createSession({ ...base, steps: base.steps.slice(0, -1), recordingState: state.paused ? 'paused' : 'recording' });
+  const saved = await retryStorageWrite(() => commitRecordingChange(base, next));
+  if (removed) {
+    for (const asset of stepFrameAssets(removed)) {
+      if (asset.frameId) await deleteFrame(asset.frameId).catch(() => {});
+    }
+  }
+  await setState({ stepCount: saved.steps.length });
+  return { ok: true, undone: true, stepCount: saved.steps.length };
+}
+
+async function captureManualResultInternal(payload, sender) {
+  const state = await getState();
+  if (!state.recording || !state.sessionId) return { ok: false, reason: 'not_recording' };
+  if (state.pendingSave) return { ok: false, reason: 'storage_failed', message: state.storageError };
+  const base = await loadSession(state.sessionId);
+  if (!base) return { ok: false, reason: 'session_missing' };
+  if (base.steps.length >= MAX_STEPS) return { ok: false, reason: 'step_limit_reached', stepCount: base.steps.length };
+  const settings = await getSettings();
+  const tabId = sender?.tab?.id ?? state.tabId;
+  const tab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : null;
+  const vp = payload?.viewport || base.viewport || { width: tab?.width || 1280, height: tab?.height || 800 };
+  let frameDataUrl = null;
+  let processedRegions = [];
+  if (settings.captureFrames && tab?.windowId != null) {
+    const raw = await safeCaptureRaw(tab.id, tab.windowId, { respectQuota: false, waitForQuota: true });
+    if (raw) {
+      const regions = captureRegions(payload || {}, settings);
+      const processed = await processCapturedFrame(raw, regions, {
+        quality: settings.webpQuality,
+        reconcileViewport: vp,
+        redaction: { blockSize: 9 },
+      });
+      frameDataUrl = processed.dataUrl;
+      processedRegions = processed.regions || [];
+    }
+  }
+  const { session: next, added } = addStep(base, {
+    kind: 'result',
+    source: 'browser',
+    label: payload?.label || 'Result overview',
+    note: '',
+    nx: 0.5,
+    ny: 0.5,
+    x: vp.width / 2,
+    y: vp.height / 2,
+    viewport: vp,
+    devicePixelRatio: payload?.devicePixelRatio || 1,
+    zoomEnabled: false,
+    scale: 1,
+    durationMs: 700,
+    regions: processedRegions,
+    piiTypes: payload?.piiTypes || [],
+    pageUrl: payload?.pageUrl || tab?.url || base.siteUrl,
+  });
+  if (!added) return { ok: false, reason: 'step_limit_reached', stepCount: base.steps.length };
+  const step = next.steps[next.steps.length - 1];
+  step.captureStatus = frameDataUrl ? 'ready' : settings.captureFrames ? 'missing' : 'disabled';
+  return saveRecordingCapture(base, next, step, frameDataUrl);
 }
 
 function queueInput(operation, payload, sender) {
@@ -712,6 +790,44 @@ const HANDLERS = {
 
   async STOP_RECORDING() {
     return runRecordingCommand(() => stopRecording());
+  },
+
+  async PAUSE_RECORDING() {
+    return runRecordingCommand(async () => {
+      const state = await getState();
+      if (!state.recording) return { ok: false, reason: 'not_recording' };
+      const next = await setState({ paused: true });
+      if (state.tabId) {
+        chrome.scripting.executeScript({
+          target: { tabId: state.tabId },
+          func: () => window.__clickDemoRecorder?.setPaused?.(true),
+        }).catch(() => {});
+      }
+      return { ok: true, paused: true, stepCount: next.stepCount };
+    });
+  },
+
+  async RESUME_RECORDING() {
+    return runRecordingCommand(async () => {
+      const state = await getState();
+      if (!state.recording) return { ok: false, reason: 'not_recording' };
+      const next = await setState({ paused: false });
+      if (state.tabId) {
+        chrome.scripting.executeScript({
+          target: { tabId: state.tabId },
+          func: () => window.__clickDemoRecorder?.setPaused?.(false),
+        }).catch(() => {});
+      }
+      return { ok: true, paused: false, stepCount: next.stepCount };
+    });
+  },
+
+  async UNDO_LAST_STEP() {
+    return queueInput(() => undoLastStepInternal());
+  },
+
+  async CAPTURE_RESULT_STEP(message, sender) {
+    return queueInput(captureManualResultInternal, message.payload, sender);
   },
 
   async TOGGLE_RECORDING(message) {

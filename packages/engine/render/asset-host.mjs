@@ -4,6 +4,7 @@ import { createReadStream, existsSync, readFileSync, realpathSync, statSync } fr
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
+import { listenLoopback } from '../net.mjs';
 import { resolveProjectAsset } from '../workspace.mjs';
 import { SKILLS_ROOT, validateSceneSource } from '../scenes.mjs';
 import { stepFrameAssets } from '../../core/frame-assets.js';
@@ -73,7 +74,7 @@ export async function createAssetHost(info, safeFrames = {}) {
       } else { res.setHeader('Content-Length', stat.size); if (req.method === 'HEAD') res.end(); else createReadStream(file).on('error', () => res.destroy()).pipe(res); }
     } catch { if (!res.headersSent) res.writeHead(404); res.end(); }
   });
-  server.listen(0, '127.0.0.1'); await once(server, 'listening'); origin = `http://127.0.0.1:${server.address().port}`;
+  const boundPort = await listenLoopback(server, 0); origin = `http://127.0.0.1:${boundPort}`;
   return { origin, baseUrl: `${origin}${prefix}`, stageUrl: `${origin}${prefix}stage`, server,
     async close() { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); } };
 }

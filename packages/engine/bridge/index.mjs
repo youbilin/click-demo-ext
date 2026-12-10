@@ -22,6 +22,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { createStudioService } from './studio.mjs';
 import { transcribeAudioTrack } from '../ai-router/asr.mjs';
 import { exportHtml, exportArticle, exportGif, exportDelivery } from '../render/deliverables.mjs';
+import { listenLoopback } from '../net.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url)), sha = (value) => createHash('sha256').update(value).digest('hex');
 function equal(a, b) { const x = Buffer.from(a || ''), y = Buffer.from(b || ''); return x.length === y.length && timingSafeEqual(x, y); }
@@ -183,7 +184,7 @@ export async function startBridge(options = {}) {
       wss.handleUpgrade(req, socket, head, (ws) => { clients.set(ws, { projectId }); ws.on('error', () => {}); ws.on('close', () => clients.delete(ws)); ws.send(JSON.stringify({ type: 'connected', projectId })); });
     } catch { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); }
   });
-  async function listen(requested) { await new Promise((resolve, reject) => { const failed = (error) => { server.off('listening', ready); reject(error); }, ready = () => { server.off('error', failed); resolve(); }; server.once('error', failed); server.once('listening', ready); server.listen(requested, '127.0.0.1'); }); port = server.address().port; }
+  async function listen(requested) { port = await listenLoopback(server, requested); }
   try { await listen(options.port ?? config.bridge.port); } catch (e) { if (e.code !== 'EADDRINUSE') throw e; await listen(0); }
   const runtime = { version: '2.0.0', port, token, pid: process.pid, workspaceDir, instanceId }; privateRuntime(runtimeFile, runtime); refreshWatchers();
   const workspaceWatcher = watch(workspaceDir, refreshWatchers); workspaceWatcher.on('error', () => {});

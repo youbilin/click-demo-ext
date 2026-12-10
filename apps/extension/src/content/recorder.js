@@ -20,16 +20,27 @@
   const MASKED_INPUT_TYPES = new Set(['password', 'email', 'tel', 'number', 'credit-card']);
 
   let active = true;
+  let paused = false;
+  let startedAt = Date.now();
+  let clockTimer = 0;
   let lastEventAt = 0;
   let hoverTrail = [];
   let lastPoint = null;
   let overlay = null;
   let saveFailed = false;
   let retrySaveBtn = null;
+  let dotEl = null;
+  let resultBtn = null;
+  let undoBtn = null;
+  let pauseBtn = null;
   let recorderLang = /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
   let overlayCount = 0;
   let typingSession = null;
   const recorderText = (en, zh) => recorderLang === 'zh' ? zh : en;
+  function formatElapsed(ms = 0) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  }
 
   /* ---------------------------- selector builder ---------------------------- */
 
@@ -428,7 +439,7 @@
   }
 
   function updateHoverHighlight(event) {
-    if (!active || !hoverEnabled || !hoverBoxEl) return;
+    if (!active || paused || !hoverEnabled || !hoverBoxEl) return;
     if (overlay && overlay.style.visibility === 'hidden') return;
     const resolved = resolveHoverTarget(event?.target);
     if (!resolved) {
@@ -528,48 +539,89 @@
       }
       .cd-pill {
         position: fixed;
-        right: 20px;
-        bottom: 20px;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
         pointer-events: auto;
         user-select: none;
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        gap: 9px;
-        padding: 8px 10px 8px 14px;
-        border-radius: 16px;
+        gap: 6px;
+        height: 36px;
+        padding: 4px 12px 4px 11px;
+        border-radius: 999px;
         color: var(--fg);
         background: var(--glass);
-        backdrop-filter: blur(20px);
+        backdrop-filter: blur(22px) saturate(160%);
         border: 1px solid var(--line-strong);
-        box-shadow: var(--shadow-float);
+        box-shadow: var(--shadow-float), 0 8px 28px rgba(0, 0, 0, 0.28);
         font-size: 12px;
         font-weight: 600;
         font-variant-numeric: tabular-nums;
-        max-width: calc(100vw - 32px);
+        max-width: calc(100vw - 24px);
+        transition: padding 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+      }
+      .cd-pill.is-dragged { transform: none; }
+      .cd-controls {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        overflow: hidden;
+        max-width: 0;
+        opacity: 0;
+        margin-left: 0;
+        pointer-events: none;
+        transition: max-width 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin-left 220ms ease;
+      }
+      .cd-pill:hover,
+      .cd-pill:focus-within,
+      .cd-pill.is-expanded,
+      .cd-pill.has-alert {
+        padding-right: 6px;
+      }
+      .cd-pill:hover .cd-controls,
+      .cd-pill:focus-within .cd-controls,
+      .cd-pill.is-expanded .cd-controls,
+      .cd-pill.has-alert .cd-controls {
+        max-width: 340px;
+        opacity: 1;
+        margin-left: 4px;
+        pointer-events: auto;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .cd-pill, .cd-controls { transition: none; }
       }
       .cd-grip {
-        display: flex;
+        display: inline-flex;
         align-items: center;
         gap: 7px;
         cursor: grab;
-        padding: 2px 3px 2px 0;
+        white-space: nowrap;
+        padding: 2px 2px 2px 0;
       }
       .cd-grip:active { cursor: grabbing; }
       .cd-dot {
         width: 8px;
         height: 8px;
         border-radius: 999px;
-        background: #d93935;
+        background: #ef4444;
+        box-shadow: 0 0 8px rgba(239, 68, 68, 0.55);
         animation: cd-dot-pulse 1.4s ease-in-out infinite;
+        flex: none;
+      }
+      .cd-dot.is-paused {
+        background: #f59e0b;
+        box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+        animation: none;
       }
       @keyframes cd-dot-pulse {
         0%, 100% { opacity: 1; }
         50% { opacity: 0.45; }
       }
       .cd-icon-btn {
-        width: 32px;
-        height: 32px;
-        border-radius: 8px;
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
         border: 1px solid transparent;
         background: transparent;
         color: var(--fg);
@@ -577,6 +629,7 @@
         place-items: center;
         cursor: pointer;
         padding: 0;
+        flex: none;
       }
       .cd-icon-btn.is-on {
         background: var(--accent-soft);
@@ -588,14 +641,16 @@
         align-items: center;
         gap: 5px;
         border: 0;
-        border-radius: 8px;
-        padding: 7px 12px;
-        min-height: 32px;
+        border-radius: 999px;
+        padding: 5px 11px;
+        min-height: 28px;
         font-size: 11.5px;
         font-weight: 650;
         color: #ffffff;
-        background: #c93230;
+        background: #dc2626;
         cursor: pointer;
+        white-space: nowrap;
+        flex: none;
       }
       .cd-stop:hover { filter: brightness(1.08); }
     `;
@@ -614,21 +669,20 @@
     pillEl.setAttribute('role', 'toolbar');
     pillEl.setAttribute('aria-label', recorderText('Recording controls', '录制控制'));
     if (hudOffset) {
+      pillEl.classList.add('is-dragged');
       pillEl.style.left = `${hudOffset.x}px`;
       pillEl.style.top = `${hudOffset.y}px`;
-      pillEl.style.right = 'auto';
-      pillEl.style.bottom = 'auto';
     }
 
     const grip = document.createElement('div');
     grip.className = 'cd-grip';
-    grip.title = 'Drag recorder bar';
-    const dot = document.createElement('span');
-    dot.className = 'cd-dot';
+    grip.title = recorderText('Drag recorder island', '拖拽灵动岛位置');
+    dotEl = document.createElement('span');
+    dotEl.className = paused ? 'cd-dot is-paused' : 'cd-dot';
     countLabelEl = document.createElement('span');
     countLabelEl.setAttribute('role', 'status');
-    countLabelEl.textContent = recorderText('ClickVideo · 0 steps', 'ClickVideo · 0 步');
-    grip.append(dot, countLabelEl);
+    countLabelEl.textContent = formatIslandStatus();
+    grip.append(dotEl, countLabelEl);
 
     let dragHud = null;
     grip.addEventListener('pointerdown', (e) => {
@@ -637,6 +691,9 @@
       e.stopPropagation();
       const rect = pillEl.getBoundingClientRect();
       dragHud = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      pillEl.classList.add('is-dragged');
+      pillEl.style.left = `${rect.left}px`;
+      pillEl.style.top = `${rect.top}px`;
       grip.setPointerCapture?.(e.pointerId);
     });
     grip.addEventListener('pointermove', (e) => {
@@ -647,13 +704,76 @@
       hudOffset = { x, y };
       pillEl.style.left = `${x}px`;
       pillEl.style.top = `${y}px`;
-      pillEl.style.right = 'auto';
-      pillEl.style.bottom = 'auto';
     });
     grip.addEventListener('pointerup', (e) => {
       if (!dragHud) return;
       dragHud = null;
       grip.releasePointerCapture?.(e.pointerId);
+    });
+
+    const controls = document.createElement('div');
+    controls.className = 'cd-controls';
+
+    resultBtn = document.createElement('button');
+    resultBtn.type = 'button';
+    resultBtn.className = 'cd-icon-btn';
+    resultBtn.title = recorderText('Capture overview result frame', '补拍全景结果帧');
+    resultBtn.setAttribute('aria-label', resultBtn.title);
+    resultBtn.innerHTML = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5h2.2l1.2-2h6.2l1.2 2h2.2a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15V8a1.5 1.5 0 0 1 1.5-1.5z"/><circle cx="10" cy="11.2" r="2.7"/></svg>';
+    resultBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (saveFailed) return;
+      const vp = viewport();
+      const scan = scanPiiRegions(document.body);
+      sendStepWithCleanFrame({
+        kind: 'result',
+        label: recorderText('Result overview', '全景结果帧'),
+        viewport: { width: vp.width, height: vp.height },
+        devicePixelRatio: window.devicePixelRatio || 1,
+        regions: scan.regions,
+        piiTypes: scan.types,
+        pageUrl: location.href,
+      }, 'CAPTURE_RESULT_STEP');
+    });
+
+    undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.className = 'cd-icon-btn';
+    undoBtn.title = recorderText('Undo last step', '撤回上一步');
+    undoBtn.setAttribute('aria-label', undoBtn.title);
+    undoBtn.innerHTML = '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8.5H13a3.5 3.5 0 1 1 0 7H8.5"/><path d="M8 5.5 5 8.5l3 3"/></svg>';
+    undoBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      chrome.runtime.sendMessage({ type: 'UNDO_LAST_STEP' }, (res) => {
+        if (chrome.runtime.lastError || !res?.ok) return;
+        if (typeof res.stepCount === 'number') setOverlayCount(res.stepCount);
+      });
+    });
+
+    pauseBtn = document.createElement('button');
+    pauseBtn.type = 'button';
+    pauseBtn.className = 'cd-icon-btn';
+    const syncPauseIcon = () => {
+      if (!pauseBtn) return;
+      pauseBtn.title = paused ? recorderText('Resume recording', '继续录制') : recorderText('Pause recording', '暂停录制');
+      pauseBtn.setAttribute('aria-label', pauseBtn.title);
+      pauseBtn.classList.toggle('is-on', paused);
+      pauseBtn.innerHTML = paused
+        ? '<svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><path d="M6 4.5 16 10 6 15.5z"/></svg>'
+        : '<svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><rect x="5" y="4" width="3.5" height="12" rx="1"/><rect x="11.5" y="4" width="3.5" height="12" rx="1"/></svg>';
+    };
+    syncPauseIcon();
+    pauseBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = !paused;
+      applyPausedState(next);
+      syncPauseIcon();
+      chrome.runtime.sendMessage({ type: next ? 'PAUSE_RECORDING' : 'RESUME_RECORDING' }, () => {
+        void chrome.runtime.lastError;
+      });
     });
 
     hoverToggleBtn = document.createElement('button');
@@ -675,7 +795,7 @@
     const stopBtn = document.createElement('button');
     stopBtn.type = 'button';
     stopBtn.className = 'cd-stop';
-    stopBtn.innerHTML = '<svg viewBox="0 0 20 20" width="10" height="10" fill="currentColor"><rect x="4" y="4" width="12" height="12" rx="2"/></svg><span>Stop</span>';
+    stopBtn.innerHTML = '<svg viewBox="0 0 20 20" width="9" height="9" fill="currentColor"><rect x="4" y="4" width="12" height="12" rx="2"/></svg><span>Stop</span>';
     stopBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -699,35 +819,75 @@
         retrySaveBtn.disabled = false;
         if (chrome.runtime.lastError || !response?.ok) return;
         saveFailed = false;
+        pillEl?.classList.remove('has-alert');
         retrySaveBtn.hidden = true;
         setOverlayCount(response.stepCount || 0);
       });
     });
-    pillEl.append(grip, hoverToggleBtn, retrySaveBtn, stopBtn);
+
+    controls.append(resultBtn, undoBtn, pauseBtn, hoverToggleBtn, retrySaveBtn, stopBtn);
+    pillEl.append(grip, controls);
     shadow.append(style, hoverBoxEl, pulseEl, pillEl);
     document.documentElement.appendChild(overlay);
+    if (!clockTimer) {
+      clockTimer = window.setInterval(() => {
+        if (!active || saveFailed || !countLabelEl) return;
+        countLabelEl.textContent = formatIslandStatus();
+      }, 1000);
+    }
     const host = overlay;
     chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (response) => {
       if (chrome.runtime.lastError || overlay !== host || !response?.ok) return;
       host.dataset.theme = response.settings?.theme || 'system';
       if (response.settings?.lang === 'zh' || response.settings?.lang === 'en') recorderLang = response.settings.lang;
       pillEl.setAttribute('aria-label', recorderText('Recording controls', '录制控制'));
+      grip.title = recorderText('Drag recorder island', '拖拽灵动岛位置');
+      resultBtn.title = recorderText('Capture overview result frame', '补拍全景结果帧');
+      resultBtn.setAttribute('aria-label', resultBtn.title);
+      undoBtn.title = recorderText('Undo last step', '撤回上一步');
+      undoBtn.setAttribute('aria-label', undoBtn.title);
+      syncPauseIcon();
       hoverToggleBtn.title = recorderText('Preview hover highlight', '预览悬停高亮');
       hoverToggleBtn.setAttribute('aria-label', hoverToggleBtn.title);
-      stopBtn.querySelector('span').textContent = recorderText('Stop', '停止');
+      stopBtn.querySelector('span').textContent = recorderText('Done', '完成');
       retrySaveBtn.textContent = recorderText('Retry save', '重试保存');
       if (!saveFailed) setOverlayCount(overlayCount);
     });
     return overlay;
   }
 
+  function formatIslandStatus() {
+    const clock = paused ? recorderText('PAUSED', '已暂停') : formatElapsed(Date.now() - startedAt);
+    const steps = recorderText(`${overlayCount} step${overlayCount === 1 ? '' : 's'}`, `${overlayCount} 步`);
+    return `${clock} · ${steps}`;
+  }
+
+  function applyPausedState(next) {
+    paused = Boolean(next);
+    if (paused && hoverBoxEl) hoverBoxEl.style.opacity = '0';
+    dotEl?.classList.toggle('is-paused', paused);
+    if (pauseBtn) {
+      pauseBtn.title = paused ? recorderText('Resume recording', '继续录制') : recorderText('Pause recording', '暂停录制');
+      pauseBtn.setAttribute('aria-label', pauseBtn.title);
+      pauseBtn.classList.toggle('is-on', paused);
+      pauseBtn.innerHTML = paused
+        ? '<svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><path d="M6 4.5 16 10 6 15.5z"/></svg>'
+        : '<svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><rect x="5" y="4" width="3.5" height="12" rx="1"/><rect x="11.5" y="4" width="3.5" height="12" rx="1"/></svg>';
+    }
+    if (!saveFailed && countLabelEl) countLabelEl.textContent = formatIslandStatus();
+  }
+
   function setOverlayCount(count) {
     overlayCount = count;
     ensureOverlay();
-    if (countLabelEl) countLabelEl.textContent = recorderText(`ClickVideo · ${count} step${count === 1 ? '' : 's'}`, `ClickVideo · ${count} 步`);
+    if (countLabelEl) countLabelEl.textContent = formatIslandStatus();
   }
 
   function removeOverlay() {
+    if (clockTimer) {
+      clearInterval(clockTimer);
+      clockTimer = 0;
+    }
     if (hoverRaf) {
       cancelAnimationFrame(hoverRaf);
       hoverRaf = 0;
@@ -740,6 +900,10 @@
     pillEl = null;
     countLabelEl = null;
     hoverToggleBtn = null;
+    dotEl = null;
+    resultBtn = null;
+    undoBtn = null;
+    pauseBtn = null;
   }
 
   function hideOverlayForCapture() {
@@ -883,6 +1047,7 @@
           }
           if (response?.reason === 'storage_failed') {
             saveFailed = true;
+            pillEl?.classList.add('has-alert');
             if (countLabelEl) countLabelEl.textContent = 'Save failed';
             if (retrySaveBtn) retrySaveBtn.hidden = false;
             return;
@@ -954,7 +1119,7 @@
   }
 
   function beginTyping(el) {
-    if (!active || !el || typingSession?.el === el || saveFailed) return;
+    if (!active || paused || !el || typingSession?.el === el || saveFailed) return;
     if (typingSession) void finalizeTyping();
     const rect = rectOf(el);
     if (!rect) return;
@@ -1119,7 +1284,7 @@
   }
 
   function onPointerDown(event) {
-    if (!active) return;
+    if (!active || paused) return;
     if (event.button !== 0) return;
     if (typingSession) {
       if (editableTarget(event.target) === typingSession.el) return;
@@ -1224,7 +1389,7 @@
   }
 
   function onClick(event) {
-    if (!active) return;
+    if (!active || paused) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target && (target.closest('[data-clickdemo-overlay]') || target.closest('[data-clickdemo-owned]'))) return;
     const editable = editableTarget(target);
@@ -1276,7 +1441,7 @@
   }
 
   function onKeyDown(event) {
-    if (!active) return;
+    if (!active || paused) return;
     if (event.isComposing || typingSession?.composing || event.keyCode === 229) return;
     if (typingSession && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) void finalizeTyping();
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -1387,11 +1552,12 @@
       };
     },
     finalizeInput: finalizeTyping,
+    setPaused: applyPausedState,
     stop: teardown,
     get active() {
       return active;
     },
-    version: '1.1.0',
+    version: '2.0.0',
   };
 
   window.addEventListener('pointerdown', onPointerDown, true);
@@ -1416,9 +1582,12 @@
     chrome.runtime.sendMessage({ type: 'GET_STATUS' }, (res) => {
       if (chrome.runtime.lastError) return;
       if (res?.ok && res.recording && typeof res.stepCount === 'number') {
+        if (res.startedAt) startedAt = res.startedAt;
+        applyPausedState(Boolean(res.paused));
         setOverlayCount(res.stepCount);
         if (res.pendingSave) {
           saveFailed = true;
+          pillEl?.classList.add('has-alert');
           if (countLabelEl) countLabelEl.textContent = 'Save failed';
           if (retrySaveBtn) retrySaveBtn.hidden = false;
         }

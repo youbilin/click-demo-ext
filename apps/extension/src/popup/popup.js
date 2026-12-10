@@ -3,12 +3,15 @@ import { applyI18n, detectLang, pluralS, t } from '../core/i18n.js';
 
 const els = {
   status: document.getElementById('status'),
+  elapsed: document.getElementById('elapsed-pill'),
   hint: document.getElementById('hint'),
   badge: document.getElementById('badge'),
   langBtn: document.getElementById('lang-btn'),
+  themeBtn: document.getElementById('theme-btn'),
   meter: document.getElementById('meter'),
   meterFill: document.getElementById('meter-fill'),
   start: document.getElementById('start-btn'),
+  pause: document.getElementById('pause-btn'),
   stop: document.getElementById('stop-btn'),
   retry: document.getElementById('retry-btn'),
   studio: document.getElementById('studio-btn'),
@@ -23,13 +26,37 @@ const els = {
   pushDesktop: document.getElementById('push-desktop-btn'),
   autoPushDesktop: document.getElementById('auto-push-desktop'),
   recent: document.getElementById('recent-recordings'),
+  modeSmart: document.getElementById('mode-smart-btn'),
+  modePresenter: document.getElementById('mode-presenter-btn'),
+  presenterBar: document.getElementById('presenter-bar'),
+  presenterStatus: document.getElementById('presenter-status'),
+  presenterEnable: document.getElementById('presenter-enable-btn'),
+  camCircle: document.getElementById('cam-circle'),
+  camPreview: document.getElementById('cam-preview'),
+  micDot: document.getElementById('mic-dot'),
+  micBars: document.getElementById('mic-bars'),
 };
 
 let currentLang = detectLang();
 let currentTheme = 'system';
-let lastState = { recording: false, stepCount: 0 };
+let recordingMode = 'smart';
+let lastState = { recording: false, paused: false, stepCount: 0, startedAt: 0 };
 let lastUsage = null;
 let bridgeConnected = false;
+let mediaStream = null;
+let audioCtx = null;
+let meterRaf = 0;
+
+function zh(en, zhText) {
+  return currentLang === 'zh' ? zhText : en;
+}
+
+function formatClock(ms = 0) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
 
 function applyPopupTheme(mode = currentTheme) {
   const valid = mode === 'light' || mode === 'dark' ? mode : 'system';
@@ -38,6 +65,10 @@ function applyPopupTheme(mode = currentTheme) {
     ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
     : valid;
   document.documentElement.dataset.theme = resolved;
+  if (els.themeBtn) {
+    els.themeBtn.textContent = valid === 'dark' ? '☾' : valid === 'light' ? '☀' : '◐';
+    els.themeBtn.title = zh('Switch theme', '切换深浅外观');
+  }
 }
 
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', () => {
@@ -50,6 +81,85 @@ function setLang(lang) {
   render(lastState);
   renderStorage(lastUsage);
 }
+
+function stopPresenterPreview() {
+  if (meterRaf) {
+    cancelAnimationFrame(meterRaf);
+    meterRaf = 0;
+  }
+  if (mediaStream) {
+    for (const track of mediaStream.getTracks()) track.stop();
+    mediaStream = null;
+  }
+  if (audioCtx) {
+    audioCtx.close().catch(() => {});
+    audioCtx = null;
+  }
+  if (els.camPreview) els.camPreview.srcObject = null;
+  els.camCircle?.classList.remove('is-live');
+  els.micDot?.classList.remove('is-live');
+  els.micBars?.querySelectorAll('span').forEach((bar) => bar.classList.remove('is-hot'));
+}
+
+async function startPresenterPreview() {
+  if (mediaStream) {
+    stopPresenterPreview();
+    renderPresenterControls();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    if (els.presenterStatus) els.presenterStatus.textContent = zh('Media devices unavailable', '当前浏览器不支持摄像头预览');
+    return;
+  }
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({ video: { width: 160, height: 160 }, audio: true });
+    if (els.camPreview) els.camPreview.srcObject = mediaStream;
+    els.camCircle?.classList.add('is-live');
+    els.micDot?.classList.add('is-live');
+    const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextCtor && mediaStream.getAudioTracks().length) {
+      audioCtx = new AudioContextCtor();
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 64;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const bars = Array.from(els.micBars?.querySelectorAll('span') || []);
+      const tick = () => {
+        if (!audioCtx || !mediaStream) return;
+        analyser.getByteFrequencyData(data);
+        const level = data.reduce((sum, v) => sum + v, 0) / Math.max(1, data.length * 160);
+        const activeCount = Math.min(bars.length, Math.round(level * bars.length * 1.4));
+        bars.forEach((bar, index) => bar.classList.toggle('is-hot', index < activeCount));
+        meterRaf = requestAnimationFrame(tick);
+      };
+      meterRaf = requestAnimationFrame(tick);
+    }
+  } catch {
+    stopPresenterPreview();
+    if (els.presenterStatus) els.presenterStatus.textContent = zh('Allow camera/mic in desktop or browser settings', '未授予摄像头/麦克风权限');
+  }
+  renderPresenterControls();
+}
+
+function renderPresenterControls() {
+  const isPresenter = recordingMode === 'presenter';
+  els.modeSmart?.classList.toggle('is-active', !isPresenter);
+  els.modeSmart?.setAttribute('aria-selected', String(!isPresenter));
+  els.modePresenter?.classList.toggle('is-active', isPresenter);
+  els.modePresenter?.setAttribute('aria-selected', String(isPresenter));
+  if (els.modeSmart) els.modeSmart.textContent = zh('Smart Steps', '智能步进');
+  if (els.modePresenter) els.modePresenter.textContent = zh('Presenter', '出镜讲解');
+  if (els.presenterBar) els.presenterBar.hidden = !isPresenter;
+  if (els.presenterEnable) els.presenterEnable.textContent = mediaStream ? zh('Stop', '关闭') : zh('Test', '预览');
+  if (els.presenterStatus && (!els.presenterStatus.textContent || /Camera|摄像头|出镜/.test(els.presenterStatus.textContent))) {
+    els.presenterStatus.textContent = mediaStream
+      ? zh('Camera & mic ready', '摄像头与麦克风就绪')
+      : zh('Camera & mic ready for desktop ADR', '出镜讲解 · 推桌面端可分轨配音');
+  }
+}
+
+window.addEventListener('unload', stopPresenterPreview);
 
 const messaging = {
   async send(type, extra = {}) {
@@ -65,14 +175,6 @@ const UNRECORDABLE = /^(chrome|edge|about|devtools|view-source|chrome-extension)
 
 let lastSessionId = null;
 
-/**
- * Finds the tab the user actually means.
- *
- * With activeTab-only permissions, `tabs.query({ active: true, currentWindow: true })`
- * is always the tab granted to the action popup and always exposes its URL.
- * When the popup is opened as a standalone tab (e.g. during development), fall
- * back to scanning normal windows for a recordable tab.
- */
 async function findTargetTab() {
   const [current] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
   if (current?.id && current.url && !UNRECORDABLE.test(current.url)) {
@@ -116,35 +218,65 @@ function renderStorage(usage) {
   els.storage.textContent = `${t(currentLang, 'demosCount', { n: count, s: pluralS(count) })} · ${formatBytes(usage.usage.bytes)}`;
 }
 
+function updateElapsed() {
+  if (!els.elapsed) return;
+  if (lastState.recording && lastState.startedAt) {
+    els.elapsed.hidden = false;
+    els.elapsed.textContent = lastState.paused
+      ? zh('PAUSED', '已暂停')
+      : formatClock(Date.now() - lastState.startedAt);
+  } else {
+    els.elapsed.hidden = true;
+  }
+}
+
 function render(state) {
-  lastState = state || { recording: false, stepCount: 0 };
+  lastState = state || { recording: false, paused: false, stepCount: 0, startedAt: 0 };
   const recording = Boolean(lastState.recording);
+  const paused = Boolean(lastState.paused);
   const count = lastState.stepCount || 0;
   if (lastState.sessionId) lastSessionId = lastState.sessionId;
 
   if (els.status) {
     els.status.textContent = recording
-      ? t(currentLang, 'popupRecording', { n: count, s: pluralS(count) })
+      ? (paused ? zh(`Paused — ${count} step${pluralS(count)}`, `已暂停 — 已采集 ${count} 步`) : t(currentLang, 'popupRecording', { n: count, s: pluralS(count) }))
       : t(currentLang, 'popupIdle', { n: count, s: pluralS(count) });
   }
   if (els.hint) {
-    els.hint.textContent = lastState.storageError || (!recording && lastState.recordingIntent ? t(currentLang, 'recordingHandoff_' + lastState.recordingIntent.kind) : recording ? t(currentLang, 'popupHintRec') : t(currentLang, 'popupHintIdle'));
+    els.hint.textContent = lastState.storageError
+      || (!recording && lastState.recordingIntent ? t(currentLang, 'recordingHandoff_' + lastState.recordingIntent.kind) : recording ? t(currentLang, 'popupHintRec') : t(currentLang, 'popupHintIdle'));
   }
   if (els.cancelQueued) els.cancelQueued.hidden = recording || !lastState.recordingIntent;
-  if (els.start) els.start.textContent = t(currentLang, lastState.recordingIntent?.kind === 'continue' ? 'continueRecording' : lastState.recordingIntent?.kind === 'retake' ? 'retakeStep' : 'btnStartRec');
+  if (els.start) {
+    els.start.textContent = t(currentLang, lastState.recordingIntent?.kind === 'continue' ? 'continueRecording' : lastState.recordingIntent?.kind === 'retake' ? 'retakeStep' : 'btnStartRec');
+    els.start.hidden = recording;
+  }
+  if (els.pause) {
+    els.pause.hidden = !recording;
+    els.pause.textContent = paused ? zh('Resume', '继续') : zh('Pause', '暂停');
+  }
   if (els.retry) els.retry.hidden = !lastState.pendingSave;
-  if (els.badge) els.badge.hidden = !recording;
-  if (els.start) els.start.hidden = recording;
+  if (els.badge) {
+    els.badge.hidden = !recording;
+    els.badge.textContent = paused ? 'PAUSE' : 'REC';
+  }
   if (els.stop) els.stop.hidden = !recording;
 
   const ratio = Math.min(1, count / MAX_STEPS);
   if (els.meterFill) els.meterFill.style.width = `${ratio * 100}%`;
   if (els.meter) els.meter.setAttribute('aria-valuenow', String(count));
-  if (els.pushDesktop) { els.pushDesktop.hidden = recording || !lastSessionId || !bridgeConnected; els.pushDesktop.textContent = currentLang === 'zh' ? '推送桌面端精剪' : 'Send to desktop Studio'; }
-  if (els.pairDesktop) els.pairDesktop.textContent = currentLang === 'zh' ? '连接桌面端' : 'Connect desktop';
-  document.getElementById('auto-push-desktop-label').textContent = currentLang === 'zh' ? '录完自动推送桌面端' : 'Send to desktop when finished';
-  document.getElementById('desktop-pair-label').textContent = currentLang === 'zh' ? '粘贴桌面设置中的配对码' : 'Pairing code from desktop settings';
-  document.getElementById('desktop-pair-submit').textContent = currentLang === 'zh' ? '配对' : 'Pair';
+  if (els.pushDesktop) {
+    els.pushDesktop.hidden = recording || !lastSessionId || !bridgeConnected;
+    els.pushDesktop.textContent = zh('Send to desktop Studio', '推送桌面端精剪');
+  }
+  const autoPushLabel = document.getElementById('auto-push-desktop-label');
+  if (autoPushLabel) autoPushLabel.textContent = zh('Send to desktop when finished', '录完自动推送桌面端');
+  const pairLabel = document.getElementById('desktop-pair-label');
+  if (pairLabel) pairLabel.textContent = zh('Pairing code from desktop settings', '粘贴桌面设置中的配对码');
+  const pairSubmit = document.getElementById('desktop-pair-submit');
+  if (pairSubmit) pairSubmit.textContent = zh('Pair', '配对');
+  renderPresenterControls();
+  updateElapsed();
 }
 
 async function refresh() {
@@ -154,41 +286,113 @@ async function refresh() {
       currentLang = detectLang(res.settings.lang);
       applyI18n(document, currentLang);
     }
+    if (res.settings?.recordingMode === 'presenter' || res.settings?.recordingMode === 'smart') {
+      recordingMode = res.settings.recordingMode;
+    }
     applyPopupTheme(res.settings?.theme || 'system');
     render(res);
     if (els.autoRedact && res.settings) els.autoRedact.checked = res.settings.autoRedact !== false;
     if (els.captureFrames && res.settings) els.captureFrames.checked = res.settings.captureFrames !== false;
   } else {
-    render({ recording: false, stepCount: 0 });
+    render({ recording: false, paused: false, stepCount: 0 });
     if (els.hint) els.hint.textContent = t(currentLang, 'popupHintWorkerDown');
   }
 
   const usage = await messaging.send('STORAGE_USAGE');
   renderStorage(usage);
-  const desktop = await messaging.send('DESKTOP_STATUS'); bridgeConnected = desktop.connected === true;
-  els.desktopStatus.dataset.connected = String(bridgeConnected); els.desktopStatus.textContent = bridgeConnected ? (currentLang === 'zh' ? '● 桌面端已就绪' : '● Desktop ready') : (currentLang === 'zh' ? '○ 独立模式' : '○ Standalone');
-  if (res?.settings) els.autoPushDesktop.checked = res.settings.desktopAutoPush === true;
-  const list = await messaging.send('LIST_SESSIONS'); els.recent.replaceChildren();
-  for (const session of (list.sessions || []).filter((row) => !row.archivedAt).slice(0, 2)) {
-    if (!lastSessionId) lastSessionId = session.id;
-    const row = document.createElement('div'); row.className = 'recent-recording'; const title = document.createElement('span'); title.textContent = session.title; row.append(title);
-    const open = document.createElement('button'); open.type = 'button'; open.textContent = currentLang === 'zh' ? '轻版打开' : 'Open'; open.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL(`src/studio/studio.html?session=${encodeURIComponent(session.id)}`) })); row.append(open);
-    if (bridgeConnected) { const push = document.createElement('button'); push.type = 'button'; push.textContent = currentLang === 'zh' ? '推桌面' : 'Send'; push.addEventListener('click', () => sendProject(session.id, push)); row.append(push); }
-    els.recent.append(row);
+  const desktop = await messaging.send('DESKTOP_STATUS');
+  bridgeConnected = desktop?.connected === true;
+  if (els.desktopStatus) {
+    els.desktopStatus.dataset.connected = String(bridgeConnected);
+    els.desktopStatus.textContent = bridgeConnected
+      ? zh('● Desktop ready', '● 桌面端已就绪')
+      : zh('○ Standalone · Connect', '○ 独立模式 · 连接桌面端');
+  }
+  if (res?.settings && els.autoPushDesktop) els.autoPushDesktop.checked = res.settings.desktopAutoPush === true;
+  const list = await messaging.send('LIST_SESSIONS');
+  if (els.recent) {
+    els.recent.replaceChildren();
+    for (const session of (list?.sessions || []).filter((row) => !row.archivedAt).slice(0, 2)) {
+      if (!lastSessionId) lastSessionId = session.id;
+      const row = document.createElement('div');
+      row.className = 'recent-recording';
+      const title = document.createElement('span');
+      title.textContent = session.title;
+      row.append(title);
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.textContent = zh('Open', '轻版打开');
+      open.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL(`src/studio/studio.html?session=${encodeURIComponent(session.id)}`) }));
+      row.append(open);
+      if (bridgeConnected) {
+        const push = document.createElement('button');
+        push.type = 'button';
+        push.textContent = zh('Send', '推桌面');
+        push.addEventListener('click', () => sendProject(session.id, push));
+        row.append(push);
+      }
+      els.recent.append(row);
+    }
   }
   render(lastState);
 }
 
-async function sendProject(id, button = els.pushDesktop) { button.disabled = true; try { const result = await messaging.send('PUSH_TO_DESKTOP', { id }); els.hint.textContent = result.ok ? (currentLang === 'zh' ? '已发送到桌面工作台' : 'Sent to desktop Studio') : result.message || 'Could not send project'; } finally { button.disabled = false; } }
+async function sendProject(id, button = els.pushDesktop) {
+  if (!button) return;
+  button.disabled = true;
+  try {
+    const result = await messaging.send('PUSH_TO_DESKTOP', { id });
+    if (els.hint) {
+      els.hint.textContent = result?.ok
+        ? zh('Sent to desktop Studio', '已发送到桌面工作台')
+        : result?.message || 'Could not send project';
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
 els.pushDesktop?.addEventListener('click', () => sendProject(lastSessionId));
 els.autoPushDesktop?.addEventListener('change', (event) => persistSetting('desktopAutoPush', event.target.checked));
-els.pairDesktop?.addEventListener('click', () => { els.pairForm.hidden = !els.pairForm.hidden; if (!els.pairForm.hidden) els.pairCode.focus(); });
+els.pairDesktop?.addEventListener('click', () => {
+  if (!els.pairForm) return;
+  els.pairForm.hidden = !els.pairForm.hidden;
+  if (!els.pairForm.hidden) els.pairCode?.focus();
+});
 els.pairForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const granted = await chrome.permissions.request({ origins: ['http://127.0.0.1/*'] });
-  if (!granted) { els.hint.textContent = currentLang === 'zh' ? '连接桌面端需要本机访问权限' : 'Local access is required to connect desktop Studio'; return; }
+  if (!granted) {
+    if (els.hint) els.hint.textContent = zh('Local access is required to connect desktop Studio', '连接桌面端需要本机访问权限');
+    return;
+  }
   const result = await messaging.send('PAIR_DESKTOP', { pairingCode: els.pairCode.value.trim() });
-  if (result.ok) { els.pairCode.value = ''; els.pairForm.hidden = true; await refresh(); } else els.hint.textContent = result.message || 'Pairing failed';
+  if (result?.ok) {
+    els.pairCode.value = '';
+    els.pairForm.hidden = true;
+    await refresh();
+  } else if (els.hint) {
+    els.hint.textContent = result?.message || 'Pairing failed';
+  }
+});
+
+els.modeSmart?.addEventListener('click', () => {
+  recordingMode = 'smart';
+  stopPresenterPreview();
+  renderPresenterControls();
+  persistSetting('recordingMode', 'smart');
+});
+els.modePresenter?.addEventListener('click', () => {
+  recordingMode = 'presenter';
+  renderPresenterControls();
+  persistSetting('recordingMode', 'presenter');
+});
+els.presenterEnable?.addEventListener('click', () => { void startPresenterPreview(); });
+
+els.themeBtn?.addEventListener('click', async () => {
+  const next = currentTheme === 'system' ? 'dark' : currentTheme === 'dark' ? 'light' : 'system';
+  applyPopupTheme(next);
+  await persistSetting('theme', next);
 });
 
 els.langBtn?.addEventListener('click', async () => {
@@ -221,6 +425,16 @@ els.start?.addEventListener('click', async () => {
   }
 });
 
+els.pause?.addEventListener('click', async () => {
+  els.pause.disabled = true;
+  try {
+    await messaging.send(lastState.paused ? 'RESUME_RECORDING' : 'PAUSE_RECORDING');
+    await refresh();
+  } finally {
+    els.pause.disabled = false;
+  }
+});
+
 els.stop?.addEventListener('click', async () => {
   els.stop.disabled = true;
   try {
@@ -244,7 +458,9 @@ els.retry?.addEventListener('click', async () => {
     const res = await messaging.send('RETRY_RECORDING_SAVE');
     await refresh();
     if (!res?.ok && els.hint) els.hint.textContent = res?.message || t(currentLang, 'saveFailed');
-  } finally { els.retry.disabled = false; }
+  } finally {
+    els.retry.disabled = false;
+  }
 });
 
 els.studio?.addEventListener('click', async () => {
@@ -271,7 +487,7 @@ async function persistSetting(key, value) {
 els.autoRedact?.addEventListener('change', (event) => persistSetting('autoRedact', event.target.checked));
 els.captureFrames?.addEventListener('change', (event) => persistSetting('captureFrames', event.target.checked));
 
-chrome.storage.onChanged.addListener((changes, area) => {
+chrome.storage?.onChanged?.addListener((changes, area) => {
   if (area === 'session' && changes.clickdemo_recording_state) {
     const next = changes.clickdemo_recording_state.newValue;
     if (next) render(next);
@@ -282,3 +498,4 @@ applyPopupTheme('system');
 applyI18n(document, currentLang);
 refresh();
 setInterval(refresh, 5000);
+setInterval(updateElapsed, 1000);

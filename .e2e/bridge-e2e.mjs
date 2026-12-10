@@ -71,6 +71,38 @@ try {
     console.log(`PASS input finalization ${iteration + 1}`);
   }
   await popup.bringToFront();
+  await popup.click('#mode-presenter-btn');
+  await pollPage(popup, () => !document.querySelector('#presenter-bar').hidden);
+  await popup.click('#mode-smart-btn');
+  await pollPage(popup, () => document.querySelector('#presenter-bar').hidden);
+  await popup.click('#theme-btn');
+  await pollPage(popup, () => ['dark', 'light'].includes(document.documentElement.dataset.theme));
+  console.log('PASS popup 2.0 mode segmented control and theme toggle');
+  // Verify Dynamic Island HUD pause/resume, manual result capture, and undo during live recording.
+  await page.goto(base); await page.bringToFront();
+  const hudStart = await popup.evaluate(async (url) => {
+    const tab = (await chrome.tabs.query({})).find((item) => item.url?.startsWith(url));
+    return chrome.runtime.sendMessage({ type: 'START_RECORDING', tabId: tab.id });
+  }, base);
+  assert.equal(hudStart.ok, true);
+  await pollPage(page, () => Boolean(document.querySelector('[data-clickdemo-overlay]')?.shadowRoot?.querySelector('.cd-pill')));
+  const pausedRes = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'PAUSE_RECORDING' }));
+  assert.equal(pausedRes.paused, true);
+  await page.click('#typing');
+  await page.waitForTimeout(300);
+  const statusPaused = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_STATUS' }));
+  assert.equal(statusPaused.stepCount, 0, 'clicks while paused must not record steps');
+  const resumedRes = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'RESUME_RECORDING' }));
+  assert.equal(resumedRes.paused, false);
+  const resultRes = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'CAPTURE_RESULT_STEP', payload: { label: 'Overview beat', viewport: { width: 1280, height: 800 } } }));
+  assert.equal(resultRes.ok, true);
+  assert.equal(resultRes.stepCount, 1);
+  const undoRes = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'UNDO_LAST_STEP' }));
+  assert.equal(undoRes.ok, true);
+  assert.equal(undoRes.stepCount, 0);
+  await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'STOP_RECORDING' }));
+  console.log('PASS Dynamic Island HUD pause/resume, manual result capture and undo');
+  await popup.bringToFront();
   await popup.click('#pair-desktop-btn');
   await popup.fill('#desktop-pair-code', bridge.pairingCode);
   await popup.click('#desktop-pair-submit');

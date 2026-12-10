@@ -7,6 +7,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { startBridge } from '../packages/engine/bridge/index.mjs';
+import { isSafeBrowserPort, listenLoopback } from '../packages/engine/net.mjs';
 import { readProject, writeProject } from '../packages/engine/workspace.mjs';
 import { createSession } from '../packages/core/model.js';
 const { WebSocket } = createRequire(new URL('../packages/engine/package.json', import.meta.url))('ws');
@@ -44,4 +45,13 @@ test('extension import preserves editable input and all safe frame variants in t
   const session = createSession({ projectId: 'pushed', title: 'Browser capture', steps: [{ id: 'input', frameId: 'before', afterFrameId: 'after', kind: 'input', input: { typedText: 'Studio' }, captureStatus: 'ready' }] });
   const result = await request('/v1/bridge/import-session', 'POST', { session, frames: { input: tiny, 'input:after': tiny } }); assert.equal(result.status, 201); const imported = await result.json(); const project = readProject(imported.projectPath).project; assert.equal(project.steps[0].input.typedText, 'Studio'); assert.ok(project.steps[0].frame.after); assert.ok(existsSync(join(imported.projectPath, 'project.json')));
   assert.equal((await request('/v1/bridge/import-session', 'POST', { session, frames: { input: tiny, 'input:after': tiny } })).status, 409);
+});
+test('listenLoopback binds a safe non-restricted browser port', async (t) => {
+  assert.equal(isSafeBrowserPort(1723), false);
+  assert.equal(isSafeBrowserPort(6000), false);
+  assert.equal(isSafeBrowserPort(17321), true);
+  const server = createServer((_req, res) => res.end('ok'));
+  const port = await listenLoopback(server, 0);
+  t.after(() => server.close());
+  assert.equal(isSafeBrowserPort(port), true);
 });
