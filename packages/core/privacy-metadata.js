@@ -1,6 +1,6 @@
 import { redactText } from './pii-redactor.js';
 
-const ID_FIELDS = new Set(['id', 'originId', 'projectId', 'revisionId', 'historyOf', 'frameId', 'ancestors']);
+const ID_FIELDS = new Set(['id', 'originId', 'projectId', 'revisionId', 'historyOf', 'frameId', 'afterFrameId', 'ancestors', 'sceneId', 'voiceoverId', 'takeId', 'cacheKey']);
 const URL_FIELDS = new Set(['siteUrl', 'pageUrl', 'ctaUrl']);
 const PRIVATE_FIELD = /(?:^|_)(?:password|passwd|secret|token|authorization|cookie|credentials?|api_key|access_key|private_key)(?:_|$)/;
 
@@ -39,5 +39,6 @@ export function redactMetadata(value, key = '', depth = 0) {
   }
   if (Array.isArray(value)) return value.map((item) => redactMetadata(item, key, depth + 1));
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactMetadata(item, name, depth + 1)]));
+  return Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'secretRef')
+    .map(([name, item]) => [name, redactMetadata(item, name, depth + 1)]));
 }

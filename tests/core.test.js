@@ -1494,8 +1494,8 @@ test('MCP server (mcp/server.mjs) handles stdio JSON-RPC 2.0, multimodal vision,
 
 /* -------------------------- M1: Monorepo & Schema v3 ---------------------- */
 
-test('schema v3 normalizes desktop metadata, keystroke bubbles, annotations, and preserves v2 compatibility', () => {
-  assert.equal(SESSION_SCHEMA_VERSION, 3);
+test('schema v4 normalizes desktop metadata, keystroke bubbles, annotations, and preserves v2 compatibility', () => {
+  assert.equal(SESSION_SCHEMA_VERSION, 4);
   assert.deepEqual(ANNOTATION_TYPES, ['rect', 'arrow', 'badge', 'highlight', 'text']);
   assert.deepEqual(CAPTURE_MODES, ['window', 'region', 'display']);
   assert.deepEqual(OCR_STATUSES, ['pending', 'done', 'failed', 'skipped']);
@@ -1506,7 +1506,7 @@ test('schema v3 normalizes desktop metadata, keystroke bubbles, annotations, and
     title: 'Legacy v2 demo',
     steps: [{ id: 's1', kind: 'click', x: 100, y: 200, viewport: { width: 1000, height: 800 }, label: 'Old step' }],
   });
-  assert.equal(v2.schema, 3);
+  assert.equal(v2.schema, 4);
   assert.equal(v2.steps[0].desktop, null);
   assert.equal(v2.steps[0].keystroke, null);
   assert.deepEqual(v2.steps[0].annotations, []);
@@ -2332,7 +2332,7 @@ test('audio voiceover extends hold, synthesizes PCM SFX, and muxes valid dual-tr
 });
 
 test('multi-aspect ratio presets adapt viewport, boost portrait zoom, and preserve in presets & HTML', () => {
-  assert.deepEqual(ASPECT_RATIOS, ['auto', '16:9', '9:16', '1:1', '4:3']);
+  assert.deepEqual(ASPECT_RATIOS, ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '1.91:1']);
   const vVertical = resolveAspectViewport('9:16', { width: 1280, height: 800 }, 1600);
   assert.equal(vVertical.width, 900);
   assert.equal(vVertical.height, 1600);

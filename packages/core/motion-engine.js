@@ -8,7 +8,7 @@
  * exact same numbers drive a 480 px embed card and a 1920 px full-bleed player.
  */
 
-import { clamp, round } from './model.js';
+import { captureSceneToStep, clamp, getVisualScenes, normalizeCameraBlock, normalizeCameraPolicy, round } from './model.js';
 import { containFrame, fitStepToFrame } from './frame-fit.js';
 import { normalizeDirector, resolveMotionPacing } from './director.js';
 
@@ -269,7 +269,9 @@ export function buildTimeline(session, options = {}) {
     holdMs: pacing.holdMs,
     ...(options.motion || {}),
   };
-  const steps = Array.isArray(session?.steps) ? session.steps : [];
+  const visual = getVisualScenes(session);
+  const steps = visual.map((scene) => scene.type === 'capture-step' ? captureSceneToStep(scene)
+    : { ...scene, kind: 'result', zoomEnabled: false, nx: 0.5, ny: 0.5, viewport: session?.viewport });
   const easingCurve = EASINGS[motion.easing] || EASINGS.smooth;
 
   let clock = 0;
@@ -304,13 +306,13 @@ export function buildTimeline(session, options = {}) {
     const baseDuration = hasExplicitPacing
       ? (step.durationMs && step.durationMs !== 900 ? Math.round(step.durationMs / pacing.speed) : motion.durationMs)
       : (step.durationMs ?? motion.durationMs);
-    const durationMs = clamp(baseDuration, 260, 6000);
+    const durationMs = step.type && step.type !== 'capture-step' ? step.durationMs : clamp(baseDuration, 260, 6000);
     const defaultHold = index === steps.length - 1 ? (options.finalHoldMs ?? Math.max(motion.holdMs, 1800)) : motion.holdMs;
     const baseHold = hasExplicitPacing && step.holdMs
       ? Math.round(step.holdMs / pacing.speed)
       : (step.holdMs ?? defaultHold);
     const audioNeedHold = step.audio?.durationMs > 0 ? Math.max(0, step.audio.durationMs + 250 - durationMs) : 0;
-    const holdMs = clamp(Math.max(baseHold, audioNeedHold), 450, 12000);
+    const holdMs = step.type && step.type !== 'capture-step' ? 0 : clamp(Math.max(baseHold, audioNeedHold), 450, 12000);
 
     const trail = previousScene ? buildTrail(previousScene.point, point, motion.cursorSamples) : [];
     const startMs = clock;
@@ -320,6 +322,13 @@ export function buildTimeline(session, options = {}) {
     const built = {
       index,
       id: step.id,
+      type: step.type || 'capture-step',
+      entry: step.entry || null,
+      props: step.props || {},
+      skillId: step.skillId || null,
+      src: step.src || null,
+      trimStartMs: step.trimStartMs || 0,
+      playbackRate: step.playbackRate || 1,
       kind: step.kind || 'click',
       cursorKind: cursorKindForStep(step.kind || 'click'),
       gestures: cursorGesturesForStep(step.kind || 'click'),
@@ -350,6 +359,9 @@ export function buildTimeline(session, options = {}) {
       desktop: step.desktop ? { ...step.desktop } : null,
       audio: step.audio ? { ...step.audio } : null,
       frameId: step.frameId || null,
+      afterFrameId: step.afterFrameId || null,
+      frame: step.frame || null,
+      input: step.input || null,
       piiTypes: step.piiTypes || [],
     };
     previousScene = built;
@@ -363,6 +375,7 @@ export function buildTimeline(session, options = {}) {
     siteUrl: session?.siteUrl || '',
     director,
     pacing,
+    cameraTrack: planCameraTrack(scenes, director.cameraPolicy, session?.tracks?.camera || []),
     scenes,
     totalMs: clock,
     stepCount: scenes.length,
@@ -383,6 +396,125 @@ export function lerpCamera(from, to, progress, curve = EASINGS.smooth) {
     fx: lerp(from.fx, to.fx),
     fy: lerp(from.fy, to.fy),
   };
+}
+
+/** The inset visible source rectangle, rather than distance alone, decides locks. */
+export function cameraSafeBox(camera, fraction = 0.70) {
+  const scale = Math.max(1, camera.scale);
+  const inset = (1 - fraction) / (2 * scale);
+  return {
+    x: -camera.tx / scale + inset, y: -camera.ty / scale + inset,
+    w: fraction / scale, h: fraction / scale,
+  };
+}
+
+function sceneCamera(scene, policy) {
+  return scene.camera || computeCamera(scene.target?.nx ?? scene.nx ?? 0.5, scene.target?.ny ?? scene.ny ?? 0.5,
+    scene.zoomEnabled === false || ['result', 'overview'].includes(scene.kind) ? 1 : scene.scale ?? policy.defaultScale);
+}
+
+function cameraPoint(scene) {
+  return scene.point || { x: scene.target?.nx ?? scene.nx ?? 0.5, y: scene.target?.ny ?? scene.ny ?? 0.5 };
+}
+
+function insideSafeBox(scene, camera, fraction) {
+  const box = cameraSafeBox(camera, fraction);
+  const point = cameraPoint(scene);
+  const rect = scene.nRect || scene.target?.nRect;
+  const fits = (x, y, w = 0, h = 0) => x >= box.x && y >= box.y && x + w <= box.x + box.w && y + h <= box.y + box.h;
+  return fits(point.x, point.y) && (!rect || fits(rect.x, rect.y, rect.w, rect.h));
+}
+
+/**
+ * Plans connected Z1 blocks. Repeated actions in one safe zone never zoom out;
+ * panning preserves scale and page/type changes introduce a deliberate overview.
+ * Pure time keyframes make forward playback, scrubbing and export identical.
+ */
+export function planCameraTrack(visualScenes, rawPolicy = {}, manualCameraBlocks = []) {
+  const policy = normalizeCameraPolicy(rawPolicy);
+  const overview = computeCamera(0.5, 0.5, 1);
+  const blocks = [];
+  let current = overview;
+  let previous = null;
+  let focusedMoves = 0;
+  let clock = 0;
+  const frame = (timeMs, camera, easing = 'smooth') => ({ timeMs, fx: camera.fx, fy: camera.fy, scale: camera.scale, easing });
+  for (const scene of visualScenes || []) {
+    const startMs = Number.isFinite(scene.startMs) ? scene.startMs : clock;
+    const actionMs = Math.max(1, Number(scene.durationMs) || 900);
+    const endMs = scene.endMs ?? startMs + actionMs + (scene.holdMs ?? 1400);
+    clock = endMs;
+    const target = sceneCamera(scene, policy);
+    const point = cameraPoint(scene);
+    const prevPoint = previous ? cameraPoint(previous) : point;
+    const page = scene.pageUrl || scene.target?.pageUrl || scene.desktop?.windowTitle || '';
+    const prevPage = previous?.pageUrl || previous?.target?.pageUrl || previous?.desktop?.windowTitle || '';
+    const typeChange = previous && (scene.type || 'capture-step') !== (previous.type || 'capture-step');
+    const pageChange = previous && policy.pullOutOnPageChange && page !== prevPage;
+    const isOverview = ['result', 'overview'].includes(scene.kind) || scene.zoomEnabled === false || (scene.type && scene.type !== 'capture-step');
+    const reset = policy.mode === 'classic' || typeChange || pageChange || isOverview
+      || (focusedMoves >= policy.maxConsecutiveZoomSteps && !insideSafeBox(scene, current, policy.safeZoneFraction));
+    if (reset && blocks.length) {
+      const block = blocks[blocks.length - 1];
+      const pullMs = Math.min(360, (block.endMs - block.startMs) * 0.25);
+      block.keyframes.push(frame(block.endMs - pullMs, current), frame(block.endMs, overview, 'glide'));
+      block.pullOutAfterMs = pullMs;
+      current = overview;
+      focusedMoves = 0;
+    }
+
+    let action = 'focus';
+    let targetCamera = target;
+    let keys;
+    if (isOverview || target.scale <= 1.04) {
+      action = 'overview'; targetCamera = overview;
+      keys = [frame(startMs, current), frame(Math.min(endMs, startMs + actionMs * 0.85), overview, 'glide')];
+    } else if (policy.mode !== 'classic' && current.scale > 1.04 && !reset && policy.mode === 'calm' && insideSafeBox(scene, current, policy.safeZoneFraction)) {
+      action = 'lock'; targetCamera = current;
+      keys = [frame(startMs, current)];
+    } else if (policy.mode !== 'classic' && current.scale > 1.04 && !reset && Math.hypot(point.x - prevPoint.x, point.y - prevPoint.y) <= policy.panMaxDiagonal) {
+      action = 'pan';
+      targetCamera = computeCamera(target.fx, target.fy, current.scale);
+      keys = [frame(startMs, current), frame(Math.min(endMs, startMs + actionMs * 0.85), targetCamera, 'glide')];
+      focusedMoves++;
+    } else if (current.scale > 1.04 && !reset) {
+      action = 'arc';
+      const middle = computeCamera((current.fx + target.fx) / 2, (current.fy + target.fy) / 2, Math.max(1, current.scale * 0.72));
+      keys = [frame(startMs, current), frame(startMs + actionMs * 0.4, middle, 'glide'), frame(startMs + actionMs * 0.85, target, 'glide')];
+      focusedMoves++;
+    } else {
+      keys = [frame(startMs, overview), frame(startMs + actionMs * 0.5, overview), frame(Math.min(endMs, startMs + actionMs * 0.82), target)];
+      focusedMoves = 1;
+    }
+    const last = blocks[blocks.length - 1];
+    if (last && ['lock', 'pan'].includes(action) && !reset) {
+      last.endMs = endMs;
+      last.keyframes.push(...keys);
+      last.sceneIds.push(scene.id);
+    } else blocks.push({ id: `cam_${scene.id}`, source: 'auto', startMs, endMs, keyframes: keys, pullOutAfterMs: 0, sceneIds: [scene.id], action });
+    current = targetCamera;
+    previous = scene;
+  }
+  const manual = (manualCameraBlocks || []).filter((block) => block.source === 'manual').map(normalizeCameraBlock);
+  return [...blocks.map((block) => ({ ...block, keyframes: block.keyframes.sort((a, b) => a.timeMs - b.timeMs) })), ...manual];
+}
+
+export function sampleCameraTrack(track, timeMs) {
+  const covers = (block) => timeMs >= block.startMs && timeMs < block.endMs;
+  const block = (track || []).find((item) => item.source === 'manual' && covers(item))
+    || (track || []).find(covers) || (track || []).filter((item) => item.source !== 'manual').at(-1);
+  if (!block?.keyframes?.length) return null;
+  const keys = block.keyframes;
+  let from = keys[0];
+  for (let i = 1; i < keys.length; i++) {
+    const to = keys[i];
+    if (timeMs < to.timeMs) {
+      return lerpCamera(computeCamera(from.fx, from.fy, from.scale), computeCamera(to.fx, to.fy, to.scale),
+        clamp((timeMs - from.timeMs) / Math.max(1, to.timeMs - from.timeMs), 0, 1), EASINGS[to.easing] || EASINGS.smooth);
+    }
+    from = to;
+  }
+  return computeCamera(from.fx, from.fy, from.scale);
 }
 
 /** Returns the scene index that owns a given absolute playhead time. */
@@ -492,13 +624,13 @@ export function sampleTimelineState(timeline, timeMs) {
     }
   }
 
-  const camera = zoomFactor > 0.0005
+  const camera = sampleCameraTrack(timeline.cameraTrack, timeMs) || (zoomFactor > 0.0005
     ? computeCamera(
         0.5 + (toCam.fx - 0.5) * zoomFactor,
         0.5 + (toCam.fy - 0.5) * zoomFactor,
         1 + (toCam.scale - 1) * zoomFactor,
       )
-    : overviewCam;
+    : overviewCam);
 
   let cursorPoint = scene.point;
   let cursorScale = 1;

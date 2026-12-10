@@ -11,7 +11,7 @@
  *   - Node.js tests: an in-memory adapter with the same async API.
  */
 
-import { createId, createSession, MAX_STEPS } from './model.js';
+import { createId, createSession, MAX_STEPS, SESSION_SCHEMA_VERSION } from './model.js';
 import { matchesProjectBase } from './project-versions.js';
 
 export const DB_NAME = 'clickdemo_db';
@@ -579,6 +579,7 @@ export function bytesToDataUrl(bytes, mime = 'image/webp') {
 /** Guards against importing a session document with more steps than we support. */
 export function sanitizeImportedSession(raw) {
   const source = raw?.session && typeof raw.session === 'object' ? raw.session : raw;
+  if (Number(source?.schemaVersion || source?.schema) > SESSION_SCHEMA_VERSION) throw new Error('Unsupported project schema version');
   const session = createSession(source);
   session.steps = session.steps.slice(0, MAX_STEPS);
   return session;
@@ -595,7 +596,7 @@ export function parseImportedBundle(raw) {
   if (raw.format === 'clickdemo-bundle' && raw.version !== 1) {
     throw new Error('Unsupported project bundle version');
   }
-  if (!Array.isArray((raw.session || raw).steps)) throw new Error('Missing project steps');
+  if (!Array.isArray((raw.session || raw).steps) && !Array.isArray((raw.session || raw).tracks?.visual)) throw new Error('Missing project steps');
   const base = sanitizeImportedSession(raw);
   const versioned = isVersionedBundle(raw, base);
   if (raw.format === 'clickdemo-bundle' && raw.projectHistory !== undefined

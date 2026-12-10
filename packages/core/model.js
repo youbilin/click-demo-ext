@@ -10,7 +10,16 @@
  * High-DPI screens and window resizes can never shift a hotspot.
  */
 
-export const SESSION_SCHEMA_VERSION = 3;
+import { detectPiiMatches } from './pii-redactor.js';
+
+export const SESSION_SCHEMA_VERSION = 4;
+export const VISUAL_SCENE_TYPES = ['capture-step', 'code-scene', 'video-clip'];
+export const CAMERA_MODES = ['calm', 'dynamic-pan', 'classic'];
+export const SCENE_THEMES = ['obsidian-glass', 'apple-ceramic', 'editorial-paper', 'cyber-terminal'];
+export const DEFAULT_CAMERA_POLICY = Object.freeze({
+  mode: 'calm', safeZoneFraction: 0.70, panMaxDiagonal: 0.35,
+  maxConsecutiveZoomSteps: 4, pullOutOnPageChange: true, defaultScale: 1.65,
+});
 
 /** Hard cap that keeps exported single-file HTML inside a sane size budget. */
 export const MAX_STEPS = 40;
@@ -281,6 +290,11 @@ export function createStep(input = {}) {
     durationMs: clamp(input.durationMs ?? 900, 200, 6000),
     holdMs: Number.isFinite(Number(input.holdMs)) && Number(input.holdMs) > 0 ? clamp(input.holdMs, 400, 12000) : null,
     frameId: input.frameId || null,
+    afterFrameId: input.afterFrameId || null,
+    frame: input.frame && typeof input.frame === 'object' ? {
+      before: safeAssetSource(input.frame.before), after: safeAssetSource(input.frame.after),
+    } : null,
+    input: normalizeInputPayload(input.input),
     captureStatus: ['ready', 'missing', 'disabled'].includes(input.captureStatus) ? input.captureStatus : (input.frameId ? 'ready' : null),
     captureError: typeof input.captureError === 'string' ? input.captureError.slice(0, 240) : '',
     piiTypes: Array.isArray(input.piiTypes) ? input.piiTypes.slice(0, 8) : [],
@@ -309,11 +323,16 @@ function normalizeRectInput(rect) {
  */
 export function createSession(input = {}) {
   const now = Date.now();
-  const id = input.id || createId('session');
-  const steps = (Array.isArray(input.steps) ? input.steps : []).slice(0, MAX_STEPS).map(createStep);
-  return {
+  const id = input.id || projectKey(input.projectId) || createId('session');
+  const rawSteps = Array.isArray(input.steps) ? input.steps
+    : (input.tracks?.visual || []).filter((scene) => scene?.type === 'capture-step').map(captureSceneToStep);
+  const steps = rawSteps.slice(0, MAX_STEPS).map(createStep);
+  const session = {
     id,
     schema: SESSION_SCHEMA_VERSION,
+    schemaVersion: SESSION_SCHEMA_VERSION,
+    revision: Math.max(0, Math.trunc(Number(input.revision) || 0)),
+    updatedBy: typeof input.updatedBy === 'string' ? input.updatedBy.slice(0, 120) : 'local',
     title: typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 120) : 'Untitled Demo',
     description: typeof input.description === 'string' ? input.description.slice(0, 500) : '',
     siteUrl: typeof input.siteUrl === 'string' ? input.siteUrl.slice(0, 500) : '',
@@ -328,14 +347,211 @@ export function createSession(input = {}) {
     historyOf: projectKey(input.historyOf),
     archivedAt: Number.isFinite(Number(input.archivedAt)) && Number(input.archivedAt) > 0 ? Math.trunc(Number(input.archivedAt)) : null,
     recordingState: ['recording', 'paused', 'complete', 'interrupted'].includes(input.recordingState) ? input.recordingState : null,
-    createdAt: Number(input.createdAt) || now,
-    updatedAt: Number(input.updatedAt) || now,
+    createdAt: timestampMs(input.createdAt) || now,
+    updatedAt: timestampMs(input.updatedAt) || now,
     viewport: {
       width: Math.max(1, Math.round(Number(input.viewport?.width) || steps[0]?.viewport?.width || 1280)),
       height: Math.max(1, Math.round(Number(input.viewport?.height) || steps[0]?.viewport?.height || 800)),
     },
     steps,
   };
+  session.canvas = normalizeCanvas(input.canvas, session.viewport);
+  session.script = normalizeScript(input.script);
+  session.tracks = normalizeTracks(steps, input.tracks);
+  session.coverRef = safeAssetSource(input.coverRef);
+  session.compat = { v3StepsAvailable: true };
+  return session;
+}
+
+function timestampMs(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : Date.parse(value) || 0;
+}
+
+/** Asset references are portable; paths outside the workspace are never accepted. */
+export function safeAssetSource(value) {
+  if (typeof value !== 'string' || !value) return null;
+  if (/^data:(?:image\/(?:png|jpeg|webp)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+);base64,/i.test(value)) return value;
+  const path = value.replaceAll('\\', '/');
+  if (path.startsWith('/') || /[:\x00-\x1f]/.test(path) || path.split('/').some((part) => part === '..' || part === '.')) return null;
+  return path.slice(0, 500);
+}
+
+export function normalizeCameraPolicy(raw = {}) {
+  const src = raw || {};
+  return {
+    mode: CAMERA_MODES.includes(src.mode) ? src.mode : DEFAULT_CAMERA_POLICY.mode,
+    safeZoneFraction: clamp(src.safeZoneFraction ?? 0.70, 0.3, 0.95),
+    panMaxDiagonal: clamp(src.panMaxDiagonal ?? 0.35, 0.05, 1),
+    maxConsecutiveZoomSteps: Math.round(clamp(src.maxConsecutiveZoomSteps ?? 4, 1, 40)),
+    pullOutOnPageChange: src.pullOutOnPageChange !== false,
+    defaultScale: clamp(src.defaultScale ?? 1.65, 1, 2.6),
+  };
+}
+
+/** Sensitive text is removed before it can enter storage, including imported input. */
+export function normalizeInputPayload(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const text = typeof raw.typedText === 'string' ? raw.typedText.slice(0, 16000) : '';
+  const initialText = String(raw.initialText || '').slice(0, 16000);
+  const masked = raw.masked === true || detectPiiMatches(text).length > 0 || detectPiiMatches(initialText).length > 0;
+  const style = raw.computedStyle || {};
+  const color = (value, fallback) => typeof value === 'string' && /^(?:#[\da-f]{3,8}|rgba?\([\d.,%\s]+\)|transparent)$/i.test(value) ? value : fallback;
+  return {
+    renderMode: raw.renderMode === 'micro-clip' && safeAssetSource(raw.microClip?.src) ? 'micro-clip' : 'style-typewriter',
+    typedText: masked ? '•'.repeat(Math.min(16, Math.max(0, Number(raw.charCount) || [...text].length))) : text,
+    initialText: masked ? '' : initialText,
+    masked,
+    charCount: Math.min(16000, Math.max(0, Number(raw.charCount) || [...text].length)),
+    charDelayMs: clamp(raw.charDelayMs ?? 62, 12, 400),
+    jitterRatio: clamp(raw.jitterRatio ?? 0.25, 0, 0.75),
+    caretColor: color(raw.caretColor, '#0f172a'),
+    timestamps: (Array.isArray(raw.timestamps) ? raw.timestamps : []).slice(0, 16000).map((ms) => Math.max(0, Number(ms) || 0)),
+    computedStyle: {
+      fontFamily: typeof style.fontFamily === 'string' ? style.fontFamily.slice(0, 240) : 'system-ui, sans-serif',
+      fontSizePx: clamp(style.fontSizePx ?? 15, 6, 120),
+      fontWeight: Math.round(clamp(style.fontWeight ?? 400, 100, 900)),
+      color: color(style.color, '#0f172a'), backgroundColor: color(style.backgroundColor, '#ffffff'),
+      paddingPx: [0, 1, 2, 3].map((i) => clamp(style.paddingPx?.[i] ?? 8, 0, 160)),
+      textAlign: ['left', 'right', 'center'].includes(style.textAlign) ? style.textAlign : 'left',
+      lineHeightPx: clamp(style.lineHeightPx ?? 22, 6, 180),
+    },
+    microClip: safeAssetSource(raw.microClip?.src) ? {
+      src: safeAssetSource(raw.microClip.src), nRect: raw.microClip.nRect ? normalizeRegion(raw.microClip.nRect) : null,
+      fps: clamp(raw.microClip.fps ?? 15, 1, 60), durationMs: clamp(raw.microClip.durationMs ?? 0, 0, 300000),
+    } : null,
+    ...(Array.isArray(raw.microFrames) ? { microFrames: raw.microFrames.slice(0, 900).map((frame) => ({
+      timeMs: Math.max(0, Number(frame.timeMs) || 0), src: safeAssetSource(frame.src),
+    })).filter((frame) => frame.src) } : {}),
+  };
+}
+
+export function normalizeCanvas(raw = {}, viewport = {}) {
+  const src = raw || {};
+  return {
+    aspectRatio: ['auto', '16:9', '9:16', '3:4', '1:1', '4:3', '1.91:1'].includes(src.aspectRatio) ? src.aspectRatio : 'auto',
+    width: Math.round(clamp(src.width ?? viewport.width ?? 1920, 2, 7680)),
+    height: Math.round(clamp(src.height ?? viewport.height ?? 1080, 2, 7680)),
+    fps: [24, 25, 30, 50, 60].includes(Number(src.fps)) ? Number(src.fps) : 60,
+    theme: SCENE_THEMES.includes(src.theme) ? src.theme : 'obsidian-glass',
+  };
+}
+
+export function normalizeScript(raw = {}) {
+  const src = raw || {};
+  const tele = src.teleprompter || {};
+  return {
+    pacingMode: src.pacingMode === 'manual' ? 'manual' : 'audio-driven',
+    gapBetweenBlocksMs: clamp(src.gapBetweenBlocksMs ?? 220, 0, 5000),
+    teleprompter: {
+      enabled: tele.enabled === true, dubbingMode: tele.dubbingMode === 'continuous' ? 'continuous' : 'scene-by-scene',
+      fontSizePx: clamp(tele.fontSizePx ?? 28, 16, 72), scrollWpm: clamp(tele.scrollWpm ?? 180, 40, 450),
+      mirrorText: tele.mirrorText === true, countdownSec: Math.round(clamp(tele.countdownSec ?? 3, 0, 10)),
+    },
+    blocks: (Array.isArray(src.blocks) ? src.blocks : []).slice(0, 400).map((block) => ({
+      ...structuredClone(block), id: projectKey(block.id) || createId('blk'), sceneId: projectKey(block.sceneId),
+      text: String(block.text || '').slice(0, 16000), cueNote: String(block.cueNote || '').slice(0, 600),
+      dubbingStatus: ['pending', 'recorded', 'retaken'].includes(block.dubbingStatus) ? block.dubbingStatus : 'pending',
+      takes: (block.takes || []).map((take) => ({ ...take, audioSrc: safeAssetSource(take.audioSrc), webcamSrc: safeAssetSource(take.webcamSrc) })),
+    })),
+  };
+}
+
+export function captureSceneToStep(scene) {
+  const target = scene.target || {};
+  return {
+    ...scene, ...target, id: scene.id,
+    nx: target.nx ?? scene.nx, ny: target.ny ?? scene.ny, nRect: target.nRect ?? scene.nRect,
+    label: scene.label ?? target.label, pageUrl: target.pageUrl ?? scene.pageUrl,
+    viewport: scene.frame?.viewport ?? scene.viewport, devicePixelRatio: scene.frame?.devicePixelRatio ?? scene.devicePixelRatio,
+    calloutTitle: scene.callout?.title ?? scene.calloutTitle, calloutBody: scene.callout?.body ?? scene.calloutBody,
+  };
+}
+
+export function stepToCaptureScene(step, previous = {}) {
+  return {
+    ...structuredClone(previous), ...structuredClone(step), type: 'capture-step',
+    frame: {
+      before: safeAssetSource(step.frame?.before ?? previous.frame?.before),
+      after: safeAssetSource(step.frame?.after ?? previous.frame?.after),
+      viewport: { ...step.viewport }, devicePixelRatio: step.devicePixelRatio,
+    },
+    target: { nx: step.nx, ny: step.ny, nRect: step.nRect, selector: step.selector, label: step.label, pageUrl: step.pageUrl },
+    callout: { title: step.calloutTitle, body: step.calloutBody },
+  };
+}
+
+export function normalizeCameraBlock(raw = {}) {
+  const startMs = Math.max(0, Number(raw.startMs) || 0);
+  const endMs = Math.max(startMs + 1, Number(raw.endMs) || startMs + 1000);
+  return {
+    id: projectKey(raw.id) || createId('cam'), source: raw.source === 'manual' ? 'manual' : 'auto',
+    startMs, endMs, pullOutAfterMs: clamp(raw.pullOutAfterMs ?? 0, 0, 2000),
+    keyframes: (raw.keyframes || []).map((frame) => ({
+      timeMs: clamp(frame.timeMs ?? startMs, startMs, endMs), fx: clamp(frame.fx ?? frame.nx ?? 0.5, 0, 1),
+      fy: clamp(frame.fy ?? frame.ny ?? 0.5, 0, 1), scale: clamp(frame.scale ?? 1.65, 1, 2.6),
+      easing: ['smooth', 'spring', 'glide', 'snap', 'linear'].includes(frame.easing) ? frame.easing : 'smooth',
+    })).sort((a, b) => a.timeMs - b.timeMs),
+  };
+}
+
+/** Legacy step edits update their capture slots while retaining all other tracks. */
+export function normalizeTracks(steps, raw = {}) {
+  const src = raw || {};
+  const original = Array.isArray(src.visual) ? src.visual : [];
+  const byId = new Map(original.filter((scene) => scene?.type === 'capture-step').map((scene) => [scene.id, scene]));
+  const visual = [];
+  let stepIndex = 0;
+  for (const scene of original) {
+    if (scene?.type === 'capture-step') {
+      const step = steps[stepIndex++];
+      if (step) visual.push(stepToCaptureScene(step, byId.get(step.id)));
+    } else if (VISUAL_SCENE_TYPES.includes(scene?.type)) {
+      visual.push({ ...structuredClone(scene), id: projectKey(scene.id) || createId('scn'),
+        ...(scene.type === 'code-scene' ? { entry: safeAssetSource(scene.entry) } : { src: safeAssetSource(scene.src) }),
+        durationMs: clamp(scene.durationMs ?? 4000, 1, 3600000), holdMs: 0 });
+    }
+  }
+  while (stepIndex < steps.length) {
+    const step = steps[stepIndex++];
+    visual.push(stepToCaptureScene(step, byId.get(step.id)));
+  }
+  let clock = 0;
+  for (const scene of visual) {
+    scene.startMs = clock;
+    clock += scene.durationMs + (scene.type === 'capture-step' ? scene.holdMs ?? 1400 : 0);
+  }
+  const voiceovers = structuredClone(src.audio?.voiceovers || []);
+  for (const scene of visual) {
+    if (scene.audio && !voiceovers.some((clip) => clip.sceneId === scene.id)) voiceovers.push({
+      id: `vo_${scene.id}`, origin: 'recorded', sceneId: scene.id, src: scene.audio.dataUrl,
+      startMs: scene.startMs, durationMs: scene.audio.durationMs, volume: 1,
+    });
+  }
+  return {
+    visual,
+    camera: (src.camera || []).map(normalizeCameraBlock),
+    webcam: structuredClone(src.webcam || []), captions: structuredClone(src.captions || []),
+    audio: { voiceovers, bgm: structuredClone(src.audio?.bgm || []), sfx: structuredClone(src.audio?.sfx || []) },
+  };
+}
+
+export function getVisualScenes(session) {
+  const steps = Array.isArray(session?.steps) ? session.steps.map(createStep)
+    : (session?.tracks?.visual || []).filter((scene) => scene.type === 'capture-step').map((scene) => createStep(captureSceneToStep(scene)));
+  return normalizeTracks(steps, session?.tracks).visual;
+}
+
+/** Creates a script-first project; the legacy steps projection stays available. */
+export function createProject(input = {}) {
+  return createSession({ ...input, steps: undefined, canvas: {
+    aspectRatio: '16:9', width: 1920, height: 1080, fps: 60, ...input.canvas,
+  } });
+}
+
+export function migrateSessionV3ToV4(sessionV3) {
+  const source = sessionV3?.session || sessionV3 || {};
+  return { ...structuredClone(source), ...createSession(source) };
 }
 
 export function normalizeRetakeTarget(input) {
@@ -349,20 +565,20 @@ export function normalizeRetakeTarget(input) {
 export function addStep(session, stepInput) {
   const next = createSession(session);
   if (next.steps.length >= MAX_STEPS) {
-    return { session: next, added: false, reason: 'step_limit_reached' };
+    return { session: createSession(next), added: false, reason: 'step_limit_reached' };
   }
   next.steps.push(createStep(stepInput));
   next.updatedAt = Date.now();
-  return { session: next, added: true };
+  return { session: createSession(next), added: true };
 }
 
 export function updateStep(session, stepId, patch = {}) {
   const next = createSession(session);
   const index = next.steps.findIndex((s) => s.id === stepId);
-  if (index === -1) return { session: next, updated: false };
+  if (index === -1) return { session: createSession(next), updated: false };
   next.steps[index] = createStep({ ...next.steps[index], ...patch, id: stepId });
   next.updatedAt = Date.now();
-  return { session: next, updated: true };
+  return { session: createSession(next), updated: true };
 }
 
 export function removeStep(session, stepId) {
@@ -370,7 +586,7 @@ export function removeStep(session, stepId) {
   const before = next.steps.length;
   next.steps = next.steps.filter((s) => s.id !== stepId);
   next.updatedAt = Date.now();
-  return { session: next, removed: before !== next.steps.length };
+  return { session: createSession(next), removed: before !== next.steps.length };
 }
 
 export function moveStep(session, stepId, direction) {
@@ -378,12 +594,12 @@ export function moveStep(session, stepId, direction) {
   const index = next.steps.findIndex((s) => s.id === stepId);
   const target = index + (direction === 'up' ? -1 : 1);
   if (index === -1 || target < 0 || target >= next.steps.length) {
-    return { session: next, moved: false };
+    return { session: createSession(next), moved: false };
   }
   const [item] = next.steps.splice(index, 1);
   next.steps.splice(target, 0, item);
   next.updatedAt = Date.now();
-  return { session: next, moved: true };
+  return { session: createSession(next), moved: true };
 }
 
 export function moveStepTo(session, fromIndex, toIndex) {
@@ -391,21 +607,21 @@ export function moveStepTo(session, fromIndex, toIndex) {
   const from = Math.trunc(Number(fromIndex));
   const to = Math.trunc(Number(toIndex));
   if (from < 0 || from >= next.steps.length || to < 0 || to >= next.steps.length || from === to) {
-    return { session: next, moved: false };
+    return { session: createSession(next), moved: false };
   }
   const [item] = next.steps.splice(from, 1);
   next.steps.splice(to, 0, item);
   next.updatedAt = Date.now();
-  return { session: next, moved: true };
+  return { session: createSession(next), moved: true };
 }
 
 export function duplicateStep(session, stepId) {
   const next = createSession(session);
   if (next.steps.length >= MAX_STEPS) {
-    return { session: next, duplicated: false, reason: 'step_limit_reached', step: null };
+    return { session: createSession(next), duplicated: false, reason: 'step_limit_reached', step: null };
   }
   const index = next.steps.findIndex((s) => s.id === stepId);
-  if (index === -1) return { session: next, duplicated: false, step: null };
+  if (index === -1) return { session: createSession(next), duplicated: false, step: null };
   const source = next.steps[index];
   const copy = createStep({
     ...source,
@@ -421,7 +637,7 @@ export function duplicateStep(session, stepId) {
   });
   next.steps.splice(index + 1, 0, copy);
   next.updatedAt = Date.now();
-  return { session: next, duplicated: true, step: copy };
+  return { session: createSession(next), duplicated: true, step: copy };
 }
 
 /**
@@ -432,7 +648,7 @@ export function duplicateStep(session, stepId) {
 export function insertKeyframeStep(session, afterStepId, overrides = {}) {
   const next = createSession(session);
   if (next.steps.length >= MAX_STEPS) {
-    return { session: next, inserted: false, reason: 'step_limit_reached', step: null };
+    return { session: createSession(next), inserted: false, reason: 'step_limit_reached', step: null };
   }
   const idx = afterStepId ? next.steps.findIndex((s) => s.id === afterStepId) : -1;
   const anchorIdx = idx >= 0 ? idx : next.steps.length - 1;
@@ -465,38 +681,38 @@ export function insertKeyframeStep(session, afterStepId, overrides = {}) {
   const insertAt = anchorIdx >= 0 ? anchorIdx + 1 : next.steps.length;
   next.steps.splice(insertAt, 0, created);
   next.updatedAt = Date.now();
-  return { session: next, inserted: true, step: created };
+  return { session: createSession(next), inserted: true, step: created };
 }
 
 export function addRegion(session, stepId, region) {
   const next = createSession(session);
   const step = next.steps.find((s) => s.id === stepId);
-  if (!step) return { session: next, added: false };
+  if (!step) return { session: createSession(next), added: false };
   step.regions.push(normalizeRegion(region));
   next.updatedAt = Date.now();
-  return { session: next, added: true };
+  return { session: createSession(next), added: true };
 }
 
 export function updateRegion(session, stepId, regionIndex, patch = {}) {
   const next = createSession(session);
   const step = next.steps.find((s) => s.id === stepId);
   if (!step || regionIndex < 0 || regionIndex >= step.regions.length) {
-    return { session: next, updated: false };
+    return { session: createSession(next), updated: false };
   }
   step.regions[regionIndex] = normalizeRegion({ ...step.regions[regionIndex], ...patch });
   next.updatedAt = Date.now();
-  return { session: next, updated: true };
+  return { session: createSession(next), updated: true };
 }
 
 export function removeRegion(session, stepId, regionIndex) {
   const next = createSession(session);
   const step = next.steps.find((s) => s.id === stepId);
   if (!step || regionIndex < 0 || regionIndex >= step.regions.length) {
-    return { session: next, removed: false };
+    return { session: createSession(next), removed: false };
   }
   step.regions.splice(regionIndex, 1);
   next.updatedAt = Date.now();
-  return { session: next, removed: true };
+  return { session: createSession(next), removed: true };
 }
 
 function regionIoU(a, b) {
@@ -549,7 +765,7 @@ export function syncRegionsAcrossSteps(session, sourceStepId, options = {}) {
   const next = createSession(session);
   const sourceStep = next.steps.find((s) => s.id === sourceStepId);
   if (!sourceStep || next.steps.length < 2) {
-    return { session: next, stepsUpdated: 0, regionsAdded: 0, updatedStepIds: [] };
+    return { session: createSession(next), stepsUpdated: 0, regionsAdded: 0, updatedStepIds: [] };
   }
 
   let sourceRegions;
@@ -562,7 +778,7 @@ export function syncRegionsAcrossSteps(session, sourceStepId, options = {}) {
   }
 
   if (!sourceRegions.length) {
-    return { session: next, stepsUpdated: 0, regionsAdded: 0, updatedStepIds: [] };
+    return { session: createSession(next), stepsUpdated: 0, regionsAdded: 0, updatedStepIds: [] };
   }
 
   const scope = options.scope === 'matching-page' ? 'matching-page' : 'all';
@@ -593,7 +809,7 @@ export function syncRegionsAcrossSteps(session, sourceStepId, options = {}) {
   }
 
   if (regionsAdded > 0) next.updatedAt = Date.now();
-  return { session: next, stepsUpdated: updatedStepIds.length, regionsAdded, updatedStepIds };
+  return { session: createSession(next), stepsUpdated: updatedStepIds.length, regionsAdded, updatedStepIds };
 }
 
 export function countRegions(session) {
@@ -604,11 +820,11 @@ export function countRegions(session) {
 export function addAnnotation(session, stepId, annotation) {
   const next = createSession(session);
   const step = next.steps.find((s) => s.id === stepId);
-  if (!step) return { session: next, added: false, annotation: null };
+  if (!step) return { session: createSession(next), added: false, annotation: null };
   const normalized = normalizeAnnotation(annotation);
   step.annotations.push(normalized);
   next.updatedAt = Date.now();
-  return { session: next, added: true, annotation: normalized };
+  return { session: createSession(next), added: true, annotation: normalized };
 }
 
 /** Updates an existing annotation by id on the target step. */
@@ -616,21 +832,21 @@ export function updateAnnotation(session, stepId, annotationId, patch = {}) {
   const next = createSession(session);
   const step = next.steps.find((s) => s.id === stepId);
   const index = step ? step.annotations.findIndex((a) => a.id === annotationId) : -1;
-  if (!step || index === -1) return { session: next, updated: false };
+  if (!step || index === -1) return { session: createSession(next), updated: false };
   step.annotations[index] = normalizeAnnotation({ ...step.annotations[index], ...patch, id: annotationId });
   next.updatedAt = Date.now();
-  return { session: next, updated: true };
+  return { session: createSession(next), updated: true };
 }
 
 /** Removes an annotation by id from the target step. */
 export function removeAnnotation(session, stepId, annotationId) {
   const next = createSession(session);
   const step = next.steps.find((s) => s.id === stepId);
-  if (!step) return { session: next, removed: false };
+  if (!step) return { session: createSession(next), removed: false };
   const before = step.annotations.length;
   step.annotations = step.annotations.filter((a) => a.id !== annotationId);
   next.updatedAt = Date.now();
-  return { session: next, removed: before !== step.annotations.length };
+  return { session: createSession(next), removed: before !== step.annotations.length };
 }
 
 /**

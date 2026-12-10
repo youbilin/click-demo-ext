@@ -1027,6 +1027,28 @@ export function playerRuntime() {
     return trail[trail.length - 1];
   }
 
+  function cameraAt(timeMs) {
+    var track = data.cameraTrack || [];
+    var covers = function (item) { return timeMs >= item.startMs && timeMs < item.endMs; };
+    var block = track.find(function (item) { return item.source === 'manual' && covers(item); }) || track.find(covers);
+    if (!block || !block.keyframes.length) return null;
+    var keys = block.keyframes;
+    var from = keys[0];
+    for (var i = 1; i < keys.length; i++) {
+      var to = keys[i];
+      if (timeMs < to.timeMs) {
+        var p = ease(clamp((timeMs - from.timeMs) / Math.max(1, to.timeMs - from.timeMs), 0, 1),
+          to.easing === 'glide' ? [0.4, 0, 0.2, 1] : data.easingCurve);
+        var a = computeCam(from.fx, from.fy, from.scale);
+        var b = computeCam(to.fx, to.fy, to.scale);
+        return { scale: a.scale + (b.scale - a.scale) * p, tx: a.tx + (b.tx - a.tx) * p,
+          ty: a.ty + (b.ty - a.ty) * p, fx: a.fx + (b.fx - a.fx) * p, fy: a.fy + (b.fy - a.fy) * p };
+      }
+      from = to;
+    }
+    return computeCam(from.fx, from.fy, from.scale);
+  }
+
   function animateTo(index, instant, prevIndex) {
     cancelAnimationFrame(rafId);
     var scene = scenes[index];
@@ -1036,8 +1058,9 @@ export function playerRuntime() {
     var noCursor = isResult || isPan;
     var prevScene = prevIndex >= 0 && scenes[prevIndex] ? scenes[prevIndex] : null;
     var overview = { scale: 1, tx: 0, ty: 0, fx: 0.5, fy: 0.5 };
-    var from = prevScene ? prevScene.camera : overview;
-    var to = scene.camera;
+    var from = prevScene ? cameraAt(prevScene.startMs + prevScene.durationMs) || prevScene.camera : overview;
+    var to = cameraAt(scene.startMs + scene.durationMs) || scene.camera;
+    var opening = cameraAt(scene.startMs) || overview;
     var willZoom = !isResult && to.scale > 1.04;
     var gestures = scene.gestures || { move: 'arrow', hover: 'hover-hand', click: 'click-hand' };
 
@@ -1059,9 +1082,7 @@ export function playerRuntime() {
     });
 
     var duration = instant || reduceMotion ? 0 : (scene.durationMs || 1100);
-    // If the previous step was zoomed in, smoothly pull back to 1.0x overview first
-    // before switching frames, so every step cleanly starts at 1.0x overview!
-    var pullOutMs = (!instant && !reduceMotion && prevScene && from.scale > 1.04) ? pacingPullOutMs : 0;
+    var pullOutMs = (!instant && !reduceMotion && prevScene && from.scale > 1.04 && opening.scale <= 1.04) ? pacingPullOutMs : 0;
 
     if (noCursor) {
       if (cursor) cursor.classList.remove('is-visible');
@@ -1099,10 +1120,10 @@ export function playerRuntime() {
     var frameSwapped = false;
     var hasPrev = false;
     var glideCurve = [0.4, 0, 0.2, 1];
-    placeTargetHit(scene, overview, 0, false);
+    placeTargetHit(scene, opening, 0, false);
 
     if (!pullOutMs) {
-      hasPrev = prepareFrame(index, overview);
+      hasPrev = prepareFrame(index, opening);
       frameSwapped = true;
     }
     if (!noCursor && cursor) {
@@ -1154,9 +1175,9 @@ export function playerRuntime() {
           else if (t > 0.5) zf = ease((t - 0.5) / 0.32, data.easingCurve);
         }
       }
-      var cam = zf > 0.0005
+      var cam = cameraAt(scene.startMs + actionElapsed) || (zf > 0.0005
         ? computeCam(0.5 + (to.fx - 0.5) * zf, 0.5 + (to.fy - 0.5) * zf, 1 + (to.scale - 1) * zf)
-        : overview;
+        : overview);
       setLayerCam(cam, fadeAlpha, hasPrev);
 
       if (!noCursor) {
@@ -1584,6 +1605,7 @@ export function exportInteractiveHtml(session, options = {}) {
     }
     return {
       index: scene.index,
+      startMs: scene.startMs,
       kind: scene.kind || 'click',
       cursorKind: scene.cursorKind || 'pointer',
       gestures: scene.gestures || { move: 'arrow', hover: 'hover-hand', click: 'click-hand' },
@@ -1613,6 +1635,7 @@ export function exportInteractiveHtml(session, options = {}) {
     easingCurve: timeline.easingCurve,
     director,
     pacing,
+    cameraTrack: timeline.cameraTrack,
     scenes,
     frames,
     audio,

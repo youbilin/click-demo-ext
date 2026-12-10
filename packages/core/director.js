@@ -10,7 +10,7 @@
  * Node.js Agent CLI (`scripts/director.mjs`).
  */
 
-import { clamp, isFrameAwaitingReview, round } from './model.js';
+import { clamp, isFrameAwaitingReview, normalizeCameraPolicy, round } from './model.js';
 import { detectPiiMatches, redactText } from './pii-redactor.js';
 import { redactMetadata } from './privacy-metadata.js';
 
@@ -69,7 +69,7 @@ export const CAPTION_POSITIONS = ['bottom-center', 'top-center', 'bottom-left', 
 export const CAPTION_ANIMATIONS = ['fade-up', 'pop', 'none'];
 export const RIPPLE_STYLES = ['double', 'pulse', 'none'];
 export const SOUND_STYLES = ['crisp', 'soft', 'pop'];
-export const ASPECT_RATIOS = ['auto', '16:9', '9:16', '1:1', '4:3'];
+export const ASPECT_RATIOS = ['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '1.91:1'];
 const SAFE_URL_RE = /^https?:\/\//i;
 const SAFE_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
@@ -302,7 +302,7 @@ export function resolveMotionPacing(director) {
 export function resolveAspectViewport(aspectRatio = 'auto', sourceViewport = null, maxSide = 1920) {
   const srcW = Math.max(2, Math.round(Number(sourceViewport?.width) || 1280));
   const srcH = Math.max(2, Math.round(Number(sourceViewport?.height) || 800));
-  const map = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3 };
+  const map = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '3:4': 3 / 4, '1.91:1': 1.91 };
   const id = ASPECT_RATIOS.includes(aspectRatio) ? aspectRatio : 'auto';
   const ratio = id === 'auto' ? srcW / srcH : map[id];
   if (id === 'auto') {
@@ -388,6 +388,21 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
 
   return {
     version: DIRECTOR_SCHEMA_VERSION,
+    cameraPolicy: normalizeCameraPolicy(src.cameraPolicy),
+    captionStyle: {
+      template: ['kinetic-pop', 'apple-glass', 'dual-lang', 'minimal-outline', 'sidebar-script'].includes(src.captionStyle?.template) ? src.captionStyle.template : 'kinetic-pop',
+      autoAvoidTarget: src.captionStyle?.autoAvoidTarget !== false,
+      fontSize: Math.round(clamp(src.captionStyle?.fontSize ?? 42, 16, 120)),
+      accentColor: cleanColor(src.captionStyle?.accentColor, '#38bdf8'),
+      position: CAPTION_POSITIONS.includes(src.captionStyle?.position) ? src.captionStyle.position : 'bottom-center',
+    },
+    sfx: {
+      enabled: src.sfx?.enabled !== false,
+      volume: clamp(src.sfx?.volume ?? 0.45, 0, 1),
+      clickStyle: cleanText(src.sfx?.clickStyle || 'crisp', 48),
+      typingStyle: cleanText(src.sfx?.typingStyle || 'mechanical-soft', 48),
+      transitionStyle: cleanText(src.sfx?.transitionStyle || 'subtle-whoosh', 48),
+    },
     aspectRatio: ASPECT_RATIOS.includes(src.aspectRatio) ? src.aspectRatio : DEFAULT_DIRECTOR.aspectRatio,
     backdrop: {
       preset,
@@ -668,6 +683,9 @@ export function applyDirectorPatch(session, patchOrText) {
   if (patch.director && typeof patch.director === 'object') {
     const d = patch.director;
     const merged = {
+      cameraPolicy: { ...currentDirector.cameraPolicy, ...(d.cameraPolicy || {}) },
+      captionStyle: { ...currentDirector.captionStyle, ...(d.captionStyle || {}) },
+      sfx: { ...currentDirector.sfx, ...(d.sfx || {}) },
       aspectRatio: ASPECT_RATIOS.includes(d.aspectRatio) ? d.aspectRatio : currentDirector.aspectRatio,
       backdrop: { ...currentDirector.backdrop, ...(d.backdrop || {}) },
       spotlight: { ...currentDirector.spotlight, ...(d.spotlight || {}) },
