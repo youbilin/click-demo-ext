@@ -28,6 +28,12 @@ jobs:
       - name: Install local agent image renderer
         run: npm ci --prefix mcp --no-audit --no-fund
 
+      - name: Install isolated video engine
+        run: npm ci --prefix packages/engine --no-audit --no-fund
+
+      - name: Install media test tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Unit tests
         run: node scripts/test.mjs
 

@@ -295,7 +295,7 @@ export function createStep(input = {}) {
     scale: clamp(rawScale, 1, 2.6),
     timestamp: Number(input.timestamp) || Date.now(),
     durationMs: clamp(input.durationMs ?? 900, 200, 6000),
-    holdMs: Number.isFinite(Number(input.holdMs)) && Number(input.holdMs) > 0 ? clamp(input.holdMs, 400, 12000) : null,
+    holdMs: Number.isFinite(Number(input.holdMs)) && Number(input.holdMs) > 0 ? clamp(input.holdMs, 400, 3600000) : null,
     frameId: input.frameId || null,
     afterFrameId: input.afterFrameId || null,
     captureMutationId: projectKey(input.captureMutationId),

@@ -123,7 +123,7 @@ export function writeAsset(projectDir, folder, bytes, extension, prefix = 'asset
   const digest = createHash('sha256').update(bytes).digest('hex');
   const source = `${folder}/${prefix}_${digest.slice(0, 24)}.${extension}`;
   const path = resolveProjectAsset(projectDir, source);
-  if (!existsSync(path)) atomicWrite(path, bytes);
+  if (!existsSync(path) || createHash('sha256').update(readFileSync(path)).digest('hex') !== digest) atomicWrite(path, bytes);
   return source;
 }
 

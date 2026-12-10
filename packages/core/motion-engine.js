@@ -307,15 +307,17 @@ export function buildTimeline(session, options = {}) {
     const baseDuration = hasExplicitPacing
       ? (step.durationMs && step.durationMs !== 900 ? Math.round(step.durationMs / pacing.speed) : motion.durationMs)
       : (step.durationMs ?? motion.durationMs);
-    const durationMs = step.type && step.type !== 'capture-step' ? step.durationMs : clamp(baseDuration, 260, 6000);
+    const sceneVoiceEnd = (session?.tracks?.audio?.voiceovers || []).filter((clip) => clip.sceneId === step.id)
+      .reduce((end, clip) => Math.max(end, (Number(clip.offsetMs ?? 120)) + (Number(clip.durationMs) || 0) + 250), 0);
+    const durationMs = step.type && step.type !== 'capture-step' ? Math.max(step.durationMs, sceneVoiceEnd) : clamp(baseDuration, 260, 6000);
     const defaultHold = index === steps.length - 1 ? (options.finalHoldMs ?? Math.max(motion.holdMs, 1800)) : motion.holdMs;
     const baseHold = hasExplicitPacing && step.holdMs
       ? Math.round(step.holdMs / pacing.speed)
       : (step.holdMs ?? defaultHold);
-    const audioNeedHold = step.audio?.durationMs > 0 ? Math.max(0, step.audio.durationMs + 250 - durationMs) : 0;
+    const audioNeedHold = Math.max(0, sceneVoiceEnd - durationMs, (step.audio?.durationMs || 0) + 250 - durationMs);
     const typingSchedule = buildTypingSchedule(step, durationMs);
     const typingNeedHold = typingSchedule ? typingSchedule.endMs + typingSchedule.settleMs + 300 - durationMs : 0;
-    const holdMs = step.type && step.type !== 'capture-step' ? 0 : clamp(Math.max(baseHold, audioNeedHold, typingNeedHold), 450, Math.max(12000, typingNeedHold));
+    const holdMs = step.type && step.type !== 'capture-step' ? 0 : clamp(Math.max(baseHold, audioNeedHold, typingNeedHold), 450, Math.max(3600000, typingNeedHold));
 
     const trail = previousScene ? buildTrail(previousScene.point, point, motion.cursorSamples) : [];
     const startMs = clock;
