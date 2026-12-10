@@ -9,6 +9,10 @@ node packages/engine/cli.mjs presets
 node packages/engine/cli.mjs tts C:\path\to\project
 node packages/engine/cli.mjs mix-audio C:\path\to\project
 node packages/engine/cli.mjs mux-audio silent.mp4 mix.wav final.mp4
+node packages/engine/cli.mjs skills
+node packages/engine/cli.mjs add-scene C:\path\to\project hero-title props.json
+node packages/engine/cli.mjs keyframes C:\path\to\project
+node packages/engine/cli.mjs render C:\path\to\project final.mp4
 ```
 
 The default provider is the built-in Edge read-aloud WebSocket client. Python is
@@ -31,6 +35,17 @@ optional `extension`, and optional millisecond `words`; no shell is involved.
 The audio mixer uses two-pass FFmpeg loudness normalization targeting -14 LUFS,
 stereo 48 kHz PCM, smooth BGM ducking, and deterministic click/typing/transition
 effects. The final MP4 rename is atomic, so cancellation preserves prior exports.
+
+Professional rendering uses the shared `packages/scene-runtime/stage.js` for
+capture/typing Canvas, sandboxed code scenes, exact media seeks, webcam overlays,
+and active-word captions. Chromium samples every output frame and pipes PNGs to
+FFmpeg with encoder backpressure. The finished file is checked for frame count
+and audio tracks. The default encoder is `libx264`; the API also accepts NVENC,
+QSV and VideoToolbox when those encoders are installed. Title cards are included.
+
+Ten presets and their parameter schemas live in `packages/visual-skills/scenes`.
+Custom scene guidance lives in `packages/visual-skills/skills/scene-authoring`.
+Runtime libraries and fonts are bundled locally during Engine installation.
 
 Run the repository tests with `node scripts/test.mjs`. Media tests require FFmpeg;
 the Windows vault test runs on Windows. External provider latency/availability

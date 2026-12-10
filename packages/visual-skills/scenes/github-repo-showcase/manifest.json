@@ -1,0 +1,84 @@
+{
+  "id": "github-repo-showcase",
+  "name": "GitHub 项目",
+  "description": "项目介绍、真实 Stars 曲线与语言占比",
+  "durationMs": 6500,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "owner": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 600
+      },
+      "stars": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1000000000000
+      },
+      "history": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "maxItems": 100
+      },
+      "highlights": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "maxItems": 8
+      },
+      "languages": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 50
+            },
+            "percent": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "color": {
+              "type": "string",
+              "maxLength": 10
+            }
+          },
+          "required": [
+            "name",
+            "percent"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 8
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

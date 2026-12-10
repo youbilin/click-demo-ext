@@ -1,0 +1,35 @@
+{
+  "id": "hero-title",
+  "name": "片头标题",
+  "description": "分词标题与程序化光影背景",
+  "durationMs": 4000,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "subtitle": {
+        "type": "string",
+        "maxLength": 600
+      },
+      "badge": {
+        "type": "string",
+        "maxLength": 100
+      }
+    },
+    "required": [
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

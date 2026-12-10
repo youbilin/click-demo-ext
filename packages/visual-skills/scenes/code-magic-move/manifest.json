@@ -1,0 +1,55 @@
+{
+  "id": "code-magic-move",
+  "name": "代码变形",
+  "description": "离线 Shiki 高亮与字符位置过渡",
+  "durationMs": 5500,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "before": {
+        "type": "string",
+        "maxLength": 2400
+      },
+      "after": {
+        "type": "string",
+        "maxLength": 2400
+      },
+      "language": {
+        "type": "string",
+        "enum": [
+          "javascript",
+          "typescript",
+          "json",
+          "bash",
+          "python"
+        ]
+      },
+      "fileName": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "focusLine": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 80
+      }
+    },
+    "required": [
+      "before",
+      "after"
+    ],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

@@ -39,3 +39,16 @@
 已验证：126 项 Node 回归测试、57 项 Chromium 扩展端到端检查和静态检查通过。新增实测覆盖兼容 API 请求、五句增量缓存、长配音、DPAPI、真实 FFmpeg 响度与音轨及 60fps/120 帧视频合轨。
 
 外部服务限制：当前机器到 Edge-TTS 的 TLS 连接被远端重置，联网出音未通过；协议已用上游独立向量与本机 WebSocket 用例验证。未取得百炼账户密钥，兼容 API 使用本机 HTTP 服务与真实音频验证。统一画面合成和词级高亮在下一部分实现，不据此宣称 Phase 1 全部验收完成。
+
+## 第四部分：确定性场景、Visual Skills 与统一 Stage 导出
+
+- `init / seek / destroy` Scene Contract、虚拟 Date/performance/随机数、CSS/Web Animations 定点采样；2000ms 帧超时保护。
+- 独立沙盒 iframe、CSP、渲染请求白名单；资产服务只提供场景、运行库和安全媒体，工程配置不可读取。
+- 四套主题，离线 Three.js / Shiki / d3-shape 与开源中英文字体；十套实际可渲染的预设和参数 Schema。
+- 可复用 `scene-authoring` 技能，包含资源释放、布局约束与三帧视觉自检协议。
+- Studio 可复用的 Stage：capture/typing、code-scene、video-clip、摄像头布局、词级高亮字幕与双语字幕。
+- Chromium 逐帧 PNG → FFmpeg 背压管线，支持标题卡、多轨混音与软件/硬件编码选择；导出后实测检查帧数及音轨，取消保留之前的成片。
+
+已验证：132 项 Node 回归测试（含实际 Chromium/FFmpeg 测试）与静态检查；十套场景在倒拖后重复采样逐字节一致，四主题和竖版字体正常，自定义场景外网/父窗口隔离及死循环超时通过。实际查看中文标题与真实 Studio 截图的 Three.js 设备场景，生成 1280×720、60fps、192 帧 MP4。
+
+当前摄像头渲染支持独立轨、圆/方布局、半屏/全屏覆盖和目标避让；真人采集、透明抠像及 ADR 在后续桌面部分完成。这里不宣称文档全部北极星案例已完成。

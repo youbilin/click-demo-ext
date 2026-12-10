@@ -1,0 +1,41 @@
+{
+  "id": "split-compare",
+  "name": "前后对照",
+  "description": "真实画面滑动比较",
+  "durationMs": 5000,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "beforeLabel": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "afterLabel": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "beforeImage": {
+        "type": "string",
+        "maxLength": 500
+      },
+      "afterImage": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

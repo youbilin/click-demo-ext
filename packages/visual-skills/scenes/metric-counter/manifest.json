@@ -1,0 +1,58 @@
+{
+  "id": "metric-counter",
+  "name": "指标变化",
+  "description": "确定性数字计数与趋势图",
+  "durationMs": 4500,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "subtitle": {
+        "type": "string",
+        "maxLength": 600
+      },
+      "label": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "from": {
+        "type": "number",
+        "minimum": -1000000000000,
+        "maximum": 1000000000000
+      },
+      "value": {
+        "type": "number",
+        "minimum": -1000000000000,
+        "maximum": 1000000000000
+      },
+      "unit": {
+        "type": "string",
+        "maxLength": 30
+      },
+      "series": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "value"
+    ],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

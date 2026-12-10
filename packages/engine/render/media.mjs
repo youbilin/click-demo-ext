@@ -22,7 +22,7 @@ export function runMediaCommand(binary, args, { input, signal, timeoutMs = 12000
 
 export async function probeMedia(file, options = {}) {
   const { stdout } = await runMediaCommand(options.ffprobe || 'ffprobe', ['-v', 'error', '-show_entries',
-    'format=duration:stream=index,codec_type,codec_name,duration,width,height,sample_rate,channels,nb_frames', '-of', 'json', resolve(file)], options);
+    'format=duration:stream=index,codec_type,codec_name,duration,width,height,sample_rate,channels,nb_frames,avg_frame_rate,r_frame_rate', '-of', 'json', resolve(file)], options);
   const data = JSON.parse(stdout.toString());
   const duration = Math.max(Number(data.format?.duration) || 0, ...(data.streams || []).map((stream) => Number(stream.duration) || 0));
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('The media has no valid measured duration.');

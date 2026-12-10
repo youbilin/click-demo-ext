@@ -1,0 +1,70 @@
+{
+  "id": "ranking-board",
+  "name": "开源榜单",
+  "description": "排名、数据和选中项目聚光",
+  "durationMs": 6500,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "subtitle": {
+        "type": "string",
+        "maxLength": 600
+      },
+      "edition": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "activeIndex": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 9
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "stars": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 10
+      }
+    },
+    "required": [
+      "items"
+    ],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

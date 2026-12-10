@@ -3,7 +3,25 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20.3" },
-  "scripts": { "start": "node cli.mjs", "test": "node ../../scripts/test.mjs" },
-  "dependencies": { "@napi-rs/canvas": "1.2.1", "playwright": "1.65.2", "ws": "8.23.0" }
+  "engines": {
+    "node": ">=20.3"
+  },
+  "scripts": {
+    "start": "node cli.mjs",
+    "test": "node ../../scripts/test.mjs",
+    "postinstall": "node ../scene-runtime/build.mjs",
+    "build:runtime": "node ../scene-runtime/build.mjs"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/inter": "5.3.1",
+    "@fontsource/noto-sans-sc": "5.3.2",
+    "@napi-rs/canvas": "1.2.1",
+    "d3-shape": "3.2.1",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.2",
+    "shiki": "4.6.1",
+    "three": "0.187.0",
+    "ws": "8.23.0"
+  }
 }

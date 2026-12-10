@@ -1,0 +1,62 @@
+{
+  "id": "terminal-replay",
+  "name": "终端回放",
+  "description": "按时间输入命令与 ANSI 彩色输出",
+  "durationMs": 7000,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "windowTitle": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "charDelayMs": {
+        "type": "number",
+        "minimum": 12,
+        "maximum": 200
+      },
+      "commands": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "maxLength": 1500
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 3000
+            },
+            "startMs": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3600000
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 20
+      }
+    },
+    "required": [
+      "commands"
+    ],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

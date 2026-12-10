@@ -13,6 +13,7 @@ dist/
 .e2e/profile-*/
 .e2e/artifacts/
 .e2e/browser-artifacts/
+.e2e/upstream-edge/
 .e2e/desktop.clickdemo.json
 
 # Monorepo build outputs

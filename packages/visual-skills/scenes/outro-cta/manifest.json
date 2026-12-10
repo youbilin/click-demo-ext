@@ -1,0 +1,39 @@
+{
+  "id": "outro-cta",
+  "name": "结尾引导",
+  "description": "Logo、网址与渐暗收尾",
+  "durationMs": 4000,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "subtitle": {
+        "type": "string",
+        "maxLength": 600
+      },
+      "logo": {
+        "type": "string",
+        "maxLength": 500
+      },
+      "url": {
+        "type": "string",
+        "maxLength": 300
+      }
+    },
+    "required": [
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal"
+  ]
+}

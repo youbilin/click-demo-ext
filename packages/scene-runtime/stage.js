@@ -1,0 +1,116 @@
+import { buildTimeline, sampleTimelineState } from '../core/motion-engine.js';
+import { drawTimelineFrame } from '../core/mp4-muxer.js';
+let project, timeline, frames, baseUrl, width, height;
+const capture = document.getElementById('capture'), clip = document.getElementById('clip'), webcam = document.getElementById('webcam'), captions = document.getElementById('captions');
+const sceneFrames = new Map(), videos = new Map(), commands = new Map(); let commandId = 0;
+const loadImage = (src) => new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = () => reject(new Error('Captured frame cannot be decoded.')); image.src = src; });
+const assetUrl = (src) => src?.startsWith('data:') ? src : `${baseUrl}asset/${src}`;
+window.addEventListener('message', (event) => {
+  if (event.data?.type !== 'cv-scene-result') return;
+  const request = commands.get(event.data.id); if (!request || request.source !== event.source) return;
+  commands.delete(event.data.id); clearTimeout(request.timer); event.data.ok ? request.resolve() : request.reject(new Error(event.data.error));
+});
+function sceneCommand(iframe, action, args, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const id = ++commandId, timer = setTimeout(() => { commands.delete(id); reject(new Error(`Scene ${action} exceeded ${timeoutMs}ms.`)); }, timeoutMs);
+    commands.set(id, { source: iframe.contentWindow, resolve, reject, timer }); iframe.contentWindow.postMessage({ type: 'cv-scene-command', id, action, args }, '*');
+  });
+}
+async function getScene(scene) {
+  let iframe = sceneFrames.get(scene.id);
+  if (!iframe) {
+    iframe = document.createElement('iframe'); iframe.setAttribute('sandbox', 'allow-scripts'); iframe.style.visibility = 'hidden';
+    const ready = new Promise((resolve, reject) => { iframe.onload = resolve; iframe.onerror = () => reject(new Error('Scene page failed to load.')); });
+    iframe.src = `${baseUrl}scene/${scene.id}`; document.getElementById('visual').append(iframe); await ready;
+    await sceneCommand(iframe, 'init', [scene.props || {}, { width, height, fps: project.canvas.fps, durationMs: scene.durationMs, theme: scene.theme || project.canvas.theme,
+      assetsBaseUrl: `${baseUrl}asset/scenes/${scene.id}/assets/` }], 10000);
+    sceneFrames.set(scene.id, iframe);
+    if (sceneFrames.size > 3) { const [oldId, old] = sceneFrames.entries().next().value; await sceneCommand(old, 'destroy', []); old.remove(); sceneFrames.delete(oldId); }
+  }
+  return iframe;
+}
+async function mediaFrame(video, src, timeMs) {
+  if (video.dataset.src !== src) {
+    video.dataset.src = src;
+    const ready = new Promise((resolve, reject) => { video.onloadeddata = resolve; video.onerror = () => reject(new Error('Video asset cannot be decoded.')); });
+    video.src = assetUrl(src); video.load(); await ready;
+  }
+  const target = Math.max(0, Math.min((video.duration || 0) - .001, timeMs / 1000));
+  if (Math.abs(video.currentTime - target) > .0002) { const ready = new Promise((resolve) => { video.onseeked = resolve; }); video.currentTime = target; await ready; }
+  return video;
+}
+function intersection(a, b) { return Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)); }
+async function drawWebcam(timeMs, state) {
+  const ctx = webcam.getContext('2d'); ctx.clearRect(0, 0, width, height);
+  for (const track of project.tracks.webcam || []) {
+    if (track.hidden || timeMs < track.startMs || timeMs >= track.endMs) continue;
+    let video = videos.get(track.id); if (!video) { video = document.createElement('video'); video.muted = true; video.preload = 'auto'; videos.set(track.id, video); }
+    await mediaFrame(video, track.src, (track.trimStartMs || 0) + timeMs - track.startMs);
+    const layout = { defaultCorner: 'bottom-right', sizeFraction: .22, autoDodgeTarget: true, ...track.layout,
+      ...track.layout?.overrides?.find((item) => timeMs >= item.startMs && timeMs < item.endMs) };
+    const size = Math.min(width, height) * layout.sizeFraction, pad = Math.min(width, height) * .035;
+    const boxes = [{ x: pad, y: pad }, { x: width - size - pad, y: pad }, { x: pad, y: height - size - pad }, { x: width - size - pad, y: height - size - pad }].map((box) => ({ ...box, w: size, h: size }));
+    const names = ['top-left', 'top-right', 'bottom-left', 'bottom-right']; let box = boxes[Math.max(0, names.indexOf(layout.defaultCorner))];
+    if (layout.mode === 'full-screen') box = { x: 0, y: 0, w: width, h: height };
+    else if (layout.mode === 'split-left' || layout.mode === 'split-right') box = { x: layout.mode === 'split-right' ? width * .55 : 0, y: 0, w: width * .45, h: height };
+    else if (layout.autoDodgeTarget && state.targetRectStage) {
+      const target = state.targetRectStage, avoid = { x: target.x * width, y: target.y * height, w: target.w * width, h: target.h * height };
+      if (intersection(box, avoid) > 0) box = boxes.reduce((best, item) => intersection(item, avoid) < intersection(best, avoid) ? item : best, box);
+    }
+    ctx.save(); ctx.beginPath();
+    if (track.mask === 'circle' && box.w === box.h) ctx.arc(box.x + box.w / 2, box.y + box.h / 2, box.w / 2, 0, Math.PI * 2);
+    else ctx.roundRect(box.x, box.y, box.w, box.h, track.radiusPx ?? 24);
+    ctx.clip();
+    const scale = Math.max(box.w / video.videoWidth, box.h / video.videoHeight), w = video.videoWidth * scale, h = video.videoHeight * scale;
+    ctx.drawImage(video, box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h); ctx.restore();
+  }
+}
+function drawCaptions(timeMs, state) {
+  captions.replaceChildren(); const cue = (project.tracks.captions || []).find((item) => timeMs >= item.startMs && timeMs < item.endMs);
+  if (!cue) return null;
+  const style = timeline.director.captionStyle, block = document.createElement('div'); block.className = 'caption-cue'; block.style.fontSize = `${style.fontSize * width / 1920}px`;
+  block.style.background = style.template === 'minimal-outline' ? 'transparent' : style.template === 'apple-glass' ? '#12141bd9' : '#0b1123e6';
+  const showTop = style.position.startsWith('top') || (style.autoAvoidTarget && state.targetRectStage?.y > .68); captions.style.top = showTop ? '7%' : ''; captions.style.bottom = showTop ? '' : '7%';
+  let activeWord = null;
+  for (const [index, word] of (cue.words || []).entries()) {
+    const span = document.createElement('span'); span.className = 'caption-word';
+    span.textContent = `${index && !/\p{Script=Han}/u.test(word.word + cue.words[index - 1].word) ? ' ' : ''}${word.word}`;
+    const active = timeMs >= word.startMs && timeMs < word.endMs;
+    span.style.color = active || word.emphasis ? style.accentColor : '#fff';
+    span.style.transform = active && style.template === 'kinetic-pop' ? `scale(${1 + .08 * Math.sin(Math.PI * Math.min(1, (timeMs - word.startMs) / 150))})` : '';
+    if (active) activeWord = word.word; block.append(span);
+  }
+  if (!cue.words?.length) block.textContent = cue.text;
+  if (style.template === 'dual-lang' && cue.translation) { const translation = document.createElement('span'); translation.className = 'caption-translation'; translation.textContent = cue.translation; block.append(translation); }
+  block.style.opacity = Math.min(1, (timeMs - cue.startMs) / 120); captions.append(block); return activeWord;
+}
+window.__CV_STAGE__ = {
+  async prepare(timeMs) {
+    const state = sampleTimelineState(timeline, timeMs), source = project.tracks.visual[state.sceneIndex];
+    if (source.type === 'code-scene') await getScene({ ...source, startMs: state.scene.startMs, durationMs: state.scene.durationMs });
+  },
+  async init(input) {
+    project = input.project; timeline = buildTimeline(project); baseUrl = input.baseUrl; width = input.width; height = input.height; frames = {};
+    capture.width = webcam.width = width; capture.height = webcam.height = height;
+    for (const [key, url] of Object.entries(input.frames || {})) frames[key] = await loadImage(url);
+    for (let i = 0; i < timeline.scenes.length; i++) if (frames[timeline.scenes[i].id]) frames[i] = frames[timeline.scenes[i].id];
+    await document.fonts.ready;
+    return { durationMs: timeline.totalMs };
+  },
+  async seek(timeMs, frameIndex, audioEnergy = 0) {
+    const state = sampleTimelineState(timeline, timeMs), scene = { ...project.tracks.visual[state.sceneIndex], startMs: state.scene.startMs, durationMs: state.scene.durationMs }, activeWord = drawCaptions(timeMs, state);
+    for (const iframe of sceneFrames.values()) iframe.style.visibility = 'hidden';
+    capture.style.display = scene.type === 'capture-step' ? 'block' : 'none'; clip.style.display = scene.type === 'video-clip' ? 'block' : 'none';
+    if (scene.type === 'capture-step') drawTimelineFrame(capture.getContext('2d'), timeline, frames, timeMs, width, height, { showLabels: !project.tracks.captions.length });
+    else if (scene.type === 'code-scene') {
+      const iframe = await getScene(scene); iframe.style.visibility = 'visible';
+      await sceneCommand(iframe, 'seek', [timeMs - scene.startMs, { progress: Math.min(1, Math.max(0, (timeMs - scene.startMs) / scene.durationMs)), frameIndex, audioEnergy, activeWord }]);
+    } else await mediaFrame(clip, scene.src, (scene.trimStartMs || 0) + (timeMs - scene.startMs) * (scene.playbackRate || 1));
+    await drawWebcam(timeMs, state);
+    void document.body.offsetHeight;
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { sceneId: scene.id, activeWord, timeMs };
+  },
+  async destroy() { for (const iframe of sceneFrames.values()) { await sceneCommand(iframe, 'destroy', []); iframe.remove(); } sceneFrames.clear(); videos.clear(); },
+};

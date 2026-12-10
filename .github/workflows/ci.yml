@@ -34,6 +34,10 @@ jobs:
       - name: Install media test tools
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
+      - name: Install Chromium for render regression tests
+        if: matrix.node == 22
+        run: npx --prefix packages/engine playwright install --with-deps chromium
+
       - name: Unit tests
         run: node scripts/test.mjs
 
