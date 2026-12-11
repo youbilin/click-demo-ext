@@ -2,7 +2,7 @@ import { buildTimeline, sampleTimelineState } from '../core/motion-engine.js';
 import { drawTimelineFrame } from '../core/mp4-muxer.js';
 let project, timeline, frames, baseUrl, width, height;
 const capture = document.getElementById('capture'), clip = document.getElementById('clip'), webcam = document.getElementById('webcam'), captions = document.getElementById('captions');
-const sceneFrames = new Map(), videos = new Map(), commands = new Map(); let commandId = 0;
+const sceneFrames = new Map(), videos = new Map(), commands = new Map(); let commandId = 0, lastSceneId = null, fontsSettled = false;
 const loadImage = (src) => new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = () => reject(new Error('Captured frame cannot be decoded.')); image.src = src; });
 const assetUrl = (src) => src?.startsWith('data:') ? src : `${baseUrl}asset/${src}`;
 window.addEventListener('message', (event) => {
@@ -138,11 +138,14 @@ window.__CV_STAGE__ = {
     for (const [key, url] of Object.entries(input.frames || {})) frames[key] = await loadImage(url);
     for (let i = 0; i < timeline.scenes.length; i++) if (frames[timeline.scenes[i].id]) frames[i] = frames[timeline.scenes[i].id];
     await document.fonts.ready;
+    fontsSettled = true; lastSceneId = null;
     return { durationMs: timeline.totalMs };
   },
-  async seek(timeMs, frameIndex, audioEnergy = 0, livePreview = false) {
+  async seek(timeMs, frameIndex, audioEnergy = 0, livePreview = false, steady = false) {
     const state = sampleTimelineState(timeline, timeMs), sourceTime = state.sourceTimeMs ?? timeMs;
     const scene = { ...project.tracks.visual[state.sceneIndex], startMs: state.scene.startMs, durationMs: state.scene.durationMs }, activeWord = drawCaptions(sourceTime, state);
+    const sameScene = lastSceneId === scene.id;
+    lastSceneId = scene.id;
     for (const iframe of sceneFrames.values()) iframe.style.visibility = 'hidden';
     capture.style.display = scene.type === 'capture-step' ? 'block' : 'none'; clip.style.display = scene.type === 'video-clip' ? 'block' : 'none';
     if (scene.type === 'capture-step') drawTimelineFrame(capture.getContext('2d'), timeline, frames, timeMs, width, height, { showLabels: !project.tracks.captions.length });
@@ -156,8 +159,8 @@ window.__CV_STAGE__ = {
     } else await mediaFrame(clip, scene.src, (scene.trimStartMs || 0) + (sourceTime - scene.startMs) * (scene.playbackRate || 1));
     await drawWebcam(sourceTime, state);
     void document.body.offsetHeight;
-    await document.fonts.ready;
-    await new Promise((resolve) => requestAnimationFrame(() => livePreview ? resolve() : requestAnimationFrame(resolve)));
+    if (!fontsSettled || !steady || !sameScene) { await document.fonts.ready; fontsSettled = true; }
+    await new Promise((resolve) => requestAnimationFrame(() => (livePreview || (steady && sameScene)) ? resolve() : requestAnimationFrame(resolve)));
     return { sceneId: scene.id, activeWord, timeMs };
   },
   async destroy() { for (const iframe of sceneFrames.values()) { await sceneCommand(iframe, 'destroy', []); iframe.remove(); } sceneFrames.clear(); videos.clear(); },

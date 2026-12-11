@@ -26,7 +26,18 @@ try {
     case 'skills': result = listVisualSkills(); break;
     case 'add-scene': result = addPresetScene(args[0], { skillId: args[1], props: JSON.parse(readFileSync(args[2], 'utf8')) }); break;
     case 'keyframes': result = await renderSceneKeyframes(args[0], { sceneId: args[1] }); result.images = result.images.map(({ bytes, ...image }) => image); break;
-    case 'render': result = await renderVideo(args[0], { outputPath: args[1], onProgress: (event) => { if (event.frame % 60 === 1) console.error(`Rendering ${Math.round(event.progress * 100)}%`); } }); break;
+    case 'render': {
+      const renderOpts = { outputPath: args[1] && !args[1].startsWith('--') ? args[1] : undefined };
+      for (let i = 1; i < args.length; i += 1) {
+        if (args[i] === '--preset' && args[i + 1]) renderOpts.preset = args[++i];
+        else if (args[i] === '--encoder' && args[i + 1]) renderOpts.encoder = args[++i];
+        else if (args[i] === '--pipeline' && args[i + 1]) renderOpts.pipeline = args[++i];
+        else if (args[i] === '--workers' && args[i + 1]) renderOpts.workers = Number(args[++i]);
+        else if (args[i] === '--fps' && args[i + 1]) renderOpts.fps = Number(args[++i]);
+      }
+      result = await renderVideo(args[0], { ...renderOpts, onProgress: (event) => { if (event.frame % 60 === 1 || event.frame === event.frameCount) console.error(`Rendering ${Math.round(event.progress * 100)}% (${event.pipeline || 'auto'} · ${event.encoder || 'auto'} · ${event.fpsMeasured || 0} fps)`); } });
+      break;
+    }
     case 'cover-frames': result = await selectBestCoverFrames(args[0]); break;
     case 'cover-plan': result = await planCoverAssets(args[0], args[1] ? JSON.parse(readFileSync(args[1], 'utf8')) : {}); break;
     case 'cover': result = await composeCover(args[0], args[1] ? JSON.parse(readFileSync(args[1], 'utf8')) : {}); break;

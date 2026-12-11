@@ -61,9 +61,12 @@ export const V2_TOOLS = [
     mattePortrait: boolean, templates: { type: 'array', maxItems: 4, items: enumeration(['tech-creator-split', 'keynote-hero-float', 'github-radar-card', 'editorial-magazine']) },
     aspectRatios: { type: 'array', maxItems: 3, items: enumeration(['16:9', '3:4', '9:16']) },
   }),
-  tool('render_video', 'Render deterministic MP4 with mixed scenes, typing, camera, word captions, TTS/BGM/SFX. Verify exact frame count and AAC; cancellation preserves earlier exports.', {
+  tool('render_video', 'Render deterministic MP4 with unified dual-pipeline (Skia Fast Track + parallel Chromium DOM workers), hardware-probed H.264, typing, camera, word captions, TTS/BGM/SFX. Verify exact frame count and AAC; cancellation preserves earlier exports.', {
     outputPath: string, fps: { type: 'integer', enum: [24, 25, 30, 50, 60] }, width: number(2, 7680), height: number(2, 7680), audio: boolean,
-    encoder: enumeration(['libx264', 'h264_nvenc', 'h264_qsv', 'h264_videotoolbox']),
+    preset: enumeration(['draft', 'master']),
+    encoder: enumeration(['auto', 'libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'h264_vaapi']),
+    workers: { type: 'integer', minimum: 1, maximum: 4 },
+    pipeline: enumeration(['auto', 'chromium']),
   }),
   tool('open_auth_browser', 'Open a visible login browser; action=save stores encrypted cookies/localStorage/IndexedDB outside the project, action=close disconnects. No credentials are returned.', {
     action: enumeration(['open', 'save', 'close']), url: string, sessionId: string, authProfile: string, cdpUrl: string, close: boolean,

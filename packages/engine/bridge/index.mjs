@@ -15,6 +15,8 @@ import { synthesizeVoiceover } from '../ai-router/tts.mjs';
 import { planCoverAssets } from '../ai-router/image.mjs';
 import { composeCover } from '../cover-engine/index.mjs';
 import { renderVideo, renderSceneKeyframes, openStage } from '../render/stage-composer.mjs';
+import { probeHardwareEncoders } from '../render/hw-encoder.mjs';
+import { detectBrowserInfo } from '../browser.mjs';
 import { exportInteractiveHtml } from '../../core/html-exporter.js';
 import { prepareExportFrames } from '../../core/export-safety.js';
 import { createPixelScanner } from '../auto-recorder/privacy.mjs';
@@ -118,7 +120,7 @@ export async function startBridge(options = {}) {
       authorize(req, path);
       if (await studio.route(req, res, url, { body: jsonBody, send, origin: `http://127.0.0.1:${port}` })) return;
       if (path === '/v1/events/ws-ticket' && req.method === 'POST') { const ticket = randomBytes(24).toString('base64url'); tickets.set(ticket, { projectId: '*', origin, expires: Date.now() + 10000 }); return send(res, 200, { ticket }); }
-      if (path === '/v1/health') return send(res, 200, { ok: true, version: '2.0.0', workspaceDir, capabilities: ['projects', 'events', 'tts', 'covers', 'render', 'dubbing'] });
+      if (path === '/v1/health') { const hw = await probeHardwareEncoders().catch(() => ({ selected: 'libx264', available: ['libx264'] })); return send(res, 200, { ok: true, version: '3.0.0', workspaceDir, capabilities: ['projects', 'events', 'tts', 'covers', 'render', 'dubbing'], runtime: { browser: detectBrowserInfo(), hwEncoder: hw.selected, availableEncoders: hw.available } }); }
       if (path === '/v1/projects' && req.method === 'GET') return send(res, 200, { projects: listWorkspaceProjects(workspaceDir) });
       if (path === '/v1/projects' && req.method === 'POST') {
         const body = await jsonBody(req), defaults = readUserConfig(configDir).stylePresets;
