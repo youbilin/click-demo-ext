@@ -8,7 +8,7 @@
  * exact same numbers drive a 480 px embed card and a 1920 px full-bleed player.
  */
 
-import { captureSceneToStep, clamp, getVisualScenes, normalizeCameraBlock, normalizeCameraPolicy, round } from './model.js';
+import { captureSceneToStep, clamp, getVisualScenes, normalizeCameraBlock, normalizeCameraPolicy, normalizeTransition, round } from './model.js';
 import { containFrame, fitStepToFrame } from './frame-fit.js';
 import { buildTypingSchedule } from './typing-renderer.js';
 import { normalizeDirector, resolveMotionPacing } from './director.js';
@@ -339,6 +339,7 @@ export function buildTimeline(session, options = {}) {
       cursorKind: cursorKindForStep(step.kind || 'click'),
       gestures: cursorGesturesForStep(step.kind || 'click'),
       transition,
+      sceneTransition: normalizeTransition(step.transition),
       zoomEnabled,
       pageUrl: step.pageUrl || '',
       label: step.label || `Step ${index + 1}`,
@@ -762,6 +763,25 @@ export function sampleTimelineState(timeline, timeMs) {
     };
   }
 
+  let sceneTransition = null;
+  const stDef = scene.sceneTransition;
+  if (prevScene && stDef && stDef.type !== 'cut' && stDef.durationMs > 0 && localMs < stDef.durationMs) {
+    const rawP = clamp(localMs / stDef.durationMs, 0, 1);
+    const easedP = stDef.easing === 'linear'
+      ? rawP
+      : stDef.easing === 'spring'
+        ? clamp(springEase(rawP, 110, 19), 0, 1.06)
+        : rawP * rawP * (3 - 2 * rawP);
+    sceneTransition = {
+      active: true,
+      type: stDef.type,
+      durationMs: stDef.durationMs,
+      rawProgress: round(rawP, 4),
+      progress: round(easedP, 4),
+      prevSceneIndex: sceneIndex - 1,
+    };
+  }
+
   return {
     sceneIndex,
     sourceTimeMs: timeMs,
@@ -769,6 +789,7 @@ export function sampleTimelineState(timeline, timeMs) {
     prevIndex: prevScene ? sceneIndex - 1 : -1,
     scene,
     transition: scene.transition || 'focus',
+    sceneTransition,
     t: round(t, 4),
     holdT: round(holdT, 4),
     camera,

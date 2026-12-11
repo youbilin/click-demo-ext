@@ -74,11 +74,18 @@ export async function setBgmAndSfx(projectPath, options = {}) {
   const initial = readProject(projectPath);
   const expectedRevision = options.expectedRevision ?? initial.project.revision;
   let imported;
-  if (options.bgmPath) {
+  let sourceBgmPath = options.bgmPath;
+  if (!sourceBgmPath && options.bgmTrackId) {
+    const { resolveBgmFile } = await import('./assets-library.mjs');
+    const resolved = await resolveBgmFile(options.bgmTrackId, { configDir: options.configDir, ffprobe: options.ffprobe });
+    sourceBgmPath = resolved.filePath;
+  }
+  if (sourceBgmPath) {
     const { projectDir } = readProject(projectPath), { probeMedia } = await import('./render/media.mjs');
-    const info = await probeMedia(options.bgmPath, options), ext = extname(options.bgmPath).slice(1).toLowerCase();
+    const info = await probeMedia(sourceBgmPath, options), ext = extname(sourceBgmPath).slice(1).toLowerCase();
     if (!['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(ext)) throw new Error('Choose a supported audio file.');
-    imported = { id: `bgm_${randomUUID().replaceAll('-', '')}`, src: writeAsset(projectDir, 'audio/bgm', readFileSync(options.bgmPath), ext, 'bgm'),
+    imported = { id: `bgm_${randomUUID().replaceAll('-', '')}`, src: writeAsset(projectDir, 'audio/bgm', readFileSync(sourceBgmPath), ext, 'bgm'),
+      ...(options.bgmTrackId ? { trackId: options.bgmTrackId } : {}),
       startMs: 0, durationMs: info.durationMs, baseVolume: options.volume ?? .22, duckingDb: options.duckingDb ?? -14, loop: true };
   }
   return mutateProject(projectPath, { ...options, expectedRevision }, (project) => {

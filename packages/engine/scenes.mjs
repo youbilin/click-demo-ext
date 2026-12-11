@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { createProject, projectKey, SCENE_THEMES } from '../core/model.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject } from './workspace.mjs';
+import { BUILTIN_SKILLS_ROOT, listAllVisualSkills, resolveSkillEntry, validateSceneHtml } from './assets-library.mjs';
 
-export const SKILLS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../visual-skills');
-export function listVisualSkills() {
-  return readdirSync(join(SKILLS_ROOT, 'scenes')).map((id) => JSON.parse(readFileSync(join(SKILLS_ROOT, 'scenes', id, 'manifest.json'), 'utf8')));
+export const SKILLS_ROOT = BUILTIN_SKILLS_ROOT;
+export function listVisualSkills(options = {}) {
+  return listAllVisualSkills(options);
 }
-export function skillManifest(id) { const skill = listVisualSkills().find((item) => item.id === id); if (!skill) throw new Error('Unknown visual skill.'); return skill; }
+export function skillManifest(id, options = {}) {
+  return resolveSkillEntry(id, options).manifest;
+}
 
 function validate(value, schema, path = 'props') {
   if (schema.enum && !schema.enum.includes(value)) throw new Error(`${path} must be one of ${schema.enum.join(', ')}.`);
@@ -30,12 +32,7 @@ function validate(value, schema, path = 'props') {
 }
 
 export function validateSceneSource(source) {
-  if (typeof source !== 'string' || Buffer.byteLength(source) > 2 * 1024 * 1024) throw new Error('Scene source must be HTML under 2MB.');
-  if (!/window\.__CLICKVIDEO_SCENE__\s*=/.test(source)) throw new Error('Scene source must assign window.__CLICKVIDEO_SCENE__.');
-  if (/\b(?:setInterval|setTimeout)\s*\(/.test(source)) throw new Error('Derive scene state from seek(timeMs); timers are unsupported.');
-  if (/while\s*\(\s*true\s*\)|for\s*\(\s*;\s*;/.test(source)) throw new Error('Unbounded scene loops are unsupported.');
-  if (/<(?:script|iframe|object|embed)[^>]+(?:src|data)\s*=\s*["'](?:https?:)?\/\//i.test(source) || /@import\s*(?:url\()?\s*["']https?:/i.test(source)) throw new Error('Scene executable dependencies must be local.');
-  return { valid: true, contractVersion: 1 };
+  return validateSceneHtml(source);
 }
 
 function insert(project, scene, { index, replaceSceneId } = {}) {
@@ -97,13 +94,37 @@ export async function addCodeSceneChecked(projectPath, options) {
   } finally { await stage.close(); }
 }
 
+function collectSkillAssets(skillDir) {
+  const assetsDir = join(skillDir, 'assets');
+  if (!existsSync(assetsDir)) return [];
+  const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.mp4': 'video/mp4', '.webm': 'video/webm' };
+  const out = [];
+  const walk = (dir, prefix = '') => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (statSync(full).isDirectory()) { walk(full, rel); continue; }
+      const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
+      if (!mime[ext]) continue;
+      out.push({ name: rel, dataUrl: `data:${mime[ext]};base64,${readFileSync(full).toString('base64')}` });
+    }
+  };
+  walk(assetsDir);
+  return out;
+}
+
 export async function addPresetSceneChecked(projectPath, { skillId, props = {}, durationMs, ...options }) {
-  const manifest = skillManifest(skillId); validate(props, manifest.propsSchema);
-  return { ...await addCodeSceneChecked(projectPath, { ...options, skillId,
-    source: readFileSync(join(SKILLS_ROOT, 'scenes', skillId, manifest.entry), 'utf8'), props, durationMs: durationMs ?? manifest.durationMs }), skillId };
+  const resolved = resolveSkillEntry(skillId, options);
+  validate(props, resolved.manifest.propsSchema);
+  const assets = [...collectSkillAssets(resolved.dir), ...(options.assets || [])];
+  return { ...await addCodeSceneChecked(projectPath, { ...options, skillId: resolved.manifest.id, assets,
+    source: readFileSync(resolved.entryFile, 'utf8'), props, durationMs: durationMs ?? resolved.manifest.durationMs }), skillId: resolved.manifest.id };
 }
 
 export function addPresetScene(projectPath, { skillId, props = {}, durationMs, ...options }) {
-  const manifest = skillManifest(skillId); validate(props, manifest.propsSchema);
-  return { ...addCodeScene(projectPath, { ...options, skillId, source: readFileSync(join(SKILLS_ROOT, 'scenes', skillId, manifest.entry), 'utf8'), props, durationMs: durationMs ?? manifest.durationMs }), skillId };
+  const resolved = resolveSkillEntry(skillId, options);
+  validate(props, resolved.manifest.propsSchema);
+  const assets = [...collectSkillAssets(resolved.dir), ...(options.assets || [])];
+  return { ...addCodeScene(projectPath, { ...options, skillId: resolved.manifest.id, assets,
+    source: readFileSync(resolved.entryFile, 'utf8'), props, durationMs: durationMs ?? resolved.manifest.durationMs }), skillId: resolved.manifest.id };
 }

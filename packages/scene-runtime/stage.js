@@ -1,7 +1,9 @@
 import { buildTimeline, sampleTimelineState } from '../core/motion-engine.js';
 import { drawTimelineFrame } from '../core/mp4-muxer.js';
+import { balanceCaptionLines } from '../core/captions.js';
 let project, timeline, frames, baseUrl, width, height;
-const capture = document.getElementById('capture'), clip = document.getElementById('clip'), webcam = document.getElementById('webcam'), captions = document.getElementById('captions');
+const visualRoot = document.getElementById('visual'), capture = document.getElementById('capture'), clip = document.getElementById('clip'), webcam = document.getElementById('webcam'), captions = document.getElementById('captions');
+const glowVeil = document.createElement('div'); glowVeil.className = 'stage-glow-veil'; visualRoot.append(glowVeil);
 const sceneFrames = new Map(), videos = new Map(), commands = new Map(); let commandId = 0, lastSceneId = null, fontsSettled = false;
 const loadImage = (src) => new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = () => reject(new Error('Captured frame cannot be decoded.')); image.src = src; });
 const assetUrl = (src) => src?.startsWith('data:') ? src : `${baseUrl}asset/${src}`;
@@ -76,49 +78,55 @@ function drawCaptions(timeMs, state) {
   const showTop = style.position.startsWith('top') || (style.autoAvoidTarget && state.targetRectStage?.y > .68); captions.style.top = showTop ? '7%' : ''; captions.style.bottom = showTop ? '' : '7%';
   let activeWord = null;
   const accent = style.accentColor || '#38bdf8';
-  for (const [index, word] of (cue.words || []).entries()) {
-    const span = document.createElement('span'); span.className = 'caption-word';
-    const gap = index && !/\p{Script=Han}/u.test(word.word + cue.words[index - 1].word) ? ' ' : '';
-    span.textContent = `${gap}${word.word}`;
-    const spanMs = Math.max(1, word.endMs - word.startMs);
-    const rawP = (timeMs - word.startMs) / spanMs;
-    const active = rawP >= 0 && rawP < 1;
-    const spoken = rawP >= 1;
-    const p = smooth(rawP);
-    if (style.template === 'kinetic-pop') {
-      if (active) {
-        const lift = Math.sin(Math.PI * p);
-        span.style.color = accent;
-        span.style.transform = `translateY(${(-2.2 * lift).toFixed(2)}px) scale(${(1 + .055 * lift).toFixed(4)})`;
-      } else if (spoken || word.emphasis) {
-        span.style.color = word.emphasis ? accent : '#ffffff';
+  const lines = balanceCaptionLines(cue.words || [], 16);
+  for (const lineWords of lines) {
+    const lineEl = document.createElement('span'); lineEl.className = 'caption-line';
+    for (const [index, word] of lineWords.entries()) {
+      const span = document.createElement('span'); span.className = `caption-word${word.emphasis ? ' emphasis' : ''}`;
+      const gap = index && !/\p{Script=Han}/u.test(word.word + lineWords[index - 1].word) ? ' ' : '';
+      span.textContent = `${gap}${word.word}`;
+      const spanMs = Math.max(1, word.endMs - word.startMs);
+      const rawP = (timeMs - word.startMs) / spanMs;
+      const active = rawP >= 0 && rawP < 1;
+      const spoken = rawP >= 1;
+      const p = smooth(rawP);
+      if (style.template === 'kinetic-pop') {
+        if (active) {
+          const lift = Math.sin(Math.PI * p);
+          span.style.color = accent;
+          span.style.transform = `translateY(${(-2.2 * lift).toFixed(2)}px) scale(${(1 + .055 * lift + (word.emphasis ? .04 : 0)).toFixed(4)})`;
+        } else if (spoken || word.emphasis) {
+          span.style.color = word.emphasis ? accent : '#ffffff';
+          if (word.emphasis) span.style.transform = 'scale(1.04)';
+        } else {
+          span.style.color = 'rgba(255, 255, 255, 0.56)';
+        }
+      } else if (active) {
+        const sweep = Math.round(p * 100);
+        const feather = Math.min(100, sweep + 30);
+        span.style.backgroundImage = `linear-gradient(90deg, #ffffff 0%, ${accent} ${sweep}%, rgba(255,255,255,0.58) ${feather}%)`;
+        span.style.webkitBackgroundClip = 'text';
+        span.style.backgroundClip = 'text';
+        span.style.color = 'transparent';
+        span.style.textShadow = 'none';
+        span.style.transform = `translateY(${(-1.0 * Math.sin(Math.PI * p)).toFixed(2)}px)${word.emphasis ? ' scale(1.04)' : ''}`;
+      } else if (spoken) {
+        const trail = 1 - smooth((timeMs - word.endMs) / 220);
+        if (word.emphasis) {
+          span.style.color = accent;
+          span.style.transform = 'scale(1.03)';
+        } else if (trail > 0.02) {
+          span.style.color = `color-mix(in srgb, ${accent} ${Math.round(trail * 42)}%, #ffffff)`;
+        } else {
+          span.style.color = '#ffffff';
+        }
       } else {
-        span.style.color = 'rgba(255, 255, 255, 0.56)';
+        const pre = smooth((timeMs - (word.startMs - 110)) / 110);
+        span.style.color = word.emphasis ? accent : `rgba(255, 255, 255, ${(0.56 + 0.16 * pre).toFixed(3)})`;
       }
-    } else if (active) {
-      // Smooth deterministic karaoke gradient sweep (Apple Music / Keynote style)
-      const sweep = Math.round(p * 100);
-      const feather = Math.min(100, sweep + 30);
-      span.style.backgroundImage = `linear-gradient(90deg, #ffffff 0%, ${accent} ${sweep}%, rgba(255,255,255,0.58) ${feather}%)`;
-      span.style.webkitBackgroundClip = 'text';
-      span.style.backgroundClip = 'text';
-      span.style.color = 'transparent';
-      span.style.textShadow = 'none';
-      span.style.transform = `translateY(${(-1.0 * Math.sin(Math.PI * p)).toFixed(2)}px)`;
-    } else if (spoken) {
-      const trail = 1 - smooth((timeMs - word.endMs) / 220);
-      if (word.emphasis) {
-        span.style.color = accent;
-      } else if (trail > 0.02) {
-        span.style.color = `color-mix(in srgb, ${accent} ${Math.round(trail * 42)}%, #ffffff)`;
-      } else {
-        span.style.color = '#ffffff';
-      }
-    } else {
-      const pre = smooth((timeMs - (word.startMs - 110)) / 110);
-      span.style.color = word.emphasis ? accent : `rgba(255, 255, 255, ${(0.56 + 0.16 * pre).toFixed(3)})`;
+      if (active) activeWord = word.word; lineEl.append(span);
     }
-    if (active) activeWord = word.word; block.append(span);
+    block.append(lineEl);
   }
   if (!cue.words?.length) block.textContent = cue.text;
   if (style.template === 'dual-lang' && cue.translation) { const translation = document.createElement('span'); translation.className = 'caption-translation'; translation.textContent = cue.translation; block.append(translation); }
@@ -127,10 +135,45 @@ function drawCaptions(timeMs, state) {
   block.style.transform = `translateY(${((1 - inP) * 6).toFixed(2)}px)`;
   captions.append(block); return activeWord;
 }
+function resetLayerStyle(el) {
+  if (!el) return;
+  el.style.opacity = ''; el.style.transform = ''; el.style.clipPath = ''; el.style.filter = ''; el.style.zIndex = '';
+}
+function applySceneTransition(inEl, outEl, tr) {
+  resetLayerStyle(inEl); resetLayerStyle(outEl);
+  glowVeil.style.opacity = '0';
+  if (!tr?.active || !inEl) return;
+  const p = Math.max(0, Math.min(1, tr.progress)), raw = Math.max(0, Math.min(1, tr.rawProgress));
+  if (outEl) outEl.style.zIndex = '1';
+  inEl.style.zIndex = '2';
+  if (tr.type === 'crossfade') {
+    inEl.style.opacity = p.toFixed(4);
+    if (outEl) outEl.style.opacity = (1 - p * 0.25).toFixed(4);
+  } else if (tr.type === 'zoom-push') {
+    inEl.style.opacity = Math.min(1, p * 1.25).toFixed(4);
+    inEl.style.transform = `scale(${(1.08 - 0.08 * p).toFixed(4)})`;
+    if (outEl) { outEl.style.opacity = (1 - p).toFixed(4); outEl.style.transform = `scale(${(1 - 0.05 * p).toFixed(4)})`; }
+  } else if (tr.type === 'slide-wipe') {
+    const pct = ((1 - p) * 100).toFixed(3);
+    inEl.style.clipPath = `inset(0 0 0 ${pct}%)`;
+    inEl.style.transform = `translateX(${((1 - p) * 4).toFixed(3)}%)`;
+    if (outEl) outEl.style.transform = `translateX(${(-p * 3).toFixed(3)}%)`;
+  } else if (tr.type === 'glow-dissolve') {
+    inEl.style.opacity = p.toFixed(4);
+    const bell = Math.sin(Math.PI * raw);
+    inEl.style.filter = `brightness(${(1 + bell * 0.28).toFixed(3)})`;
+    if (outEl) outEl.style.filter = `brightness(${(1 + bell * 0.22).toFixed(3)})`;
+    glowVeil.style.opacity = (bell * 0.72).toFixed(4);
+  }
+}
 window.__CV_STAGE__ = {
   async prepare(timeMs) {
     const state = sampleTimelineState(timeline, timeMs), source = project.tracks.visual[state.sceneIndex];
     if (source.type === 'code-scene') await getScene({ ...source, startMs: state.scene.startMs, durationMs: state.scene.durationMs });
+    if (state.sceneTransition?.active && state.sceneTransition.prevSceneIndex >= 0) {
+      const prev = project.tracks.visual[state.sceneTransition.prevSceneIndex], prevTiming = timeline.scenes[state.sceneTransition.prevSceneIndex];
+      if (prev?.type === 'code-scene') await getScene({ ...prev, startMs: prevTiming.startMs, durationMs: prevTiming.durationMs });
+    }
   },
   async init(input) {
     project = input.project; timeline = buildTimeline(project); baseUrl = input.baseUrl; width = input.width; height = input.height; frames = {};
@@ -146,21 +189,47 @@ window.__CV_STAGE__ = {
     const scene = { ...project.tracks.visual[state.sceneIndex], startMs: state.scene.startMs, durationMs: state.scene.durationMs }, activeWord = drawCaptions(sourceTime, state);
     const sameScene = lastSceneId === scene.id;
     lastSceneId = scene.id;
-    for (const iframe of sceneFrames.values()) iframe.style.visibility = 'hidden';
-    capture.style.display = scene.type === 'capture-step' ? 'block' : 'none'; clip.style.display = scene.type === 'video-clip' ? 'block' : 'none';
-    if (scene.type === 'capture-step') drawTimelineFrame(capture.getContext('2d'), timeline, frames, timeMs, width, height, { showLabels: !project.tracks.captions.length });
-    else if (scene.type === 'code-scene') {
-      const iframe = await getScene(scene);
-      const revealed = iframe.style.visibility !== 'visible';
-      iframe.style.visibility = 'visible';
-      if (revealed) await new Promise((resolve) => requestAnimationFrame(resolve));
-      const localTime = sourceTime - scene.startMs + (scene.sourceOffsetMs || 0);
-      await sceneCommand(iframe, 'seek', [localTime, { progress: Math.min(1, Math.max(0, localTime / (scene.originalDurationMs || scene.durationMs))), frameIndex, audioEnergy, activeWord }]);
-    } else await mediaFrame(clip, scene.src, (scene.trimStartMs || 0) + (sourceTime - scene.startMs) * (scene.playbackRate || 1));
+    const tr = state.sceneTransition;
+    for (const iframe of sceneFrames.values()) { iframe.style.visibility = 'hidden'; resetLayerStyle(iframe); }
+    resetLayerStyle(capture); resetLayerStyle(clip); glowVeil.style.opacity = '0';
+    capture.style.display = 'none'; clip.style.display = 'none';
+
+    async function renderLayer(targetScene, targetSourceTime, targetOutputTime) {
+      if (targetScene.type === 'capture-step') {
+        capture.style.display = 'block';
+        drawTimelineFrame(capture.getContext('2d'), timeline, frames, targetOutputTime, width, height, { showLabels: !project.tracks.captions.length });
+        return capture;
+      }
+      if (targetScene.type === 'code-scene') {
+        const iframe = await getScene(targetScene);
+        const revealed = iframe.style.visibility !== 'visible';
+        iframe.style.visibility = 'visible';
+        if (revealed) await new Promise((resolve) => requestAnimationFrame(resolve));
+        const localTime = targetSourceTime - targetScene.startMs + (targetScene.sourceOffsetMs || 0);
+        await sceneCommand(iframe, 'seek', [localTime, { progress: Math.min(1, Math.max(0, localTime / (targetScene.originalDurationMs || targetScene.durationMs))), frameIndex, audioEnergy, activeWord }]);
+        return iframe;
+      }
+      clip.style.display = 'block';
+      await mediaFrame(clip, targetScene.src, (targetScene.trimStartMs || 0) + (targetSourceTime - targetScene.startMs) * (targetScene.playbackRate || 1));
+      return clip;
+    }
+
+    let outEl = null;
+    if (tr?.active && tr.prevSceneIndex >= 0) {
+      const prevTiming = timeline.scenes[tr.prevSceneIndex];
+      const prevScene = { ...project.tracks.visual[tr.prevSceneIndex], startMs: prevTiming.startMs, durationMs: prevTiming.durationMs };
+      if (prevScene.type !== scene.type || prevScene.type === 'code-scene') {
+        const prevSourceTime = Math.max(prevTiming.startMs, prevTiming.endMs - 1);
+        outEl = await renderLayer(prevScene, prevSourceTime, prevSourceTime);
+      }
+    }
+    const inEl = await renderLayer(scene, sourceTime, timeMs);
+    applySceneTransition(inEl, outEl, tr);
+
     await drawWebcam(sourceTime, state);
     void document.body.offsetHeight;
     if (!fontsSettled || !steady || !sameScene) { await document.fonts.ready; fontsSettled = true; }
-    await new Promise((resolve) => requestAnimationFrame(() => (livePreview || (steady && sameScene)) ? resolve() : requestAnimationFrame(resolve)));
+    await new Promise((resolve) => requestAnimationFrame(() => (livePreview || (steady && sameScene && !tr?.active)) ? resolve() : requestAnimationFrame(resolve)));
     return { sceneId: scene.id, activeWord, timeMs };
   },
   async destroy() { for (const iframe of sceneFrames.values()) { await sceneCommand(iframe, 'destroy', []); iframe.remove(); } sceneFrames.clear(); videos.clear(); },

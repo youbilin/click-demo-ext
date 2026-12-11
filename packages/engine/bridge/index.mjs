@@ -25,6 +25,7 @@ import { createStudioService } from './studio.mjs';
 import { transcribeAudioTrack } from '../ai-router/asr.mjs';
 import { exportHtml, exportArticle, exportGif, exportDelivery } from '../render/deliverables.mjs';
 import { listenLoopback } from '../net.mjs';
+import { watchAssetsLibrary } from '../assets-library.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url)), sha = (value) => createHash('sha256').update(value).digest('hex');
 function equal(a, b) { const x = Buffer.from(a || ''), y = Buffer.from(b || ''); return x.length === y.length && timingSafeEqual(x, y); }
@@ -190,9 +191,10 @@ export async function startBridge(options = {}) {
   try { await listen(options.port ?? config.bridge.port); } catch (e) { if (e.code !== 'EADDRINUSE') throw e; await listen(0); }
   const runtime = { version: '2.0.0', port, token, pid: process.pid, workspaceDir, instanceId }; privateRuntime(runtimeFile, runtime); refreshWatchers();
   const workspaceWatcher = watch(workspaceDir, refreshWatchers); workspaceWatcher.on('error', () => {});
+  const assetsWatcher = watchAssetsLibrary(configDir, ({ kind }) => emit(null, 'assets.updated', { kind }));
   const maintenance = setInterval(() => { for (const [ticket, proof] of tickets) if (proof.expires < Date.now()) tickets.delete(ticket); refreshWatchers(); }, 1500); maintenance.unref();
   return { runtime, server, wss, projectPath, audit, emit, submitJob,
     get pairingCode() { return Buffer.from(JSON.stringify({ port, code: pairing.code })).toString('base64url'); },
-    async close() { closed = true; clearInterval(maintenance); workspaceWatcher.close(); for (const { watcher, stop } of watchers.values()) { watcher.close(); stop(); } for (const ws of clients.keys()) ws.terminate(); await new Promise((resolve) => wss.close(resolve)); for (const job of jobs.values()) job.controller?.abort(); if (stagePreview) await stagePreview.stage.close(); await studio.close(); await importScanner?.close(); await new Promise((resolve) => server.close(resolve)); if (existsSync(runtimeFile) && JSON.parse(readFileSync(runtimeFile, 'utf8')).instanceId === instanceId) unlinkSync(runtimeFile); },
+    async close() { closed = true; clearInterval(maintenance); workspaceWatcher.close(); assetsWatcher.close(); for (const { watcher, stop } of watchers.values()) { watcher.close(); stop(); } for (const ws of clients.keys()) ws.terminate(); await new Promise((resolve) => wss.close(resolve)); for (const job of jobs.values()) job.controller?.abort(); if (stagePreview) await stagePreview.stage.close(); await studio.close(); await importScanner?.close(); await new Promise((resolve) => server.close(resolve)); if (existsSync(runtimeFile) && JSON.parse(readFileSync(runtimeFile, 'utf8')).instanceId === instanceId) unlinkSync(runtimeFile); },
   };
 }

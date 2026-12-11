@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { createProject } from '../../core/model.js';
 import { buildTimeline } from '../../core/motion-engine.js';
-import { alignKnownScript, captionsForVoiceover, parseSubtitles } from '../../core/captions.js';
+import { alignKnownScript, applyEmphasisToWords, captionsForVoiceover, parseSubtitles, stripEmphasisMarkup } from '../../core/captions.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject } from '../workspace.mjs';
 import { createSecretStore, readUserConfig, validateProviderUrl } from '../config/index.mjs';
 import { decodeAudio, pcmToWav, probeMedia, runMediaCommand } from '../render/media.mjs';
@@ -116,7 +116,8 @@ export async function synthesizeText(projectDir, text, options = {}) {
     const secretStore = options.secretStore || createSecretStore(options.configDir);
     for (const part of parts) {
       if (part.pauseMs !== undefined) { rendered.push({ ...part, samples: new Float32Array(Math.round(part.pauseMs * 48)) }); continue; }
-      const result = await providerRequest(part.text, profile, { ...options, secretStore, projectDir });
+      const speakText = stripEmphasisMarkup(part.text);
+      const result = await providerRequest(speakText, profile, { ...options, secretStore, projectDir });
       const temporary = resolveProjectAsset(projectDir, `audio/voice/.tts_${randomUUID()}.${result.extension}`);
       try {
         atomicWrite(temporary, result.audio);
@@ -125,7 +126,9 @@ export async function synthesizeText(projectDir, text, options = {}) {
         const decoded = await decodeAudio(temporary, options);
         const validWords = (result.words || []).filter((word) => word.word && Number.isFinite(word.startMs) && word.endMs > word.startMs && word.startMs < measured.durationMs)
           .map((word) => ({ ...word, endMs: Math.min(measured.durationMs, word.endMs) }));
-        const timing = validWords.length ? { words: validWords, alignment: result.alignment || 'provider' } : alignKnownScript(part.text, decoded.samples, decoded.sampleRate);
+        const timing = validWords.length
+          ? { words: applyEmphasisToWords(validWords, part.text), alignment: result.alignment || 'provider' }
+          : alignKnownScript(part.text, decoded.samples, decoded.sampleRate);
         rendered.push({ ...result, ...timing, samples: decoded.samples, durationMs: decoded.durationMs });
       } finally { if (existsSync(temporary)) unlinkSync(temporary); }
     }

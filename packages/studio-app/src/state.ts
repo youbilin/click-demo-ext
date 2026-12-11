@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { api } from './api';
 import { normalizeProject, editorTimeline } from './core';
-import type { Project, ProjectRow, Selection, VisualSkill, BridgeEvent, RenderJob } from './types';
+import type { Project, ProjectRow, Selection, VisualSkill, BgmTrack, BridgeEvent, RenderJob } from './types';
 type View = 'hub' | 'editor' | 'article' | 'cover' | 'dubbing';
-interface EditorState { project: Project | null; projects: ProjectRow[]; skills: VisualSkill[]; presets: any; selection: Selection; view: View; tab: 'script' | 'scenes' | 'media';
+interface EditorState { project: Project | null; projects: ProjectRow[]; skills: VisualSkill[]; bgmTracks: BgmTrack[]; presets: any; selection: Selection; view: View; tab: 'script' | 'scenes' | 'media';
   connected: boolean; online: boolean; busy: number; error: string; notice: string; undoCount: number; redoCount: number; jobs: RenderJob[]; activity: BridgeEvent[]; settings: boolean; theme: string; dubbingMode: string }
-let snapshot: EditorState = { project: null, projects: [], skills: [], presets: null, selection: null, view: 'hub', tab: 'script', connected: false, online: false, busy: 0, error: '', notice: '',
+let snapshot: EditorState = { project: null, projects: [], skills: [], bgmTracks: [], presets: null, selection: null, view: 'hub', tab: 'script', connected: false, online: false, busy: 0, error: '', notice: '',
   undoCount: 0, redoCount: 0, jobs: [], activity: [], settings: false, theme: localStorage.getItem('clickvideo.theme.v2') || 'dark', dubbingMode: 'scene-by-scene' };
 const listeners = new Set<() => void>(), transportListeners = new Set<() => void>();
 let transport = { timeMs: 0, playing: false }, undoStack: Project[] = [], redoStack: Project[] = [], mutation = Promise.resolve(), stopEvents: (() => void) | null = null, stopNative: (() => void) | null = null, openSequence = 0;
@@ -35,6 +35,10 @@ async function eventReceived(event: BridgeEvent) {
     if (snapshot.project?.projectId !== event.projectId) await studio.open(event.projectId!);
     set({ view: 'dubbing', dubbingMode: event.mode || 'scene-by-scene', selection: event.blockId ? { track: 'visual', id: snapshot.project?.script.blocks.find((block) => block.id === event.blockId)?.sceneId || '' } : snapshot.selection });
   }
+  if (event.type === 'assets.updated') {
+    const [skills, bgm] = await Promise.all([api.skills().catch(() => ({ skills: snapshot.skills })), api.bgmTracks().catch(() => ({ tracks: snapshot.bgmTracks }))]);
+    set({ skills: skills.skills, bgmTracks: bgm.tracks, notice: '本地资产库已热更新' });
+  }
   if (event.type.startsWith('render.') || event.type === 'tts.ready') { set({ jobs: (await api.jobs()).jobs }); if (event.type === 'render.completed' || event.type === 'tts.ready') { if (snapshot.project?.projectId === event.projectId) await refreshProject(event.projectId!); } }
 }
 async function runMutation(change: (project: Project) => Project | Promise<Project>, action?: { tool: string; args: any }, remote?: (project: Project) => Promise<Project>) {
@@ -57,8 +61,8 @@ export const studio = {
   async initialize() {
     const hash = new URLSearchParams(location.hash.slice(1)); const proof = hash.get('pair'); if (proof) { history.replaceState(null, '', location.pathname + location.search); await api.pair(proof); }
     if (!await api.connect()) return;
-    const [projects, skills, presets, jobs] = await Promise.all([api.projects(), api.skills(), api.presets(), api.jobs()]);
-    set({ connected: true, projects: projects.projects, skills: skills.skills, presets, jobs: jobs.jobs }); stopEvents?.(); stopEvents = await api.subscribe((event) => { eventReceived(event).catch(studio.error); }, (online) => set({ online }));
+    const [projects, skills, bgm, presets, jobs] = await Promise.all([api.projects(), api.skills(), api.bgmTracks().catch(() => ({ tracks: [] })), api.presets(), api.jobs()]);
+    set({ connected: true, projects: projects.projects, skills: skills.skills, bgmTracks: bgm.tracks, presets, jobs: jobs.jobs }); stopEvents?.(); stopEvents = await api.subscribe((event) => { eventReceived(event).catch(studio.error); }, (online) => set({ online }));
     stopNative?.(); if (window.__TAURI__) stopNative = await window.__TAURI__.event.listen('clickvideo://engine-event', (event) => { eventReceived(event.payload).catch(studio.error); });
   },
   async refreshProjects() { set({ projects: (await api.projects()).projects }); },

@@ -1,0 +1,28 @@
+{
+  "id": "product-spotlight-card",
+  "name": "产品聚焦演示卡",
+  "description": "带窗口壳、扫描光带与动态局部焦点框的产品演示舞台",
+  "category": "product",
+  "tags": ["spotlight", "product", "scanline", "demo"],
+  "durationMs": 5000,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": { "type": "string", "maxLength": 240 },
+      "subtitle": { "type": "string", "maxLength": 500 },
+      "windowTitle": { "type": "string", "maxLength": 120 },
+      "badge": { "type": "string", "maxLength": 80 },
+      "screenshot": { "type": "string", "maxLength": 500 },
+      "callout": { "type": "string", "maxLength": 160 },
+      "focusX": { "type": "number", "minimum": 0.1, "maximum": 0.9 },
+      "focusY": { "type": "number", "minimum": 0.1, "maximum": 0.9 },
+      "focusW": { "type": "number", "minimum": 0.12, "maximum": 0.8 },
+      "focusH": { "type": "number", "minimum": 0.12, "maximum": 0.8 }
+    },
+    "required": ["title"],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": ["obsidian-glass", "apple-ceramic", "editorial-paper", "cyber-terminal"]
+}

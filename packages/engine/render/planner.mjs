@@ -58,7 +58,10 @@ export function planRenderSegments(project, timeline, { fps, frameCount, pipelin
     const timeMs = (frame / fps) * 1000;
     const state = sampleTimelineState(timeline, timeMs);
     const visual = project.tracks.visual[state.sceneIndex];
-    const track = isSkiaScene(visual) ? 'skia' : 'dom';
+    const prevVisual = state.sceneTransition?.active && state.sceneTransition.prevSceneIndex >= 0
+      ? project.tracks.visual[state.sceneTransition.prevSceneIndex]
+      : null;
+    const track = isSkiaScene(visual) && (!prevVisual || isSkiaScene(prevVisual)) ? 'skia' : 'dom';
     const last = rawSegments.at(-1);
     if (last && last.track === track) {
       last.endFrame = frame + 1;

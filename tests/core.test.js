@@ -1456,7 +1456,7 @@ test('MCP server (mcp/server.mjs) handles stdio JSON-RPC 2.0, multimodal vision,
     assert.equal(init.result.serverInfo.name, 'clickdemo-mcp');
 
     const listed = await rpc('tools/list');
-    assert.equal(listed.result.tools.length, 43);
+    assert.equal(listed.result.tools.length, 44);
 
     const projects = await rpc('tools/call', { name: 'list_projects', arguments: {} });
     const parsedProjects = JSON.parse(projects.result.content[0].text);

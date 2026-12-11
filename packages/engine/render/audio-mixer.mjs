@@ -37,15 +37,26 @@ export async function normalizedVoice(file, projectDir, options = {}) {
 
 /** Fixed noise seed and the same typing schedule used by the visual renderer. */
 export function synthesizeSfx(kind, sampleRate = 48000, seed = 1) {
-  const durationMs = kind === 'whoosh' ? 190 : kind === 'typing' ? 28 : 42;
+  const durationMs = kind === 'soft-whoosh' ? 240 : kind === 'whoosh' ? 190 : kind === 'subtle-pop' ? 68 : kind === 'typing' ? 28 : 42;
   const samples = new Float32Array(Math.round(sampleRate * durationMs / 1000));
-  let random = seed | 0, smoothed = 0;
+  let random = seed | 0, smoothed = 0, band = 0;
   for (let i = 0; i < samples.length; i++) {
     random ^= random << 13; random ^= random >>> 17; random ^= random << 5;
     const noise = (random >>> 0) / 2147483648 - 1, t = i / sampleRate, p = i / samples.length;
     smoothed = smoothed * 0.87 + noise * 0.13;
-    samples[i] = kind === 'whoosh' ? smoothed * Math.sin(Math.PI * p) ** 2 * 0.5
-      : (noise * 0.13 + Math.sin(2 * Math.PI * (kind === 'typing' ? 1450 : 900) * t) * 0.16) * Math.exp(-p * 9);
+    if (kind === 'soft-whoosh') {
+      band = band * 0.92 + smoothed * 0.08;
+      const env = Math.sin(Math.PI * p) ** 1.8;
+      const shimmer = Math.sin(2 * Math.PI * (220 + 260 * p) * t) * 0.04;
+      samples[i] = (band * 0.55 + shimmer) * env;
+    } else if (kind === 'subtle-pop') {
+      const freq = 340 + 460 * Math.exp(-p * 6);
+      const env = Math.sin(Math.min(1, p * 8) * Math.PI * 0.5) * Math.exp(-p * 7.5);
+      samples[i] = (Math.sin(2 * Math.PI * freq * t) * 0.24 + smoothed * 0.05) * env;
+    } else {
+      samples[i] = kind === 'whoosh' ? smoothed * Math.sin(Math.PI * p) ** 2 * 0.5
+        : (noise * 0.13 + Math.sin(2 * Math.PI * (kind === 'typing' ? 1450 : 900) * t) * 0.16) * Math.exp(-p * 9);
+    }
   }
   return samples;
 }
@@ -54,7 +65,15 @@ export function sfxEvents(timeline, config = []) {
   const setting = config.find((item) => item.type === 'generated' || item.generated === true) || {};
   if (setting.enabled === false) return [];
   const events = [];
-  for (const scene of timeline.scenes) {
+  for (let i = 0; i < timeline.scenes.length; i++) {
+    const scene = timeline.scenes[i];
+    if (i > 0 && setting.transition !== false) {
+      const tr = scene.sceneTransition;
+      if (tr && tr.sfx !== 'none' && (tr.type !== 'cut' || tr.sfx === 'soft-whoosh' || tr.sfx === 'subtle-pop')) {
+        const kind = tr.sfx === 'subtle-pop' ? 'subtle-pop' : 'soft-whoosh';
+        events.push({ kind, timeMs: scene.startMs, volume: setting.transitionVolume ?? 0.26 });
+      }
+    }
     if (scene.type !== 'capture-step') continue;
     if (setting.click !== false && !['result', 'overview', 'pan'].includes(scene.kind)) events.push({ kind: 'click', timeMs: scene.startMs + scene.durationMs * 0.78, volume: setting.clickVolume ?? 0.35 });
     if (setting.typing !== false) for (const time of scene.typingSchedule?.sfxTimes || []) events.push({ kind: 'typing', timeMs: scene.startMs + time, volume: setting.typingVolume ?? 0.24 });

@@ -29,15 +29,20 @@ const props = {
   'split-compare': { title: '前后变化', beforeLabel: '原始步骤', afterLabel: '完成剪辑' },
   'news-editorial': { title: '让创作回到内容', source: 'ClickVideo Studio', summary: '代码场景与实操录屏可以混合编排。', quote: '每一帧都能准确回到指定时间。', facts: ['60fps', '本地渲染'] },
   'outro-cta': { title: '开始你的演示', url: 'github.com/youbilin/click-demo-ext' },
+  'bento-feature-grid': { title: '核心能力一览', badge: 'v3', items: [{ title: '双管线渲染', metric: '5×', description: 'Skia 直通硬件编码' }, { title: '本地优先', metric: '100%', description: '零云端依赖' }, { title: '词级字幕', metric: '60fps', description: '渐进扫色高亮' }] },
+  'flow-architecture': { title: '从录制到成片', steps: [{ title: '采集', detail: '60fps 硬件抓屏' }, { title: '编排', detail: '多轨精剪与脚本' }, { title: '渲染', detail: '双管线极速出片' }] },
+  'problem-solution-split': { title: '为什么升级 v3', problems: ['单进程软编太慢', '切镜生硬缺音效'], solutions: ['Skia + 并行 Worker 硬编', '5 种转场与全局 SFX'], takeaway: '成片提速 5 倍，质感直逼发布会' },
+  'kinetic-quote-card': { kicker: '设计理念', quote: '把复杂留给工具，把表达还给内容。', highlight: '把表达还给内容', author: 'ClickVideo v3' },
+  'product-spotlight-card': { title: '局部聚焦演示', badge: 'Spotlight', windowTitle: 'ClickVideo Studio', callout: '一键导出 MP4', focusX: 0.55, focusY: 0.45, focusW: 0.32, focusH: 0.24 },
 };
-test('ten visual skills have bounded parameter schemas and reject unsupported props or executable links', (t) => {
-  const root = workspace(t); assert.equal(listVisualSkills().length, 10);
+test('fifteen visual skills have bounded parameter schemas and reject unsupported props or executable links', (t) => {
+  const root = workspace(t); assert.equal(listVisualSkills().length, 15);
   assert.throws(() => addPresetScene(root, { skillId: 'ranking-board', props: { items: [{ stars: 4 }] } }), /name/);
   assert.throws(() => addPresetScene(root, { skillId: 'hero-title', props: { title: 'Hello', unknown: true } }), /not supported/);
   assert.throws(() => addCodeScene(root, { source: '<script src="https://example.test/remote.js"></script><script>window.__CLICKVIDEO_SCENE__={}</script>' }), /local/);
 });
 
-test('all ten scenes render real Chromium frames and repeat exactly after reverse seeking', { skip: !hasBrowser }, async (t) => {
+test('all fifteen scenes render real Chromium frames and repeat exactly after reverse seeking', { skip: !hasBrowser }, async (t) => {
   const root = workspace(t), ids = [];
   for (const [skillId, input] of Object.entries(props)) ids.push(addPresetScene(root, { skillId, props: input, durationMs: 2000 }).sceneId);
   const stage = await openStage(root), timeline = buildTimeline(stage.project);

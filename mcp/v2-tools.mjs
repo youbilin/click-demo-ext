@@ -6,6 +6,7 @@ import { readProject, writeProject, createCheckpoint, restoreCheckpoint } from '
 import { readUserConfig, getUserPresets } from '../packages/engine/config/index.mjs';
 import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInputStep, setWebcamLayout, setBgmAndSfx, dubbingStatus } from '../packages/engine/editing.mjs';
 import { listVisualSkills, addCodeSceneChecked, addPresetSceneChecked } from '../packages/engine/scenes.mjs';
+import { listBgmTracks } from '../packages/engine/assets-library.mjs';
 import { bridgeRequest, readRuntime } from '../packages/engine/bridge/client.mjs';
 
 const string = { type: 'string' }, boolean = { type: 'boolean' }, object = { type: 'object' };
@@ -34,13 +35,14 @@ export const V2_TOOLS = [
     trackId: string, audioPath: string, sceneId: string, script: string, provider: enumeration(['script-vad', 'sensevoice-onnx', 'openai-compatible']),
     subtitlePath: string, subtitles: string, preferScript: boolean, scriptAwareCorrection: boolean, removeSilence: boolean, removeRetakes: boolean, alignTimeline: boolean,
     language: string, autoDownload: boolean }),
-  tool('set_bgm_and_sfx', 'Import/configure BGM and ducking, and select deterministic click/typing/transition sound styles.', { bgmPath: string, bgm: { type: 'array', items: object }, volume: number(0, 1), duckingDb: number(-40, 0), sfx: object }),
+  tool('set_bgm_and_sfx', 'Import/configure BGM (by file path or library bgmTrackId) and ducking, and select deterministic click/typing/transition sound styles.', { bgmPath: string, bgmTrackId: string, bgm: { type: 'array', items: object }, volume: number(0, 1), duckingDb: number(-40, 0), sfx: object }),
+  tool('list_bgm_tracks', 'List all built-in and local user (~/.clickvideo/bgm/) BGM tracks with duration, mood, BPM and source metadata.', {}, [], true),
   tool('plan_camera_clusters', 'Plan calm/dynamic-pan/classic camera blocks or replace manual Z1 blocks. Nearby targets share a stable scale.', {
     mode: enumeration(['calm', 'dynamic-pan', 'classic']), policy: object, blocks: { type: 'array', items: cameraBlock } }),
   tool('update_input_step', 'Correct recorded typing, its speed or style/micro-frame replay. Protected fields remain masked.', { stepId: string, stepIndex: { type: 'integer', minimum: 1 },
     typedText: { ...string, maxLength: 16000 }, charDelayMs: number(12, 500), renderMode: enumeration(['style-typewriter', 'micro-clip']), input: object }),
   tool('set_webcam_layout', 'Set camera mask, corner, size, target avoidance and timed half/full-screen layout overrides.', { trackId: string, mask: enumeration(['circle', 'rounded-rect', 'none', 'portrait']), layout: object }),
-  tool('list_visual_skills', 'List the ten offline visual presets with complete props schemas, default durations and themes.', {}, [], true),
+  tool('list_visual_skills', 'List all 15 built-in offline visual skills merged with local user (~/.clickvideo/skills/) skills, including props schemas, source, category, tags and themes.', {}, [], true),
   tool('add_preset_scene', 'Insert or replace a visual preset after three actual Chromium keyframe checks and deterministic reverse-seek validation.', {
     skillId: string, props: object, durationMs: number(1, 1800000), theme: enumeration(SCENE_THEMES), index: { type: 'integer', minimum: 0 }, replaceSceneId: string,
   }, ['projectPath', 'skillId']),
@@ -123,7 +125,8 @@ export async function handleV2Tool(name, args, context) {
     case 'update_input_step': { const result = updateInputStep(path, options); return textResult({ ...compact(result), input: (args.stepId ? result.project.steps.find((step) => step.id === args.stepId) : result.project.steps[(args.stepIndex || 1) - 1])?.input }); }
     case 'set_webcam_layout': { const result = setWebcamLayout(path, options); return textResult({ ...compact(result), webcam: result.project.tracks.webcam }); }
     case 'set_bgm_and_sfx': return textResult(compact(await setBgmAndSfx(path, { ...options, ...(args.bgmPath ? { bgmPath: resolvePath(args.bgmPath) } : {}) })));
-    case 'list_visual_skills': return textResult({ skills: listVisualSkills() });
+    case 'list_bgm_tracks': return textResult({ tracks: await listBgmTracks({ configDir }) });
+    case 'list_visual_skills': return textResult({ skills: listVisualSkills({ configDir }) });
     case 'add_code_scene': return mediaResult(await addCodeSceneChecked(path, { ...options, source: args.source || (args.sourcePath ? readFileSync(resolvePath(args.sourcePath), 'utf8') : '') }), textResult);
     case 'add_preset_scene': return mediaResult(await addPresetSceneChecked(path, options), textResult);
     case 'synthesize_voiceover': { const { synthesizeVoiceover } = await import('../packages/engine/ai-router/tts.mjs'); return textResult(await synthesizeVoiceover(path, options)); }

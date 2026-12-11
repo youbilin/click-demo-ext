@@ -1,4 +1,4 @@
-import type { Runtime, Project, ProjectRow, VisualSkill, BridgeEvent, RenderJob } from './types';
+import type { Runtime, Project, ProjectRow, VisualSkill, BgmTrack, BridgeEvent, RenderJob } from './types';
 export class BridgeApi {
   runtime: Runtime | null = null;
   get baseUrl() { if (!this.runtime) throw new Error('请先连接本机工作台。'); return `http://127.0.0.1:${this.runtime.port}`; }
@@ -32,6 +32,13 @@ export class BridgeApi {
   patch(project: Project, expectedRevision: number) { return this.request<{ project: Project }>(`/v1/projects/${project.projectId}`, { method: 'PATCH', body: JSON.stringify({ expectedRevision, project, updatedBy: 'studio' }) }); }
   action(id: string, revision: number, tool: string, args: any) { return this.request(`/v1/projects/${id}/actions`, { method: 'POST', body: JSON.stringify({ expectedRevision: revision, tool, args }) }); }
   skills() { return this.request<{ skills: VisualSkill[] }>('/v1/skills'); }
+  bgmTracks() { return this.request<{ tracks: BgmTrack[] }>('/v1/bgm'); }
+  bgmAudioPath(id: string) { return `/v1/bgm/${encodeURIComponent(id)}/audio`; }
+  async importBgmToLibrary(file: File) {
+    if (file.size > 64 * 1024 * 1024) throw new Error('请选择小于 64MB 的音频文件。');
+    const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+    return this.request<{ track: BgmTrack; tracks: BgmTrack[] }>('/v1/bgm/import', { method: 'POST', body: JSON.stringify({ dataUrl, name: file.name }) });
+  }
   presets() { return this.request('/v1/settings/presets'); }
   jobs() { return this.request<{ jobs: RenderJob[] }>('/v1/render/jobs'); }
   submitJob(projectId: string, kind: string, options: any = {}) { return this.request<{ id: string }>('/v1/render/jobs', { method: 'POST', body: JSON.stringify({ projectId, kind, options }) }); }

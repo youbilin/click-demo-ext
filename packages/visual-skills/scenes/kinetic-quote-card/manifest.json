@@ -1,0 +1,22 @@
+{
+  "id": "kinetic-quote-card",
+  "name": "动能金句排版",
+  "description": "大字动能排布、关键词扫光下划线与声浪背景呼吸",
+  "category": "editorial",
+  "tags": ["quote", "chapter", "highlight", "kinetic"],
+  "durationMs": 4500,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "quote": { "type": "string", "maxLength": 360 },
+      "highlight": { "type": "string", "maxLength": 120 },
+      "author": { "type": "string", "maxLength": 120 },
+      "kicker": { "type": "string", "maxLength": 100 }
+    },
+    "required": ["quote"],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": ["obsidian-glass", "apple-ceramic", "editorial-paper", "cyber-terminal"]
+}

@@ -132,6 +132,8 @@ export async function renderSkiaSegment({
   ensureSkiaFonts();
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
+  let scratchCanvas = null;
+  let scratchCtx = null;
   const loadedFrames = await preloadSkiaFrames(safeFrames, timeline);
   const clipReaders = new Map();
   const webcam = createWebcamManager(project, projectDir, {
@@ -141,7 +143,7 @@ export async function renderSkiaSegment({
     inputFormat: 'rawvideo', width, height, fps, encoder, preset, ffmpeg, segment, signal,
   });
 
-  async function drawVideoClip(scene, sourceTime) {
+  async function drawVideoClip(targetCtx, scene, sourceTime) {
     const playbackRate = scene.playbackRate || 1;
     const clipTimeMs = Math.max(0, (scene.trimStartMs || 0) + (sourceTime - scene.startMs) * playbackRate);
     const targetFrame = Math.max(0, Math.round((sourceTime - scene.startMs) * fps / 1000));
@@ -173,10 +175,20 @@ export async function renderSkiaSegment({
 
     if (entry.lastBytes) {
       const img = new ImageData(new Uint8ClampedArray(entry.lastBytes.buffer, entry.lastBytes.byteOffset, entry.lastBytes.byteLength), width, height);
-      ctx.putImageData(img, 0, 0);
+      targetCtx.putImageData(img, 0, 0);
     } else {
-      ctx.fillStyle = '#090d16';
-      ctx.fillRect(0, 0, width, height);
+      targetCtx.fillStyle = '#090d16';
+      targetCtx.fillRect(0, 0, width, height);
+    }
+  }
+
+  async function drawSceneSurface(targetCtx, scene, sourceTime, outputTime) {
+    targetCtx.fillStyle = '#090d16';
+    targetCtx.fillRect(0, 0, width, height);
+    if (scene.type === 'capture-step') {
+      drawTimelineFrame(targetCtx, timeline, loadedFrames, outputTime, width, height, { showLabels });
+    } else if (scene.type === 'video-clip') {
+      await drawVideoClip(targetCtx, scene, sourceTime);
     }
   }
 
@@ -191,14 +203,51 @@ export async function renderSkiaSegment({
       const sourceTime = state.sourceTimeMs ?? timeMs;
       const visual = project.tracks.visual[state.sceneIndex];
       const scene = { ...visual, startMs: state.scene.startMs, durationMs: state.scene.durationMs };
+      const tr = state.sceneTransition;
 
-      ctx.fillStyle = '#090d16';
-      ctx.fillRect(0, 0, width, height);
+      if (tr?.active && tr.prevSceneIndex >= 0) {
+        if (!scratchCanvas) { scratchCanvas = createCanvas(width, height); scratchCtx = scratchCanvas.getContext('2d'); }
+        const prevTiming = timeline.scenes[tr.prevSceneIndex];
+        const prevScene = { ...project.tracks.visual[tr.prevSceneIndex], startMs: prevTiming.startMs, durationMs: prevTiming.durationMs };
+        const prevTime = Math.max(prevTiming.startMs, prevTiming.endMs - 1);
+        await drawSceneSurface(ctx, prevScene, prevTime, prevTime);
+        await drawSceneSurface(scratchCtx, scene, sourceTime, timeMs);
 
-      if (scene.type === 'capture-step') {
-        drawTimelineFrame(ctx, timeline, loadedFrames, timeMs, width, height, { showLabels });
-      } else if (scene.type === 'video-clip') {
-        await drawVideoClip(scene, sourceTime);
+        const p = Math.max(0, Math.min(1, tr.progress));
+        const raw = Math.max(0, Math.min(1, tr.rawProgress));
+        ctx.save();
+        if (tr.type === 'crossfade') {
+          ctx.globalAlpha = p;
+          ctx.drawImage(scratchCanvas, 0, 0);
+        } else if (tr.type === 'zoom-push') {
+          ctx.globalAlpha = Math.min(1, p * 1.25);
+          const s = 1.08 - 0.08 * p;
+          ctx.translate(width / 2, height / 2);
+          ctx.scale(s, s);
+          ctx.drawImage(scratchCanvas, -width / 2, -height / 2);
+        } else if (tr.type === 'slide-wipe') {
+          const clipX = width * (1 - p);
+          ctx.beginPath();
+          ctx.rect(clipX, 0, width - clipX, height);
+          ctx.clip();
+          ctx.drawImage(scratchCanvas, (1 - p) * width * 0.04, 0);
+        } else if (tr.type === 'glow-dissolve') {
+          ctx.globalAlpha = p;
+          ctx.drawImage(scratchCanvas, 0, 0);
+          const bell = Math.sin(Math.PI * raw);
+          ctx.globalAlpha = bell * 0.55;
+          const grad = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.max(width, height) * 0.6);
+          grad.addColorStop(0, 'rgba(125, 211, 252, 0.85)');
+          grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.32)');
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, width, height);
+        } else {
+          ctx.drawImage(scratchCanvas, 0, 0);
+        }
+        ctx.restore();
+      } else {
+        await drawSceneSurface(ctx, scene, sourceTime, timeMs);
       }
 
       if (webcam.hasTracks) {

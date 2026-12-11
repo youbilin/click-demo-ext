@@ -1,0 +1,34 @@
+{
+  "id": "flow-architecture",
+  "name": "流程与架构连线",
+  "description": "节点逐级点亮、发光数据脉冲连线与阶段状态徽章",
+  "category": "tutorial",
+  "tags": ["workflow", "architecture", "steps", "diagram"],
+  "durationMs": 5500,
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": { "type": "string", "maxLength": 240 },
+      "subtitle": { "type": "string", "maxLength": 600 },
+      "steps": {
+        "type": "array",
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string", "maxLength": 100 },
+            "detail": { "type": "string", "maxLength": 240 },
+            "badge": { "type": "string", "maxLength": 48 }
+          },
+          "required": ["title"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["title", "steps"],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 1,
+  "themes": ["obsidian-glass", "apple-ceramic", "editorial-paper", "cyber-terminal"]
+}

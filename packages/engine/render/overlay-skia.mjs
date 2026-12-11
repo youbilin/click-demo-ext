@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, GlobalFonts, ImageData } from '@napi-rs/canvas';
+import { balanceCaptionLines } from '../../core/captions.js';
 import { probeMedia } from './media.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -338,31 +339,31 @@ export function drawSkiaCaptions(ctx, project, timeline, sourceTimeMs, state, wi
   ctx.save();
   ctx.font = `600 ${fontSize}px ${fontFamily}`;
 
-  // Build token list with spacing matching stage.js
-  const tokens = words.map((word, index) => {
-    const gap = index && !/\p{Script=Han}/u.test(String(word.word) + String(words[index - 1].word)) ? ' ' : '';
-    const text = `${gap}${word.word}`;
-    const measured = ctx.measureText(text).width;
-    return { ...word, text, width: measured };
-  });
-
-  // Wrap tokens into balanced lines if wider than max content width
+  // Use shared balanced line layout, then wrap only if still exceeding max content width.
   const maxContentW = Math.max(fontSize * 4, maxBoxWidth - padX * 2);
+  const balancedGroups = balanceCaptionLines(words, 16);
   const lines = [];
-  let currentLine = [];
-  let currentW = 0;
-  for (const token of tokens) {
-    if (currentLine.length && currentW + token.width > maxContentW) {
-      lines.push({ tokens: currentLine, width: currentW });
-      currentLine = [];
-      currentW = 0;
+  for (const group of balancedGroups) {
+    let currentLine = [];
+    let currentW = 0;
+    for (let index = 0; index < group.length; index += 1) {
+      const word = group[index];
+      const gap = index && !/\p{Script=Han}/u.test(String(word.word) + String(group[index - 1].word)) ? ' ' : '';
+      const rawText = `${gap}${word.word}`;
+      ctx.font = `${word.emphasis ? 800 : 600} ${fontSize}px ${fontFamily}`;
+      const rawW = ctx.measureText(rawText).width;
+      if (currentLine.length && currentW + rawW > maxContentW) {
+        lines.push({ tokens: currentLine, width: currentW });
+        currentLine = [];
+        currentW = 0;
+      }
+      const cleanText = !currentLine.length ? rawText.replace(/^\s+/, '') : rawText;
+      const widthAdj = cleanText === rawText ? rawW : ctx.measureText(cleanText).width;
+      currentLine.push({ ...word, text: cleanText, width: widthAdj });
+      currentW += widthAdj;
     }
-    const cleanText = !currentLine.length ? token.text.replace(/^\s+/, '') : token.text;
-    const widthAdj = cleanText === token.text ? token.width : ctx.measureText(cleanText).width;
-    currentLine.push({ ...token, text: cleanText, width: widthAdj });
-    currentW += widthAdj;
+    if (currentLine.length) lines.push({ tokens: currentLine, width: currentW });
   }
-  if (currentLine.length) lines.push({ tokens: currentLine, width: currentW });
 
   const translationText = template === 'dual-lang' && cue.translation ? String(cue.translation) : '';
   const transFontSize = fontSize * 0.65;
@@ -418,6 +419,7 @@ export function drawSkiaCaptions(ctx, project, timeline, sourceTimeMs, state, wi
       if (active) activeWord = token.word;
 
       ctx.save();
+      ctx.font = `${token.emphasis ? 800 : 600} ${fontSize}px ${fontFamily}`;
       if (template === 'minimal-outline') {
         ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
         ctx.shadowBlur = Math.max(4, 10 * (width / 1920));

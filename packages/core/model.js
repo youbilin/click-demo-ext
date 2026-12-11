@@ -16,6 +16,21 @@ export const SESSION_SCHEMA_VERSION = 4;
 export const VISUAL_SCENE_TYPES = ['capture-step', 'code-scene', 'video-clip'];
 export const CAMERA_MODES = ['calm', 'dynamic-pan', 'classic'];
 export const SCENE_THEMES = ['obsidian-glass', 'apple-ceramic', 'editorial-paper', 'cyber-terminal'];
+export const TRANSITION_TYPES = ['cut', 'crossfade', 'zoom-push', 'slide-wipe', 'glow-dissolve'];
+export const TRANSITION_SFX = ['auto', 'none', 'soft-whoosh', 'subtle-pop'];
+
+export function normalizeTransition(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const type = TRANSITION_TYPES.includes(raw.type) ? raw.type : 'cut';
+  const sfx = TRANSITION_SFX.includes(raw.sfx) ? raw.sfx : (type === 'cut' ? 'none' : 'auto');
+  if (type === 'cut' && sfx === 'none') return { type: 'cut', durationMs: 0, easing: 'smooth', sfx: 'none' };
+  return {
+    type,
+    durationMs: type === 'cut' ? 0 : Math.round(clamp(raw.durationMs ?? 320, 80, 1500)),
+    easing: ['smooth', 'spring', 'linear'].includes(raw.easing) ? raw.easing : 'smooth',
+    sfx,
+  };
+}
 export const DEFAULT_CAMERA_POLICY = Object.freeze({
   mode: 'calm', safeZoneFraction: 0.70, panMaxDiagonal: 0.35,
   maxConsecutiveZoomSteps: 4, pullOutOnPageChange: true, defaultScale: 1.65,
@@ -481,8 +496,10 @@ export function captureSceneToStep(scene) {
 }
 
 export function stepToCaptureScene(step, previous = {}) {
+  const transition = normalizeTransition(step.transition ?? previous.transition);
   return {
     ...structuredClone(previous), ...structuredClone(step), type: 'capture-step',
+    ...(transition ? { transition } : {}),
     frame: {
       before: safeAssetSource(step.frame ? step.frame.before : previous.frame?.before),
       after: safeAssetSource(step.frame ? step.frame.after : previous.frame?.after),
@@ -519,8 +536,10 @@ export function normalizeTracks(steps, raw = {}) {
       const step = steps[stepIndex++];
       if (step) visual.push(stepToCaptureScene(step, byId.get(step.id)));
     } else if (VISUAL_SCENE_TYPES.includes(scene?.type)) {
+      const transition = normalizeTransition(scene.transition);
       visual.push({ ...structuredClone(scene), id: projectKey(scene.id) || createId('scn'),
         ...(scene.type === 'code-scene' ? { entry: safeAssetSource(scene.entry) } : { src: safeAssetSource(scene.src) }),
+        ...(transition ? { transition } : {}),
         durationMs: clamp(scene.durationMs ?? 4000, 1, 3600000), holdMs: 0 });
     }
   }

@@ -12,6 +12,7 @@ import { mixProjectAudio } from '../render/audio-mixer.mjs';
 import { audioWaveform } from '../render/waveform.mjs';
 import { probeMedia, runMediaCommand } from '../render/media.mjs';
 import { listVisualSkills, addPresetSceneChecked, addCodeSceneChecked } from '../scenes.mjs';
+import { importUserBgm, importUserSkill, listBgmTracks, resolveBgmFile } from '../assets-library.mjs';
 import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInputStep, setWebcamLayout, setBgmAndSfx } from '../editing.mjs';
 import { selectBestCoverFrames } from '../cover-engine/index.mjs';
 import { mattePortrait } from '../cover-engine/matting.mjs';
@@ -40,7 +41,27 @@ export function createStudioService({ studioDir = join(ROOT, 'packages/studio-ap
   }
   async function route(req, res, url, { body, send, origin }) {
     if (url.pathname === '/v1/mcp/config' && req.method === 'GET') { send(res, 200, { mcpServers: { clickvideo: { command: process.execPath, args: [join(ROOT, 'mcp/server.mjs')], env: { CLICKVIDEO_CONFIG_DIR: configDir } } } }); return true; }
-    if (url.pathname === '/v1/skills' && req.method === 'GET') { send(res, 200, { skills: listVisualSkills() }); return true; }
+    if (url.pathname === '/v1/skills' && req.method === 'GET') { send(res, 200, { skills: listVisualSkills({ configDir }) }); return true; }
+    if (url.pathname === '/v1/skills/import' && req.method === 'POST') {
+      const input = await body(req);
+      const skill = importUserSkill({ configDir, id: input.id, manifest: input.manifest || {}, source: input.source, assets: input.assets || [] });
+      send(res, 201, { skill, skills: listVisualSkills({ configDir }) }); return true;
+    }
+    if (url.pathname === '/v1/bgm' && req.method === 'GET') { send(res, 200, { tracks: await listBgmTracks({ configDir }) }); return true; }
+    if (url.pathname === '/v1/bgm/import' && req.method === 'POST') {
+      const input = await body(req);
+      const data = /^data:audio\/[a-z0-9.+-]+(?:;[^;]+)?;base64,([\s\S]+)$/i.exec(input.dataUrl || '');
+      if (!data) throw new Error('Import an audio file (MP3, WAV, OGG, M4A, FLAC).');
+      const track = await importUserBgm({ configDir, name: input.name || 'track.mp3', bytes: Buffer.from(data[1], 'base64'), mood: input.mood, bpm: input.bpm });
+      send(res, 201, { track, tracks: await listBgmTracks({ configDir }) }); return true;
+    }
+    const bgmAudio = /^\/v1\/bgm\/([^/]+)\/audio$/.exec(url.pathname);
+    if (bgmAudio && req.method === 'GET') {
+      const resolved = await resolveBgmFile(decodeURIComponent(bgmAudio[1]), { configDir });
+      const mime = { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.flac': 'audio/flac' }[extname(resolved.filePath).toLowerCase()] || 'audio/wav';
+      res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=120', 'X-Content-Type-Options': 'nosniff' });
+      res.end(readFileSync(resolved.filePath)); return true;
+    }
     if (url.pathname === '/v1/settings/tts-test' && req.method === 'POST') { const input = await body(req), dir = join(configDir, 'preview-storage'); mkdirSync(dir, { recursive: true }); const result = await synthesizeText(dir, String(input.text || '现在开始，用清晰的讲解展示你的作品。').slice(0, 300), { configDir }); send(res, 200, { durationMs: result.durationMs, audio: `data:audio/wav;base64,${readFileSync(resolveProjectAsset(dir, result.src)).toString('base64')}` }); return true; }
     if (url.pathname === '/v1/settings/models' && req.method === 'GET') { send(res, 200, { models: [{ id: MODNET.id, name: '人像抠图 MODNet', size: MODNET.size, installed: existsSync(join(configDir, 'models', MODNET.filename)) }, { id: SENSEVOICE.id, name: 'SenseVoice 离线字幕', installed: existsSync(join(configDir, 'models', SENSEVOICE.id, 'model.int8.onnx')) }] }); return true; }
     if (url.pathname === '/v1/settings/models' && req.method === 'POST') { const input = await body(req); if (input.id === MODNET.id) await ensureModel(MODNET, { configDir }); else if (input.id === SENSEVOICE.id) await ensureSenseVoice({ configDir }); else throw new Error('Unknown model.'); send(res, 200, { ok: true }); return true; }

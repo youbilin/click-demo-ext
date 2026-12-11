@@ -24,11 +24,91 @@ export function scriptWords(text) {
   return words;
 }
 
+/** Parses Markdown-style **emphasized** spans into plain text and emphasized word sets. */
+export function parseEmphasisMarkup(text) {
+  const raw = String(text ?? '');
+  const emphasized = [];
+  const plainText = raw.replace(/\*\*([^*\n]+?)\*\*/g, (_, inner) => {
+    const clean = inner.trim();
+    if (clean) {
+      for (const token of scriptWords(clean)) {
+        const key = token.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+        if (key) emphasized.push(key);
+      }
+    }
+    return inner;
+  });
+  return { plainText, emphasizedWords: emphasized };
+}
+
+export function stripEmphasisMarkup(text) {
+  return parseEmphasisMarkup(text).plainText;
+}
+
+export function applyEmphasisToWords(words, sourceText) {
+  if (!Array.isArray(words) || !words.length) return words || [];
+  const { emphasizedWords } = parseEmphasisMarkup(sourceText);
+  if (!emphasizedWords.length) return words;
+  const remaining = [...emphasizedWords];
+  return words.map((item) => {
+    const key = String(item.word || '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+    const matchIndex = key ? remaining.indexOf(key) : -1;
+    if (matchIndex >= 0) {
+      remaining.splice(matchIndex, 1);
+      return { ...item, emphasis: true };
+    }
+    return item;
+  });
+}
+
+const wordUnits = (word) => (/\p{Script=Han}/u.test(word) ? Array.from(word).length : Math.max(1.8, word.length * 0.55));
+
+/**
+ * Splits a caption's words into visually balanced lines (preferring 2 balanced lines
+ * over an unbalanced 1-word orphan tail).
+ */
+export function balanceCaptionLines(words, maxUnits = 16) {
+  if (!Array.isArray(words) || !words.length) return [];
+  const total = words.reduce((sum, item) => sum + wordUnits(String(item.word || '')), 0);
+  if (total <= maxUnits || words.length <= 2) return [words];
+  if (total <= maxUnits * 2) {
+    const target = total / 2;
+    let bestIndex = Math.floor(words.length / 2);
+    let bestScore = Infinity;
+    let running = 0;
+    for (let i = 1; i < words.length; i += 1) {
+      running += wordUnits(String(words[i - 1].word || ''));
+      const right = total - running;
+      const punctBonus = /[，、；：,;。.!?！？]$/u.test(String(words[i - 1].word || '')) ? -2.2 : 0;
+      const orphanPenalty = (i === 1 || i === words.length - 1) ? 4 : 0;
+      const score = Math.abs(running - target) + Math.max(0, running - maxUnits) * 3 + Math.max(0, right - maxUnits) * 3 + punctBonus + orphanPenalty;
+      if (score < bestScore) { bestScore = score; bestIndex = i; }
+    }
+    return [words.slice(0, bestIndex), words.slice(bestIndex)];
+  }
+  const lines = [];
+  let line = [];
+  let units = 0;
+  for (const item of words) {
+    const u = wordUnits(String(item.word || ''));
+    if (line.length && units + u > maxUnits) {
+      lines.push(line);
+      line = [];
+      units = 0;
+    }
+    line.push(item);
+    units += u;
+  }
+  if (line.length) lines.push(line);
+  return lines;
+}
+
 export function alignKnownScript(text, samples, sampleRate = 48000, options = {}) {
+  const { plainText } = parseEmphasisMarkup(text);
   const durationMs = samples.length / sampleRate * 1000;
   const detected = speechRegions(samples, sampleRate, options);
   const regions = detected.length ? detected : [{ startMs: 0, endMs: durationMs }];
-  const tokens = scriptWords(text);
+  const tokens = scriptWords(plainText);
   const weights = tokens.map((word) => /\p{Script=Han}/u.test(word) ? Array.from(word).length : Math.max(1, word.replace(/[^\p{L}\p{N}]/gu, '').length / 3));
   const total = weights.reduce((sum, value) => sum + value, 0) || 1;
   const voicedMs = regions.reduce((sum, region) => sum + region.endMs - region.startMs, 0);
@@ -38,10 +118,11 @@ export function alignKnownScript(text, samples, sampleRate = 48000, options = {}
     return regions.at(-1).endMs;
   };
   let consumed = 0;
-  const words = tokens.map((word, index) => {
+  const rawWords = tokens.map((word, index) => {
     const startMs = at(consumed / total * voicedMs); consumed += weights[index];
     return { word, startMs: Math.round(startMs), endMs: Math.round(at(consumed / total * voicedMs)), emphasis: false };
   });
+  const words = applyEmphasisToWords(rawWords, text);
   return { words, regions, alignment: detected.length ? 'vad-estimated' : 'duration-estimated', durationMs: Math.round(durationMs) };
 }
 
