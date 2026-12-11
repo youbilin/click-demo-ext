@@ -4,10 +4,10 @@ import { createProject } from '../../core/model.js';
 import { buildTimeline } from '../../core/motion-engine.js';
 import { alignKnownScript, applyEmphasisToWords, captionsForVoiceover, parseSubtitles, stripEmphasisMarkup } from '../../core/captions.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject } from '../workspace.mjs';
-import { createSecretStore, readUserConfig, validateProviderUrl } from '../config/index.mjs';
+import { createSecretStore, readUserConfig, resolveDashScopeProfile, validateProviderUrl } from '../config/index.mjs';
 import { decodeAudio, pcmToWav, probeMedia, runMediaCommand } from '../render/media.mjs';
 import { synthesizeEdge } from './edge-tts.mjs';
-import { isDashScopeUrl, synthesizeDashScope } from './dashscope-tts.mjs';
+import { isDashScopeUrl, stripSpeechControlTags, synthesizeDashScope } from './dashscope-tts.mjs';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const pending = new Map();
@@ -33,12 +33,12 @@ export function narrationParts(text) {
 
 function settings(config, options) {
   const provider = options.provider || config.providers.tts.activeProvider;
-  const base = provider === 'openai-compatible' ? config.providers.tts.openaiCompatible
-    : provider === 'dashscope-tts' ? config.providers.tts.dashscopeTts
+  const rawBase = provider === 'openai-compatible' ? config.providers.tts.openaiCompatible
+    : provider === 'dashscope-tts' ? resolveDashScopeProfile(config, config.providers.tts.dashscopeTts)
     : provider === 'custom-script' ? config.providers.tts.customScript : config.providers.tts.edgeTts;
-  return { ...base, provider, voice: options.voice || base.voice, speed: options.speed ?? base.speed ?? (1 + (parseInt(base.rate) || 0) / 100),
-    pitch: options.pitch || base.pitch || '+0Hz', instructions: options.instructions ?? config.stylePresets.ttsStylePrompt ?? '',
-    baseUrl: provider === 'openai-compatible' || provider === 'dashscope-tts' ? validateProviderUrl(base.baseUrl) : '', extraBody: base.extraBody || {}, extraHeaders: base.extraHeaders || {} };
+  return { ...rawBase, provider, voice: options.voice || rawBase.voice, speed: options.speed ?? rawBase.speed ?? (1 + (parseInt(rawBase.rate) || 0) / 100),
+    pitch: options.pitch || rawBase.pitch || '+0Hz', instructions: options.instructions ?? config.stylePresets.ttsStylePrompt ?? '',
+    baseUrl: provider === 'openai-compatible' || provider === 'dashscope-tts' ? validateProviderUrl(rawBase.baseUrl) : '', extraBody: rawBase.extraBody || {}, extraHeaders: rawBase.extraHeaders || {} };
 }
 
 export async function requestCompatibleSpeech(text, profile, { secretStore, signal, fetchImpl = fetch } = {}) {
@@ -116,7 +116,10 @@ export async function synthesizeText(projectDir, text, options = {}) {
     const secretStore = options.secretStore || createSecretStore(options.configDir);
     for (const part of parts) {
       if (part.pauseMs !== undefined) { rendered.push({ ...part, samples: new Float32Array(Math.round(part.pauseMs * 48)) }); continue; }
-      const speakText = stripEmphasisMarkup(part.text);
+      const isDashScope = profile.provider === 'dashscope-tts' || (profile.provider === 'openai-compatible' && isDashScopeUrl(profile.baseUrl));
+      const cleanForSubtitles = stripSpeechControlTags(part.text);
+      const speakText = isDashScope ? stripEmphasisMarkup(part.text) : stripSpeechControlTags(stripEmphasisMarkup(part.text));
+      if (!speakText.trim()) continue;
       const result = await providerRequest(speakText, profile, { ...options, secretStore, projectDir });
       const temporary = resolveProjectAsset(projectDir, `audio/voice/.tts_${randomUUID()}.${result.extension}`);
       try {
@@ -124,11 +127,13 @@ export async function synthesizeText(projectDir, text, options = {}) {
         const measured = await probeMedia(temporary, options);
         if (!measured.streams.some((stream) => stream.codec_type === 'audio')) throw new Error('TTS response has no audio track.');
         const decoded = await decodeAudio(temporary, options);
-        const validWords = (result.words || []).filter((word) => word.word && Number.isFinite(word.startMs) && word.endMs > word.startMs && word.startMs < measured.durationMs)
+        const validWords = (result.words || [])
+          .map((word) => ({ ...word, word: stripSpeechControlTags(word.word) }))
+          .filter((word) => word.word && Number.isFinite(word.startMs) && word.endMs > word.startMs && word.startMs < measured.durationMs)
           .map((word) => ({ ...word, endMs: Math.min(measured.durationMs, word.endMs) }));
         const timing = validWords.length
-          ? { words: applyEmphasisToWords(validWords, part.text), alignment: result.alignment || 'provider' }
-          : alignKnownScript(part.text, decoded.samples, decoded.sampleRate);
+          ? { words: applyEmphasisToWords(validWords, cleanForSubtitles), alignment: result.alignment || 'provider' }
+          : alignKnownScript(cleanForSubtitles, decoded.samples, decoded.sampleRate);
         rendered.push({ ...result, ...timing, samples: decoded.samples, durationMs: decoded.durationMs });
       } finally { if (existsSync(temporary)) unlinkSync(temporary); }
     }

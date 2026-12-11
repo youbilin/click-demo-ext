@@ -2,16 +2,18 @@ import { Worker } from 'node:worker_threads';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import WebSocket from 'ws';
 import { alignKnownScript, captionsForVoiceover, parseSubtitles, silenceCuts, speechRegions } from '../../core/captions.js';
 import { createProject } from '../../core/model.js';
 import { normalizeTimeCuts, cutContains } from '../../core/time-edits.js';
 import { redactMetadata } from '../../core/privacy-metadata.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject } from '../workspace.mjs';
-import { readUserConfig, createSecretStore, DEFAULT_CONFIG_DIR, validateProviderUrl } from '../config/index.mjs';
+import { readUserConfig, createSecretStore, DEFAULT_CONFIG_DIR, resolveDashScopeProfile, validateProviderUrl } from '../config/index.mjs';
 import { boundedResponse, ensureModel } from '../models.mjs';
 import { decodeAudio, probeMedia, runMediaCommand } from '../render/media.mjs';
 import { alignProjectVoiceovers } from './tts.mjs';
 import { correctScriptWords, detectRetakes } from './script-correction.mjs';
+import { normalizeDashScopeWords, resolveDashScopeWsUrl, stripSpeechControlTags } from './dashscope-tts.mjs';
 
 export const SENSEVOICE = Object.freeze({ id: 'sensevoice-int8-2025-09-09', license: 'Apache-2.0',
   filename: 'sensevoice-int8-2025-09-09.tar.bz2', size: 165783878,
@@ -113,6 +115,145 @@ export async function requestCompatibleTranscription(bytes, profile, options = {
   })).filter((word) => word.word && word.endMs > word.startMs);
   return { text: String(result.text || ''), words, alignment: words.length ? 'provider' : 'vad-estimated' };
 }
+
+function float32ToPcm16(samples) {
+  const out = Buffer.allocUnsafe(samples.length * 2);
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    out.writeInt16LE(Math.round(s * (s < 0 ? 32768 : 32767)), i * 2);
+  }
+  return out;
+}
+
+/**
+ * Alibaba Cloud Bailian / DashScope realtime duplex WebSocket ASR
+ * (supports paraformer-realtime-v2 / fun-asr-realtime with word-level timestamps).
+ */
+export async function transcribeDashScopeAsr(samples, sampleRate, profile, {
+  secretStore,
+  configDir,
+  language,
+  signal,
+  timeoutMs = 120000,
+  websocketFactory = (url, opts) => new WebSocket(url, opts),
+} = {}) {
+  if (sampleRate !== 16000) throw new Error('DashScope ASR input must be decoded to 16kHz mono PCM.');
+  const apiKey = await (secretStore || createSecretStore(configDir)).get(profile.secretRef);
+  if (!apiKey) throw new Error('Configure your Alibaba Cloud Bailian / DashScope API Key in the OS vault first.');
+  const wsUrl = resolveDashScopeWsUrl(profile.baseUrl);
+  const pcm = float32ToPcm16(samples);
+  const taskId = randomUUID().replaceAll('-', '');
+
+  return new Promise((resolveResult, reject) => {
+    const socket = websocketFactory(wsUrl, {
+      handshakeTimeout: Math.min(15000, timeoutMs),
+      maxPayload: 16 * 1024 * 1024,
+      headers: { Authorization: `bearer ${apiKey}` },
+    });
+    const sentences = new Map();
+    const texts = new Map();
+    let settled = false;
+    let started = false;
+
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      try { socket.terminate(); } catch {}
+      error ? reject(error) : resolveResult(value);
+    };
+
+    const abort = () => {
+      if (started && socket.readyState === 1) {
+        try {
+          socket.send(JSON.stringify({
+            header: { action: 'finish-task', task_id: taskId, streaming: 'duplex' },
+            payload: { input: {} },
+          }));
+        } catch {}
+      }
+      finish(new Error(signal?.aborted ? 'ASR cancelled.' : 'DashScope ASR timed out.'));
+    };
+
+    const timer = setTimeout(abort, timeoutMs);
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) { abort(); return; }
+
+    socket.on('error', () => finish(new Error('DashScope ASR connection failed. Check network access, endpoint URL, and API key.')));
+    socket.on('unexpected-response', (_req, res) => {
+      res.resume();
+      finish(new Error(`DashScope ASR handshake failed (HTTP ${res.statusCode}). Check workspace URL and API key.`));
+    });
+    socket.on('close', () => finish(new Error('DashScope ASR closed before task-finished.')));
+
+    socket.on('open', () => {
+      if (settled) return;
+      const parameters = {
+        format: 'pcm',
+        sample_rate: 16000,
+        ...(language ? { language_hints: [language] } : {}),
+        ...(profile.parameters || {}),
+      };
+      socket.send(JSON.stringify({
+        header: { action: 'run-task', task_id: taskId, streaming: 'duplex' },
+        payload: {
+          task_group: 'audio',
+          task: 'asr',
+          function: 'recognition',
+          model: profile.model || 'paraformer-realtime-v2',
+          parameters,
+          input: {},
+        },
+      }));
+    });
+
+    socket.on('message', (raw) => {
+      if (settled) return;
+      try {
+        const message = JSON.parse(raw.toString('utf8'));
+        const event = message.header?.event;
+        if (event === 'task-started') {
+          started = true;
+          const chunkSize = 3200; // 100ms of 16kHz 16-bit mono PCM
+          for (let offset = 0; offset < pcm.length; offset += chunkSize) {
+            if (settled || signal?.aborted) return;
+            socket.send(pcm.subarray(offset, Math.min(pcm.length, offset + chunkSize)));
+          }
+          socket.send(JSON.stringify({
+            header: { action: 'finish-task', task_id: taskId, streaming: 'duplex' },
+            payload: { input: {} },
+          }));
+        } else if (event === 'result-generated') {
+          const sentence = message.payload?.output?.sentence;
+          if (sentence) {
+            const idx = Number.isFinite(sentence.sentence_id) ? sentence.sentence_id
+              : Number.isFinite(sentence.index) ? sentence.index
+              : sentences.size;
+            const isFinal = sentence.sentence_end === true || sentence.end_time != null;
+            if (sentence.text) texts.set(idx, String(sentence.text));
+            if (Array.isArray(sentence.words) && sentence.words.length) {
+              const prev = sentences.get(idx);
+              if (!prev || isFinal || sentence.words.length >= prev.length) {
+                sentences.set(idx, sentence.words);
+              }
+            }
+          }
+        } else if (event === 'task-finished') {
+          const words = normalizeDashScopeWords(sentences);
+          const fullText = [...texts.entries()].sort((a, b) => a[0] - b[0]).map(([, t]) => t).join(' ').trim()
+            || words.map((w) => w.word).join('');
+          finish(null, { text: fullText, words, alignment: words.length ? 'provider' : 'vad-estimated' });
+        } else if (event === 'task-failed') {
+          const code = message.header?.error_code ? `${message.header.error_code}: ` : '';
+          throw new Error(`DashScope ASR failed (${code}${message.header?.error_message || 'unknown error'}).`);
+        }
+      } catch (error) {
+        finish(error);
+      }
+    });
+  });
+}
 export async function transcribeAudioTrack(projectPath, options = {}) {
   const started = Date.now(), { project, projectDir } = readProject(projectPath), config = options.config || readUserConfig(options.configDir);
   if (options.expectedRevision !== undefined && options.expectedRevision !== project.revision) throw new Error('The project changed. Reload before transcription.');
@@ -137,11 +278,17 @@ export async function transcribeAudioTrack(projectPath, options = {}) {
     const text = options.script ?? project.script.blocks.find((block) => block.voiceoverId === voice.id || block.sceneId === voice.sceneId)?.text ?? '';
     const provider = options.subtitlePath || options.subtitles ? 'import' : options.provider || (text && options.preferScript !== false ? 'script-vad' : config.providers.asr.activeProvider === 'script-vad' ? 'sensevoice-onnx' : config.providers.asr.activeProvider);
     let result;
+    const cleanText = stripSpeechControlTags(text.replace(/\[pause[^\]]*\]/gi, ''));
     if (provider === 'import') {
       const cues = parseSubtitles(options.subtitles || readFileSync(options.subtitlePath, 'utf8'));
       result = { words: cues.flatMap((cue) => cue.words), text: cues.map((cue) => cue.text).join(' '), alignment: 'subtitle-estimated' };
-    } else if (provider === 'script-vad') { if (!text.trim()) throw new Error('Known-script alignment needs a narration block.'); result = { ...alignKnownScript(text.replace(/\[pause[^\]]*\]/gi, ''), samples, 16000), text }; }
+    } else if (provider === 'script-vad') { if (!cleanText.trim()) throw new Error('Known-script alignment needs a narration block.'); result = { ...alignKnownScript(cleanText, samples, 16000), text: cleanText }; }
     else if (provider === 'sensevoice-onnx') result = await transcribeSenseVoice(samples, 16000, { ...config.providers.asr.sensevoiceOnnx, ...options });
+    else if (provider === 'dashscope-asr') {
+      const profile = resolveDashScopeProfile(config, config.providers.asr.dashscopeAsr);
+      result = await transcribeDashScopeAsr(samples, 16000, profile, options);
+      if (!result.words.length && result.text) result = { ...result, ...alignKnownScript(result.text, samples, 16000) };
+    }
     else if (provider === 'openai-compatible') {
       const { pcmToWav } = await import('../render/media.mjs');
       result = await requestCompatibleTranscription(pcmToWav(samples, 16000), config.providers.asr.openaiCompatible, options);
@@ -149,8 +296,8 @@ export async function transcribeAudioTrack(projectPath, options = {}) {
     } else throw new Error('Unknown ASR provider.');
     result.words = result.words.filter((word) => word.endMs > word.startMs && word.startMs < limit).map((word) => ({ ...word, endMs: Math.min(limit, word.endMs) }));
     const retakes = config.providers.asr.autoDetectRetakes !== false ? detectRetakes(result.words) : [];
-    const correction = text && provider !== 'script-vad' && (options.scriptAwareCorrection ?? config.providers.asr.scriptAwareCorrection) !== false
-      ? correctScriptWords(text.replace(/\[pause[^\]]*\]/gi, ''), result.words) : { words: result.words, corrections: [], confidence: provider === 'script-vad' ? null : 1 };
+    const correction = cleanText && provider !== 'script-vad' && (options.scriptAwareCorrection ?? config.providers.asr.scriptAwareCorrection) !== false
+      ? correctScriptWords(cleanText, result.words) : { words: result.words, corrections: [], confidence: provider === 'script-vad' ? null : 1 };
     const cuts = normalizeTimeCuts([...(options.removeSilence ? silenceCuts(samples, 16000) : []), ...(options.removeRetakes ? retakes : [])], limit);
     const words = correction.words.filter((word) => !cutContains((word.startMs + word.endMs) / 2, cuts));
     const wordsSrc = writeAsset(projectDir, 'audio/voice', Buffer.from(JSON.stringify(redactMetadata({ words, alignment: result.alignment, retakes, corrections: correction.corrections, confidence: correction.confidence }))), 'json', 'transcript');

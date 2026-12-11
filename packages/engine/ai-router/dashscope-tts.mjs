@@ -3,6 +3,21 @@ import WebSocket from 'ws';
 
 const DEFAULT_DASHSCOPE_WS = 'wss://dashscope.aliyuncs.com/api-ws/v1/inference';
 const DASHSCOPE_HOST_RE = /(?:^|\.)(?:dashscope(?:-intl)?|maas)\.aliyuncs\.com$/i;
+const CONTROL_TAG_RE = /\[\s*(?:excited|serious|happy|sad|angry|calm|gentle|cheerful|empathetic|whispers?|whispering|very\s+slowly|slowly|fast|quickly|laughing|laughter|chuckle|snicker|sighing|sigh|gasp|cough|breath|crying|yawn|pause(?::\s*[\d.]+\s*(?:ms|s)?)?)\s*\]/gi;
+
+/** Strip Bailian/DashScope emotion & paralinguistic control tags from subtitle/fallback text. */
+export function stripSpeechControlTags(text) {
+  return String(text ?? '')
+    .replace(CONTROL_TAG_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([，。！？、；：,.!?;:])/gu, '$1')
+    .trim();
+}
+
+export function hasSpeechControlTags(text) {
+  CONTROL_TAG_RE.lastIndex = 0;
+  return CONTROL_TAG_RE.test(String(text ?? ''));
+}
 
 /** Detect Alibaba Cloud Bailian / DashScope endpoints (workspace or shared region hosts). */
 export function isDashScopeUrl(raw) {
@@ -33,17 +48,37 @@ export function resolveDashScopeWsUrl(raw) {
   throw new Error('Use HTTPS/WSS or a local loopback DashScope endpoint.');
 }
 
-/** Normalize DashScope sentence word lists into clean monotonic ClickVideo word timings. */
+/** Normalize DashScope sentence word lists into clean monotonic ClickVideo word timings, stripping control tags. */
 export function normalizeDashScopeWords(sentences) {
   const ordered = [...sentences.entries()].sort((a, b) => a[0] - b[0]).map(([, words]) => words);
   const raw = [];
   for (const list of ordered) {
-    for (const item of list || []) {
+    const items = list || [];
+    let i = 0;
+    while (i < items.length) {
+      const item = items[i];
       const text = String(item?.text ?? '');
+      // Handle control tag split across multiple tokens: "[" + "excited" + "]"
+      if (text.trim() === '[') {
+        let j = i + 1;
+        let combined = '[';
+        while (j < items.length && j <= i + 5) {
+          const piece = String(items[j]?.text ?? '');
+          combined += piece;
+          if (piece.includes(']')) break;
+          j += 1;
+        }
+        if (combined.includes(']') && hasSpeechControlTags(combined)) {
+          i = j + 1;
+          continue;
+        }
+      }
+      const cleaned = stripSpeechControlTags(text);
       const startMs = Math.round(Number(item?.begin_time));
       const endMs = Math.round(Number(item?.end_time));
-      if (!text.trim() || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
-      raw.push({ word: text, startMs, endMs, emphasis: false });
+      i += 1;
+      if (!cleaned || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
+      raw.push({ word: cleaned, startMs, endMs, emphasis: false });
     }
   }
   // Attach leading punctuation (e.g. "！ClickVideo" -> attach "！" to previous token) cleanly.

@@ -29,10 +29,10 @@ export const V2_TOOLS = [
   tool('create_checkpoint', 'Snapshot the current project before a batch edit. Returns a checkpoint ID for restore_checkpoint.', { label: string }),
   tool('restore_checkpoint', 'Restore a checkpoint as a new revision while retaining the previous project and immutable media.', { checkpointId: string }, ['projectPath', 'checkpointId']),
   tool('set_script_blocks', 'Bind narration and [pause] cues to visual scene IDs. Replace all blocks or merge by block ID; preserve recorded takes.', { blocks, merge: boolean, script: object }, ['projectPath', 'blocks']),
-  tool('synthesize_voiceover', 'Generate incremental cached TTS, measured durations and word captions through the configured provider.', { blockIds: { type: 'array', items: string },
-    provider: enumeration(['openai-compatible', 'edge-tts-builtin', 'edge-tts-python', 'custom-script']), voice: string, speed: number(.5, 2), instructions: string, alignTimeline: boolean, concurrency: number(1, 5) }),
-  tool('transcribe_audio_track', 'Generate word captions from a microphone/voice track using known-script VAD, native SenseVoice, a compatible ASR API, or SRT/VTT. Explicit silence/retake cuts are reversible and synchronize picture/audio.', {
-    trackId: string, audioPath: string, sceneId: string, script: string, provider: enumeration(['script-vad', 'sensevoice-onnx', 'openai-compatible']),
+  tool('synthesize_voiceover', 'Generate incremental cached TTS, measured durations and word captions through the configured provider (supports Bailian/DashScope expressive tags stripped from captions).', { blockIds: { type: 'array', items: string },
+    provider: enumeration(['dashscope-tts', 'openai-compatible', 'edge-tts-builtin', 'edge-tts-python', 'custom-script']), voice: string, speed: number(.5, 2), instructions: string, alignTimeline: boolean, concurrency: number(1, 5) }),
+  tool('transcribe_audio_track', 'Generate word captions from a microphone/voice track using known-script VAD, native SenseVoice, Bailian/DashScope ASR, a compatible ASR API, or SRT/VTT. Explicit silence/retake cuts are reversible and synchronize picture/audio.', {
+    trackId: string, audioPath: string, sceneId: string, script: string, provider: enumeration(['script-vad', 'sensevoice-onnx', 'dashscope-asr', 'openai-compatible']),
     subtitlePath: string, subtitles: string, preferScript: boolean, scriptAwareCorrection: boolean, removeSilence: boolean, removeRetakes: boolean, alignTimeline: boolean,
     language: string, autoDownload: boolean }),
   tool('set_bgm_and_sfx', 'Import/configure BGM (by file path or library bgmTrackId) and ducking, and select deterministic click/typing/transition sound styles.', { bgmPath: string, bgmTrackId: string, bgm: { type: 'array', items: object }, volume: number(0, 1), duckingDb: number(-40, 0), sfx: object }),
