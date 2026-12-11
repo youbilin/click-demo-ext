@@ -21,7 +21,7 @@ const manifest = JSON.parse(readFileSync(resolve(UNPACKED_DIR, 'manifest.json'),
 
 const INCLUDE = ['manifest.json', 'src', 'assets'];
 const OUT_DIR = resolve(ROOT, 'dist');
-const OUT_FILE = resolve(OUT_DIR, `click-demo-ext-${manifest.version}.zip`);
+const OUT_FILE = resolve(OUT_DIR, `clickvideo-extension-${manifest.version}.zip`);
 
 /* ------------------------------ file walk -------------------------------- */
 

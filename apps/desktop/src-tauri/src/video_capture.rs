@@ -1,8 +1,10 @@
+use crate::audio_capture::SystemAudioRecorder;
 use crate::capture::{
     capture_window_or_rect_rgba_scaled, PhysicalRect, DEFAULT_MAX_CAPTURE_WIDTH,
 };
 use crate::input_hook::{now_millis, MouseButtonKind, RawInputEvent};
 use crate::session::CaptureTarget;
+use crate::wgc_capture::WgcSession;
 use crate::workspace::slugify_folder_name;
 use crossbeam_channel::Receiver;
 use serde::{Deserialize, Serialize};
@@ -21,7 +23,9 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-pub const DEFAULT_VIDEO_FPS: u32 = 20;
+pub const WGC_VIDEO_FPS: u32 = 60;
+pub const GDI_VIDEO_FPS: u32 = 30;
+pub const DEFAULT_VIDEO_FPS: u32 = WGC_VIDEO_FPS;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +44,8 @@ pub struct VideoClipFinish {
     pub project_dir: PathBuf,
     pub clip_src: String,
     pub events_src: String,
+    pub system_audio_src: Option<String>,
+    pub capture_backend: String,
     pub duration_ms: u64,
     pub width: u32,
     pub height: u32,
@@ -63,9 +69,8 @@ pub fn even_video_dimensions(width: u32, height: u32, max_width: u32) -> (u32, u
     (w.max(2), h.max(2))
 }
 
-/// Resolves a local `ffmpeg` executable from env override, executable sibling, or PATH.
-pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
-    if let Ok(explicit) = std::env::var("CLICKVIDEO_FFMPEG_PATH") {
+fn resolve_media_binary(env_var: &str, name: &str, resource_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var(env_var) {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
             let p = PathBuf::from(trimmed);
@@ -74,9 +79,31 @@ pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
             }
         }
     }
+    let exe_name = if cfg!(target_os = "windows") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    if let Some(res) = resource_dir {
+        for rel in [
+            format!("bin/{exe_name}"),
+            format!("resources/bin/{exe_name}"),
+            exe_name.clone(),
+        ] {
+            let candidate = res.join(rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for rel in ["ffmpeg.exe", "bin/ffmpeg.exe", "resources/ffmpeg.exe", "ffmpeg"] {
+            for rel in [
+                format!("resources/bin/{exe_name}"),
+                format!("bin/{exe_name}"),
+                format!("resources/{exe_name}"),
+                exe_name.clone(),
+            ] {
                 let candidate = dir.join(rel);
                 if candidate.is_file() {
                     return Some(candidate);
@@ -84,8 +111,7 @@ pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
             }
         }
     }
-    let probe = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
-    let mut cmd = Command::new(probe);
+    let mut cmd = Command::new(&exe_name);
     cmd.arg("-version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -93,17 +119,32 @@ pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
     if cmd.status().map(|s| s.success()).unwrap_or(false) {
-        return Some(PathBuf::from(probe));
+        return Some(PathBuf::from(exe_name));
     }
     None
 }
 
-/// Builds a canonical Schema v4 `project.json` containing one continuous `video-clip` scene.
+/// Resolves a local `ffmpeg` executable from env override, bundled resources, executable sibling, or PATH.
+pub fn resolve_ffmpeg_binary_with_resources(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    resolve_media_binary("CLICKVIDEO_FFMPEG_PATH", "ffmpeg", resource_dir)
+}
+
+pub fn resolve_ffprobe_binary_with_resources(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    resolve_media_binary("CLICKVIDEO_FFPROBE_PATH", "ffprobe", resource_dir)
+}
+
+pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
+    resolve_ffmpeg_binary_with_resources(None)
+}
+
+/// Builds a canonical Schema v4 `project.json` containing one continuous `video-clip` scene
+/// plus an optional WASAPI loopback system audio track (`origin: "system-audio"`).
 pub fn build_video_clip_project(
     project_id: &str,
     title: &str,
     clip_src: &str,
     events_src: &str,
+    system_audio_src: Option<(&str, u64)>,
     width: u32,
     height: u32,
     fps: u32,
@@ -114,6 +155,18 @@ pub fn build_video_clip_project(
     let safe_fps = match fps {
         24 | 25 | 30 | 50 | 60 => fps,
         _ => 30,
+    };
+    let sfx_tracks = match system_audio_src {
+        Some((src, audio_dur)) => vec![json!({
+            "id": "sysaudio_01",
+            "origin": "system-audio",
+            "src": src,
+            "startMs": 0,
+            "durationMs": audio_dur.max(safe_duration),
+            "volume": 0.85,
+            "muted": false,
+        })],
+        None => Vec::new(),
     };
     json!({
         "id": project_id,
@@ -172,7 +225,7 @@ pub fn build_video_clip_project(
             "audio": {
                 "voiceovers": [],
                 "bgm": [],
-                "sfx": [],
+                "sfx": sfx_tracks,
             },
         },
         "compat": {
@@ -243,14 +296,15 @@ pub fn create_video_project_dir(
     Ok(candidate)
 }
 
-/// Runs a continuous screen recording loop piping captured RGBA frames into local `ffmpeg`
-/// and writing a Schema v4 `project.json` + `clips/clip_01.mp4` + `clips/clip_01.events.json`.
+/// Runs a continuous screen recording loop preferring hardware WGC 60fps capture
+/// (with automatic GDI BitBlt 30fps fallback) and optional WASAPI loopback system audio.
 pub fn run_continuous_video_worker<F>(
     ffmpeg_bin: PathBuf,
     workspace_dir: PathBuf,
     project_id: String,
     title: String,
     target: CaptureTarget,
+    capture_system_audio: bool,
     paused: Arc<AtomicBool>,
     seconds_atomic: Arc<AtomicUsize>,
     rx: Receiver<VideoWorkerMsg>,
@@ -271,10 +325,26 @@ where
     let project_dir = create_video_project_dir(&workspace_dir, &project_id, &title)?;
     let clip_src = "clips/clip_01.mp4".to_string();
     let events_src = "clips/clip_01.events.json".to_string();
+    let sysaudio_rel = "clips/clip_01_sysaudio.wav".to_string();
     let clip_path = project_dir.join(&clip_src);
 
+    // Prefer Windows Graphics Capture (60fps); automatically fall back to GDI BitBlt (30fps).
+    let wgc_session = WgcSession::start(&target).ok();
+    let (capture_backend, target_fps) = if wgc_session.is_some() {
+        ("wgc".to_string(), WGC_VIDEO_FPS)
+    } else {
+        ("gdi".to_string(), GDI_VIDEO_FPS)
+    };
+
+    // Start optional WASAPI loopback system audio recorder in parallel.
+    let sys_audio = if capture_system_audio {
+        SystemAudioRecorder::start(project_dir.join(&sysaudio_rel), Arc::clone(&paused)).ok()
+    } else {
+        None
+    };
+
     let size_arg = format!("{out_w}x{out_h}");
-    let fps_arg = DEFAULT_VIDEO_FPS.to_string();
+    let fps_arg = target_fps.to_string();
     let mut cmd = Command::new(&ffmpeg_bin);
     cmd.args([
         "-y",
@@ -296,7 +366,7 @@ where
         "-preset",
         "ultrafast",
         "-crf",
-        "22",
+        "21",
         "-pix_fmt",
         "yuv420p",
         "-movflags",
@@ -317,12 +387,11 @@ where
         .take()
         .ok_or_else(|| "Failed to open ffmpeg stdin pipe".to_string())?;
 
-    let frame_interval = Duration::from_millis((1000 / DEFAULT_VIDEO_FPS).max(16) as u64);
+    let frame_interval = Duration::from_micros((1_000_000 / target_fps as u64).max(15_000));
     let mut events: Vec<ClipEventRecord> = Vec::new();
     let mut frame_count = 0usize;
     let mut last_reported_sec = 0usize;
     let mut active_elapsed_ms = 0u64;
-    let mut last_frame_tick = Instant::now();
 
     let locked_hwnd = match &target {
         CaptureTarget::Window { hwnd, .. } => Some(*hwnd),
@@ -389,36 +458,42 @@ where
         }
 
         if paused.load(Ordering::Relaxed) {
-            last_frame_tick = Instant::now();
             match rx.recv_timeout(Duration::from_millis(60)) {
                 Ok(VideoWorkerMsg::Stop) => break,
                 Ok(VideoWorkerMsg::Input(_)) | Err(_) => continue,
             }
         }
 
-        let rect = target.live_rect();
-        if rect.is_valid() {
-            if let Ok((rgba, cap_w, cap_h)) =
+        let maybe_frame = if let Some(ref wgc) = wgc_session {
+            wgc.latest_rgba_scaled(out_w, out_h)
+        } else {
+            let rect = target.live_rect();
+            if rect.is_valid() {
                 capture_window_or_rect_rgba_scaled(locked_hwnd, rect, out_w, locked_hwnd.is_some())
-            {
-                let frame_buf = crop_or_pad_rgba_to_even(&rgba, cap_w, cap_h, out_w, out_h);
-                if stdin.write_all(&frame_buf).is_err() {
-                    break;
-                }
-                frame_count += 1;
-                active_elapsed_ms = (frame_count as u64 * 1000) / DEFAULT_VIDEO_FPS as u64;
-                let sec = (active_elapsed_ms / 1000) as usize;
-                if sec != last_reported_sec {
-                    last_reported_sec = sec;
-                    seconds_atomic.store(sec, Ordering::SeqCst);
-                    on_tick(sec);
-                }
+                    .ok()
+                    .map(|(rgba, cap_w, cap_h)| {
+                        crop_or_pad_rgba_to_even(&rgba, cap_w, cap_h, out_w, out_h)
+                    })
+            } else {
+                None
+            }
+        };
+
+        if let Some(frame_buf) = maybe_frame {
+            if stdin.write_all(&frame_buf).is_err() {
+                break;
+            }
+            frame_count += 1;
+            active_elapsed_ms = (frame_count as u64 * 1000) / target_fps as u64;
+            let sec = (active_elapsed_ms / 1000) as usize;
+            if sec != last_reported_sec {
+                last_reported_sec = sec;
+                seconds_atomic.store(sec, Ordering::SeqCst);
+                on_tick(sec);
             }
         }
 
         let spent = loop_start.elapsed();
-        let _ = last_frame_tick;
-        last_frame_tick = Instant::now();
         if spent < frame_interval {
             match rx.recv_timeout(frame_interval - spent) {
                 Ok(VideoWorkerMsg::Stop) => break,
@@ -428,7 +503,9 @@ where
         }
     }
 
+    drop(wgc_session);
     drop(stdin);
+    let sys_audio_result = sys_audio.and_then(|rec| rec.stop().ok().flatten());
     let output = child
         .wait_with_output()
         .map_err(|e| format!("Failed waiting for ffmpeg: {e}"))?;
@@ -442,9 +519,12 @@ where
         return Err(format!("ffmpeg video capture failed: {}", stderr.trim()));
     }
 
-    let duration_ms = ((frame_count as u64) * 1000 / DEFAULT_VIDEO_FPS as u64).max(400);
+    let duration_ms = ((frame_count as u64) * 1000 / target_fps as u64).max(400);
+    let system_audio_entry = sys_audio_result.map(|(_, dur)| (sysaudio_rel.as_str(), dur));
+
     let events_payload = json!({
-        "fps": DEFAULT_VIDEO_FPS,
+        "fps": target_fps,
+        "captureBackend": capture_backend,
         "width": out_w,
         "height": out_h,
         "durationMs": duration_ms,
@@ -461,9 +541,10 @@ where
         &title,
         &clip_src,
         &events_src,
+        system_audio_entry,
         out_w,
         out_h,
-        DEFAULT_VIDEO_FPS,
+        target_fps,
         duration_ms,
         now_millis(),
     );
@@ -478,6 +559,8 @@ where
         project_dir,
         clip_src,
         events_src,
+        system_audio_src: system_audio_entry.map(|(s, _)| s.to_string()),
+        capture_backend,
         duration_ms,
         width: out_w,
         height: out_h,
@@ -497,20 +580,22 @@ mod tests {
     }
 
     #[test]
-    fn builds_valid_v4_video_clip_project() {
+    fn builds_valid_v4_video_clip_project_with_system_audio() {
         let project = build_video_clip_project(
             "proj_clip_1",
             "Continuous Demo",
             "clips/clip_01.mp4",
             "clips/clip_01.events.json",
+            Some(("clips/clip_01_sysaudio.wav", 4200)),
             1280,
             720,
-            20,
+            60,
             4200,
             1_700_000_000_000,
         );
         assert_eq!(project["schemaVersion"], 4);
         assert_eq!(project["projectId"], "proj_clip_1");
+        assert_eq!(project["canvas"]["fps"], 60);
         let scene = &project["tracks"]["visual"][0];
         assert_eq!(scene["type"], "video-clip");
         assert_eq!(scene["src"], "clips/clip_01.mp4");
@@ -518,6 +603,10 @@ mod tests {
         assert_eq!(scene["durationMs"], 4200);
         assert_eq!(scene["trimStartMs"], 0);
         assert_eq!(scene["trimEndMs"], 4200);
+        let sys_audio = &project["tracks"]["audio"]["sfx"][0];
+        assert_eq!(sys_audio["origin"], "system-audio");
+        assert_eq!(sys_audio["src"], "clips/clip_01_sysaudio.wav");
+        assert_eq!(sys_audio["muted"], false);
     }
 
     #[test]
@@ -547,7 +636,7 @@ mod tests {
             "-s",
             "160x90",
             "-r",
-            "20",
+            "30",
             "-i",
             "pipe:0",
             "-c:v",

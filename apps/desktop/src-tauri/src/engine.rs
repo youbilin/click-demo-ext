@@ -64,12 +64,29 @@ pub fn resolve_engine_script(resource_dir: Option<&Path>) -> Option<PathBuf> {
         }
     }
     if let Some(res) = resource_dir {
-        let bundled = res.join("engine").join("bridge").join("serve.mjs");
-        if bundled.is_file() {
-            return Some(bundled);
+        for rel in [
+            "engine/bridge/serve.mjs",
+            "resources/engine/bridge/serve.mjs",
+            "engine/packages/engine/bridge/serve.mjs",
+        ] {
+            let bundled = res.join(rel);
+            if bundled.is_file() {
+                return Some(bundled);
+            }
         }
     }
     if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in [
+                "resources/engine/bridge/serve.mjs",
+                "resources/engine/packages/engine/bridge/serve.mjs",
+            ] {
+                let candidate = dir.join(rel);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
         if let Some(found) = search_ancestors_for_engine(&exe) {
             return Some(found);
         }
@@ -82,18 +99,36 @@ pub fn resolve_engine_script(resource_dir: Option<&Path>) -> Option<PathBuf> {
     search_ancestors_for_engine(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
-fn resolve_node_bin() -> String {
-    if let Some(custom) = std::env::var_os("CLICKVIDEO_NODE_BIN").filter(|v| !v.is_empty()) {
-        return custom.to_string_lossy().into_owned();
+pub fn resolve_node_bin(resource_dir: Option<&Path>) -> String {
+    for var in ["CLICKVIDEO_NODE_PATH", "CLICKVIDEO_NODE_BIN"] {
+        if let Some(custom) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            return custom.to_string_lossy().into_owned();
+        }
     }
-    #[cfg(target_os = "windows")]
-    {
-        "node.exe".to_string()
+    let exe_name = if cfg!(target_os = "windows") {
+        "node.exe"
+    } else {
+        "node"
+    };
+    if let Some(res) = resource_dir {
+        for rel in [format!("bin/{exe_name}"), format!("resources/bin/{exe_name}"), exe_name.to_string()] {
+            let candidate = res.join(rel);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().into_owned();
+            }
+        }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        "node".to_string()
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in [format!("resources/bin/{exe_name}"), format!("bin/{exe_name}")] {
+                let candidate = dir.join(rel);
+                if candidate.is_file() {
+                    return candidate.to_string_lossy().into_owned();
+                }
+            }
+        }
     }
+    exe_name.to_string()
 }
 
 fn resolve_config_dir() -> Option<PathBuf> {
@@ -159,7 +194,7 @@ impl EngineSupervisor {
                 .to_string()
         })?;
 
-        let node = resolve_node_bin();
+        let node = resolve_node_bin(resource_dir.as_deref());
         let mut cmd = Command::new(&node);
         cmd.arg(&script)
             .arg("--stdio-ipc")
@@ -168,6 +203,17 @@ impl EngineSupervisor {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+
+        if let Some(ffmpeg) =
+            crate::video_capture::resolve_ffmpeg_binary_with_resources(resource_dir.as_deref())
+        {
+            cmd.env("CLICKVIDEO_FFMPEG_PATH", ffmpeg);
+        }
+        if let Some(ffprobe) =
+            crate::video_capture::resolve_ffprobe_binary_with_resources(resource_dir.as_deref())
+        {
+            cmd.env("CLICKVIDEO_FFPROBE_PATH", ffprobe);
+        }
 
         if let Some(config_dir) = resolve_config_dir() {
             cmd.arg("--config-dir").arg(config_dir);

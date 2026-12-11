@@ -22,6 +22,23 @@ export function makeUpdateManifest(version, filename, signature, now = new Date(
   } };
 }
 
+export function validateVersionConsistency(repoRoot, expectedVersion) {
+  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).version;
+  const tauri = JSON.parse(readFileSync(join(repoRoot, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8')).version;
+  const ext = JSON.parse(readFileSync(join(repoRoot, 'apps/extension/manifest.json'), 'utf8')).version;
+  const cargoToml = readFileSync(join(repoRoot, 'apps/desktop/src-tauri/Cargo.toml'), 'utf8');
+  const cargoMatch = /^version\s*=\s*"([^"]+)"/m.exec(cargoToml);
+  const cargo = cargoMatch ? cargoMatch[1] : null;
+  const versions = { packageJson: pkg, tauriConf: tauri, cargoToml: cargo, extensionManifest: ext };
+  const target = expectedVersion || pkg;
+  for (const [name, ver] of Object.entries(versions)) {
+    if (ver !== target) {
+      throw new Error(`Version mismatch in ${name}: expected ${target}, got ${ver}.`);
+    }
+  }
+  return { version: target, versions };
+}
+
 export function prepareRelease({ bundleDir, outputDir, version, extensionZip }) {
   mkdirSync(outputDir, { recursive: true });
   const files = [];
@@ -53,11 +70,19 @@ export function prepareRelease({ bundleDir, outputDir, version, extensionZip }) 
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { version } = JSON.parse(readFileSync(join(root, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'));
+  const tagArg = process.argv.find((arg) => arg.startsWith('--tag='))?.slice(6);
+  const expectedTagVersion = tagArg ? tagArg.replace(/^v/, '') : undefined;
+  const { version } = validateVersionConsistency(root, expectedTagVersion);
+  if (process.argv.includes('--check-versions')) {
+    console.log(JSON.stringify({ ok: true, version }));
+    process.exit(0);
+  }
   const target = process.env.CARGO_TARGET_DIR || join(root, 'apps/desktop/src-tauri/target/production');
+  const primaryZip = join(root, 'dist', `clickvideo-extension-${version}.zip`);
+  const legacyZip = join(root, 'dist', `click-demo-ext-${version}.zip`);
   const result = prepareRelease({
     bundleDir: join(target, 'release/bundle'), outputDir: join(root, 'dist/releases', version), version,
-    extensionZip: join(root, 'dist', `click-demo-ext-${version}.zip`),
+    extensionZip: existsSync(primaryZip) ? primaryZip : legacyZip,
   });
   console.log(JSON.stringify(result, null, 2));
 }

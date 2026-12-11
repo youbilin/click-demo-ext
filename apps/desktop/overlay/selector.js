@@ -15,6 +15,7 @@ const el = {
   displayLayer: document.getElementById('display-layer'),
   toolbar: document.getElementById('toolbar'),
   toolbarHint: document.getElementById('toolbar-hint'),
+  sysaudioBtn: document.getElementById('sysaudio-btn'),
   teleprompterBtn: document.getElementById('teleprompter-btn'),
   cancelBtn: document.getElementById('cancel-btn'),
 };
@@ -35,6 +36,8 @@ const COPY = {
     teleprompter: '隐身提词器',
     recSteps: '智能步进',
     recVideo: '流畅录像',
+    sysAudioOn: '系统音: 开',
+    sysAudioOff: '系统音: 关',
   },
   en: {
     modeWindow: 'Lock Window',
@@ -51,6 +54,8 @@ const COPY = {
     teleprompter: 'Teleprompter',
     recSteps: 'Smart Steps',
     recVideo: 'Smooth Video',
+    sysAudioOn: 'Sys Audio: On',
+    sysAudioOff: 'Sys Audio: Off',
   },
 };
 
@@ -75,6 +80,7 @@ let selectedRegion = null;
 let submitting = false;
 let teleprompterOpen = false;
 let recordingMode = 'steps';
+let captureSystemAudio = true;
 
 function applyLocale() {
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -268,10 +274,18 @@ async function confirmTarget(target) {
   if (submitting) return;
   submitting = true;
   try {
-    await invoke?.('desktop_confirm_capture_target', { target, recordingMode });
+    await invoke?.('desktop_confirm_capture_target', { target, recordingMode, captureSystemAudio });
   } catch {
     submitting = false;
   }
+}
+
+function updateSysAudioUi() {
+  if (!el.sysaudioBtn) return;
+  el.sysaudioBtn.hidden = recordingMode !== 'video';
+  el.sysaudioBtn.setAttribute('aria-pressed', String(captureSystemAudio));
+  el.sysaudioBtn.classList.toggle('primary', captureSystemAudio);
+  el.sysaudioBtn.textContent = captureSystemAudio ? T('sysAudioOn') : T('sysAudioOff');
 }
 
 function setRecordingMode(next) {
@@ -281,6 +295,7 @@ function setRecordingMode(next) {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
+  updateSysAudioUi();
 }
 
 el.toolbar.addEventListener('click', (event) => {
@@ -295,6 +310,11 @@ el.toolbar.addEventListener('click', (event) => {
     setRecordingMode(recBtn.dataset.recMode);
     emit?.('clickdemo://selector-rec-mode', { recordingMode }).catch?.(() => {});
   }
+});
+el.sysaudioBtn?.addEventListener('click', () => {
+  captureSystemAudio = !captureSystemAudio;
+  updateSysAudioUi();
+  emit?.('clickdemo://selector-sysaudio', { captureSystemAudio }).catch?.(() => {});
 });
 el.teleprompterBtn?.addEventListener('click', async () => {
   teleprompterOpen = !teleprompterOpen;
@@ -512,6 +532,13 @@ async function boot() {
       setRecordingMode(next);
     }
   });
+  listen?.('clickdemo://selector-sysaudio', (event) => {
+    if (typeof event?.payload?.captureSystemAudio === 'boolean') {
+      captureSystemAudio = event.payload.captureSystemAudio;
+      updateSysAudioUi();
+    }
+  });
+  updateSysAudioUi();
 }
 
 boot();

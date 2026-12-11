@@ -9,7 +9,7 @@ import { renderRedactedFrame } from '../raster.mjs';
 import { launchBrowser } from '../browser.mjs';
 import { createAssetHost } from './asset-host.mjs';
 import { mixProjectAudio } from './audio-mixer.mjs';
-import { probeMedia, runMediaCommand } from './media.mjs';
+import { defaultFfmpegBinary, probeMedia, runMediaCommand } from './media.mjs';
 import { outputTimeForSource } from '../../core/time-edits.js';
 import { renderProjectWithCards } from '../../core/render-project.js';
 import { EncoderRuntimeError, resolveEncoder, videoCodecArgs } from './hw-encoder.mjs';
@@ -168,7 +168,7 @@ async function concatSegments(segmentFiles, audioPath, outputPath, { ffmpeg = 'f
 
 export async function renderVideo(projectPath, options = {}) {
   const start = Date.now();
-  const ffmpeg = options.ffmpeg || 'ffmpeg';
+  const ffmpeg = options.ffmpeg || defaultFfmpegBinary();
   const original = typeof projectPath === 'string' ? readProject(projectPath) : projectPath;
   const project = options.titleCards === false ? createProject(original.project) : renderProjectWithCards(original.project);
   const config = resolveRenderConfig(project, options);

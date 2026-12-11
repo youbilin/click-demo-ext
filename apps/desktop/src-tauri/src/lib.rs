@@ -1,3 +1,4 @@
+pub mod audio_capture;
 pub mod capture;
 pub mod drag;
 pub mod engine;
@@ -9,6 +10,7 @@ pub mod teleprompter;
 pub mod tray;
 pub mod uia;
 pub mod video_capture;
+pub mod wgc_capture;
 pub mod workspace;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -424,13 +426,16 @@ async fn desktop_confirm_capture_target(
     app: AppHandle,
     target: CaptureTarget,
     recording_mode: Option<String>,
+    capture_system_audio: Option<bool>,
 ) -> Value {
     let app_clone = app.clone();
     match tauri::async_runtime::spawn_blocking(move || {
         close_selector_overlay(&app_clone, false);
         let state = app_clone.state::<AppState>();
         let result = if recording_mode.as_deref() == Some("video") {
-            state.recording.start_video_recording(&app_clone, target)
+            state
+                .recording
+                .start_video_recording(&app_clone, target, capture_system_audio.unwrap_or(true))
         } else {
             state.recording.start_recording(&app_clone, target)
         };

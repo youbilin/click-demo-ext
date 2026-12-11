@@ -6,6 +6,7 @@ import { resolve, join } from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { chromium } from 'playwright';
+import { chromiumPath } from '../packages/engine/browser.mjs';
 import { buildExtension } from '../scripts/build-ext.mjs';
 import { startBridge } from '../packages/engine/bridge/index.mjs';
 import { readProject, readProjectFrames } from '../packages/engine/workspace.mjs';
@@ -31,7 +32,7 @@ try {
     res.on('finish', () => console.log(`bridge ${req.method} ${req.url} origin=${req.headers.origin || '(absent)'} status=${res.statusCode}`));
   });
   ctx = await chromium.launchPersistentContext(join(temp, 'profile'), {
-    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
+    executablePath: chromiumPath(process.env.CHROME_PATH),
     headless: false, args: [`--disable-extensions-except=${fixture}`, `--load-extension=${fixture}`, '--no-first-run'],
     viewport: { width: 1280, height: 800 },
   });

@@ -122,6 +122,14 @@ const CARGO_MAP = {
   build: ['build', '--release', '--features', 'tauri/custom-protocol'],
 };
 
+if (cmd === 'sidecars') {
+  const res = spawnSync(process.execPath, [resolve(ROOT, 'scripts/prepare-sidecars.mjs'), ...extraArgs], {
+    cwd: ROOT,
+    stdio: 'inherit',
+  });
+  process.exit(res.status ?? 1);
+}
+
 if (cmd === 'bundle') {
   const cli = resolve(ROOT, 'tooling/node_modules/@tauri-apps/cli/tauri.js');
   if (!existsSync(cli)) {
@@ -137,7 +145,14 @@ if (cmd === 'bundle') {
     env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ||= '';
   }
   const override = {};
-  if (!env.TAURI_SIGNING_PRIVATE_KEY) override.bundle = { createUpdaterArtifacts: false };
+  if (!env.TAURI_SIGNING_PRIVATE_KEY) {
+    override.bundle ||= {};
+    override.bundle.createUpdaterArtifacts = false;
+  }
+  if (existsSync(resolve(TAURI_DIR, 'resources/sidecars-manifest.json'))) {
+    override.bundle ||= {};
+    override.bundle.resources = ['resources/**/*'];
+  }
   if (env.CLICKVIDEO_SIGN_CERTIFICATE) {
     override.bundle ||= {};
     override.bundle.windows = { signCommand: `powershell -NoProfile -File "${resolve(ROOT, 'scripts/sign-windows.ps1')}" "%1"` };

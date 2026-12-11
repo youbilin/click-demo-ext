@@ -1,5 +1,21 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+
+export function defaultFfmpegBinary() {
+  return process.env.CLICKVIDEO_FFMPEG_PATH?.trim() || 'ffmpeg';
+}
+
+export function defaultFfprobeBinary() {
+  return process.env.CLICKVIDEO_FFPROBE_PATH?.trim() || 'ffprobe';
+}
+
+export function detectMediaBinaries() {
+  const ffmpeg = defaultFfmpegBinary();
+  const ffprobe = defaultFfprobeBinary();
+  const hasFfmpeg = spawnSync(ffmpeg, ['-version'], { windowsHide: true, stdio: 'ignore', timeout: 3000 }).status === 0;
+  const hasFfprobe = spawnSync(ffprobe, ['-version'], { windowsHide: true, stdio: 'ignore', timeout: 3000 }).status === 0;
+  return { ffmpeg: { available: hasFfmpeg, path: ffmpeg }, ffprobe: { available: hasFfprobe, path: ffprobe } };
+}
 
 /** No shell interpolation; cancellation, output limits and encoder errors are explicit. */
 export function runMediaCommand(binary, args, { input, signal, timeoutMs = 120000, maxBytes = 128 * 1024 * 1024 } = {}) {
@@ -21,7 +37,7 @@ export function runMediaCommand(binary, args, { input, signal, timeoutMs = 12000
 }
 
 export async function probeMedia(file, options = {}) {
-  const { stdout } = await runMediaCommand(options.ffprobe || 'ffprobe', ['-v', 'error', '-show_entries',
+  const { stdout } = await runMediaCommand(options.ffprobe || defaultFfprobeBinary(), ['-v', 'error', '-show_entries',
     'format=duration:stream=index,codec_type,codec_name,duration,width,height,sample_rate,channels,nb_frames,avg_frame_rate,r_frame_rate', '-of', 'json', resolve(file)], options);
   const data = JSON.parse(stdout.toString());
   const duration = Math.max(Number(data.format?.duration) || 0, ...(data.streams || []).map((stream) => Number(stream.duration) || 0));
@@ -30,7 +46,7 @@ export async function probeMedia(file, options = {}) {
 }
 
 export async function decodeAudio(file, { sampleRate = 48000, channels = 1, ...options } = {}) {
-  const { stdout } = await runMediaCommand(options.ffmpeg || 'ffmpeg', ['-v', 'error', '-i', resolve(file), '-vn', '-ac', String(channels), '-ar', String(sampleRate), '-f', 'f32le', 'pipe:1'], options);
+  const { stdout } = await runMediaCommand(options.ffmpeg || defaultFfmpegBinary(), ['-v', 'error', '-i', resolve(file), '-vn', '-ac', String(channels), '-ar', String(sampleRate), '-f', 'f32le', 'pipe:1'], options);
   const data = new DataView(stdout.buffer, stdout.byteOffset, stdout.byteLength);
   const samples = new Float32Array(Math.floor(stdout.length / 4));
   for (let i = 0; i < samples.length; i++) samples[i] = data.getFloat32(i * 4, true);
@@ -49,7 +65,7 @@ export function pcmToWav(samples, sampleRate = 48000, channels = 1) {
 
 export async function muxAudio(videoFile, audioFile, outputFile, options = {}) {
   if ([resolve(videoFile), resolve(audioFile)].includes(resolve(outputFile))) throw new Error('The output must not overwrite source media.');
-  await runMediaCommand(options.ffmpeg || 'ffmpeg', ['-v', 'error', '-y', '-i', resolve(videoFile), '-i', resolve(audioFile),
+  await runMediaCommand(options.ffmpeg || defaultFfmpegBinary(), ['-v', 'error', '-y', '-i', resolve(videoFile), '-i', resolve(audioFile),
     '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', resolve(outputFile)], options);
   const info = await probeMedia(outputFile, options);
   if (!info.streams.some((stream) => stream.codec_type === 'audio')) throw new Error('The exported MP4 is missing audio.');

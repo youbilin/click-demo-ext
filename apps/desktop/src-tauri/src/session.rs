@@ -1999,6 +1999,7 @@ impl RecordingController {
         &self,
         app: &AppHandle,
         target: CaptureTarget,
+        capture_system_audio: bool,
     ) -> Result<RecordingSnapshot, String> {
         {
             let guard = self.active.lock().map_err(|e| e.to_string())?;
@@ -2011,7 +2012,12 @@ impl RecordingController {
         if !initial_rect.is_valid() {
             return Err("Selected capture target has invalid dimensions".to_string());
         }
-        let ffmpeg_bin = resolve_ffmpeg_binary().ok_or_else(|| {
+        let resource_dir = app.path().resource_dir().ok();
+        let ffmpeg_bin = crate::video_capture::resolve_ffmpeg_binary_with_resources(
+            resource_dir.as_deref(),
+        )
+        .or_else(resolve_ffmpeg_binary)
+        .ok_or_else(|| {
             "Local ffmpeg was not found on PATH (set CLICKVIDEO_FFMPEG_PATH or install ffmpeg) for continuous video capture.".to_string()
         })?;
 
@@ -2066,6 +2072,7 @@ impl RecordingController {
                     project_id_clone.clone(),
                     title,
                     target_clone,
+                    capture_system_audio,
                     paused_clone,
                     seconds_clone,
                     worker_rx,

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { defaultFfmpegBinary } from './media.mjs';
 
 export const SUPPORTED_ENCODERS = Object.freeze([
   'libx264',
@@ -31,7 +32,7 @@ export function platformEncoders(platform = process.platform) {
   return ['h264_nvenc', 'h264_vaapi', 'libx264'];
 }
 
-export function testEncoder(encoder, { ffmpeg = 'ffmpeg', timeoutMs = 3000, signal } = {}) {
+export function testEncoder(encoder, { ffmpeg = defaultFfmpegBinary(), timeoutMs = 3000, signal } = {}) {
   if (!SUPPORTED_ENCODERS.includes(encoder)) return Promise.resolve(false);
   return new Promise((resolve) => {
     const pixFmt = encoder === 'h264_qsv' || encoder === 'h264_vaapi' ? 'nv12' : 'yuv420p';
@@ -67,7 +68,7 @@ export function testEncoder(encoder, { ffmpeg = 'ffmpeg', timeoutMs = 3000, sign
   });
 }
 
-export async function probeHardwareEncoders({ ffmpeg = 'ffmpeg', platform = process.platform, force = false, listAll = false, timeoutMs = 3000, signal } = {}) {
+export async function probeHardwareEncoders({ ffmpeg = defaultFfmpegBinary(), platform = process.platform, force = false, listAll = false, timeoutMs = 3000, signal } = {}) {
   const key = `${ffmpeg}|${platform}|${listAll ? 'all' : 'first'}`;
   if (!force && probeCache.has(key)) return probeCache.get(key);
   const candidates = platformEncoders(platform);
