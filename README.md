@@ -207,7 +207,7 @@ node studio-e2e.mjs # ClickVideo Studio NLE, Cover & ADR workbench checks
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for upcoming milestones (including native macOS SwiftUI support).
+See [ROADMAP.md](ROADMAP.md) and the [ClickVideo v3 upgrade plan](docs/v3/ROADMAP.md) for upcoming milestones (including dual-pipeline fast rendering, local Skills/BGM libraries, full Alibaba Cloud Bailian integration, Windows WGC/WASAPI capture & zero-setup installer, and native macOS SwiftUI support).
 
 ## License
 
