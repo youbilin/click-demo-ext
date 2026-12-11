@@ -348,7 +348,7 @@ export async function renderVideo(projectPath, options = {}) {
               ffmpeg,
               segment: true,
               energy,
-              frameTimeoutMs: options.frameTimeoutMs || 2000,
+              frameTimeoutMs: options.frameTimeoutMs || (plan.workerCount > 1 ? 5000 : 2000),
               browserOptions: options,
               signal: workerSignal,
               onFrame: (done) => report(seg.index, done),
