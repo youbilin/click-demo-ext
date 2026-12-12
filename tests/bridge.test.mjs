@@ -15,6 +15,27 @@ import { readProject, writeProject } from '../packages/engine/workspace.mjs';
 import { createSession } from '../packages/core/model.js';
 const { WebSocket } = createRequire(new URL('../packages/engine/package.json', import.meta.url))('ws');
 async function setup(t, options = {}) { const root = mkdtempSync(join(tmpdir(), 'clickvideo-bridge-')); const bridge = await startBridge({ port: 0, configDir: join(root, 'private'), workspaceDir: join(root, 'workspace'), ...options }); t.after(async () => { await bridge.close(); rmSync(root, { recursive: true, force: true }); }); const url = `http://127.0.0.1:${bridge.runtime.port}`, headers = { Authorization: `Bearer ${bridge.runtime.token}`, 'Content-Type': 'application/json' }; return { root, bridge, url, headers, request: (path, method = 'GET', body, extra = {}) => fetch(url + path, { method, headers: { ...headers, ...extra }, ...(body ? { body: JSON.stringify(body) } : {}) }) }; }
+test('desktop flow checks the live recorder and waits for each operator observation and new capture', async t => {
+  const snapshot = { sessionId: 'take', recording: true, stepCount: 0, captureMode: 'display' };
+  const { root } = await setup(t, { onRecording: async ({ action }) => ({ ok: action === 'status', snapshot }) });
+  const call = async args => JSON.parse((await handleToolCall('desktop_flow', { configDir: join(root,'private'), sessionId: 'take', ...args })).content[0].text);
+  const workflow = ['open','save'].map(action => ({ action, result: action+' done', kind: 'desktop', access: 'available' }));
+  await assert.rejects(call({ scope: 'window', workflow }), /scope/);
+  const { flowId } = await call({ scope: 'display', workflow });
+  const report = { flowId, index: 0, observation: 'dialog open', visible: true };
+  assert.equal((await call(report)).next, 'await-capture');
+  snapshot.stepCount++;
+  assert.equal((await call(report)).current.action, 'save');
+  await assert.rejects(call(report), /current/);
+  snapshot.paused = true;
+  await assert.rejects(call({}), /unpaused/);
+  snapshot.paused = false;
+  assert.equal((await call({ ...report, index: 1, visible: false })).next, 'inspect-before-retry');
+  snapshot.stepCount++;
+  assert.equal((await call({ ...report, index: 1, observation: 'file saved' })).next, 'stop-and-review');
+  snapshot.sessionId = 'other';
+  await assert.rejects(call({}), /active/);
+});
 test('standalone Bridge does not pretend to control a recorder', async t => {
   const { root } = await setup(t);
   await assert.rejects(handleToolCall('desktop_recording', { configDir: join(root,'private'), action: 'selector' }), /updated ClickVideo Desktop/);
