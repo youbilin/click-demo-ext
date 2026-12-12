@@ -26,6 +26,20 @@ test('interpreted intent supersedes misleading keywords and carries per-step exp
   assert.match(previewBrief(project,{ ...p.proposal, workflow: [null] }).issues.join(), /observable result/);
 });
 
+test('interleaved sources stay in order, and only the current result may span multiple captures', async () => {
+  const workflow = ['desktop','browser','desktop'].map((kind,i) => ({ kind, action: `do ${i}`, result: `result ${i}` }));
+  const planResult = await plan({ request: '跨应用导出、上传、验证', interpretation: { workflow } });
+  assert.deepEqual(planResult.materials.map(m => m.goal), workflow.map(s => s.result));
+  assert.match(planResult.nextQuestion, /do 0/);
+  const project = createProject({ tracks: { visual: [...workflow, workflow[0]].map((step,i) => ({ id: `s${i}`,
+    type: 'capture-step', source: step.kind, captureStatus: 'ready', durationMs: 1000, holdMs: 0 })) } });
+  const captures = captureInventory(project);
+  const check = order => checkVisualPlan({ shots: order.map(i => ({ id: `b${i}`, captureId: `s${i}`,
+    captureGoal: workflow[i % 3].result, durationMs: captures[i].durationMs })) }, planResult.proposal, project);
+  assert.deepEqual(check([0,3,1,2]), []);
+  assert.match(check([0,1,3,2]).join(), /order mismatch/);
+});
+
 test('single desktop window step can stand alone and a web step cannot fulfill it', () => {
   const step = { type: 'capture-step', id: 'step', frameId: 'step', durationMs: 900, holdMs: 1100, captureStatus: 'ready' };
   const project = createProject({ tracks: { visual: [{ ...step, desktop: { captureMode: 'window', windowTitle: 'private' } }] } });
@@ -72,6 +86,7 @@ test('native app, display and region work never require a browser tool', async (
     assert.deepEqual(p.materials.map(m => [m.kind, m.suggestedScope]), [[kind,scope]]);
     const preview = previewBrief(project, p.proposal);
     assert.deepEqual(preview.issues, []);
+    assert.ok(preview.captureTools.includes('desktop_recording'));
     assert.ok(!preview.captureTools.includes('record_browser_step'));
   }
 });

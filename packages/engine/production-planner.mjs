@@ -2,8 +2,8 @@ import { captureKinds, planVisuals } from './visual-plan.mjs';
 
 const routes = {
   browser: ['操作和结果需要真实界面', '确认页面和权限，用 record_browser_step 探索，auto_record_web_flow 采集，get_step_screenshot 核对脱敏帧', 'capture-step'],
-  desktop: ['桌面交互需要原生操作前后帧', '在 ClickVideo 桌面端选择步骤模式和范围，录制后对生成的工程执行 init_production，逐帧核对脱敏结果', 'capture-step'],
-  continuous: ['连续动作需要真实时间轨迹', '在 ClickVideo 桌面端选择视频模式，确认范围和系统音频后手动录制。对生成的工程执行 init_production，保留 MP4 和事件文件，复核隐私', 'video-clip'],
+  desktop: ['桌面交互需要原生操作前后帧', '用 desktop_recording 的 selector 打开选择器，由用户确认范围和步骤模式。用 status 核对会话，录完在生成的工程执行 init_production 并检查脱敏帧。', 'capture-step'],
+  continuous: ['连续动作需要真实时间轨迹', '用 desktop_recording 的 selector 打开选择器，由用户确认范围、视频模式和音频。用 status 核对会话，录完在生成的工程执行 init_production，保留 MP4 和事件文件并复核隐私。', 'video-clip'],
   supplied: ['优先使用用户提供的原始证据', '确认文件、授权和隐私；静态素材可作为 add_code_scene 资源，不替代 captureId', 'code-scene'],
   photo: ['真实外观需要有出处的照片', '核实图片来源和使用权后作为 add_code_scene 资源', 'code-scene'],
   chart: ['差异需要同口径的数据', '先核实 G1 来源、单位和日期，再用 add_code_scene 绘图', 'code-scene'],
@@ -25,15 +25,25 @@ export function planSources(brief, purposes) {
   const kinds = new Set(purposes);
   if ((['capture','mixed'].includes(visualMode) || captureGoals.length) && ![...kinds].some(k => captureKinds.includes(k))) kinds.add('browser');
   if (visualMode !== 'capture' && ![...kinds].some(k => routes[k][2] === 'code-scene')) kinds.add('diagram');
-  return [...kinds].flatMap(kind => {
+  function material(kind, goal = null) {
     const [reason, next, sceneType] = routes[kind];
     const recorded = captureKinds.includes(kind);
     const conflict = recorded ? visualMode === 'illustration' : visualMode === 'capture';
     const status = conflict ? 'mode-conflict' : 'needed';
-    const steps = recorded && brief.workflow?.filter(step => step.kind === kind);
-    const goals = steps?.length ? steps.map(step => step.result) : recorded && captureGoals.length && [...kinds].filter(k => captureKinds.includes(k)).length === 1 ? captureGoals : [null];
-    return goals.map(goal => ({ kind, goal, reason, next, sceneType, status }));
-  });
+    return { kind, goal, reason, next, sceneType, status };
+  }
+  const materials = [];
+  for (const step of brief.workflow ?? []) {
+    if (kinds.has(step.kind)) materials.push(material(step.kind, step.result));
+  }
+  const singleCapture = !brief.workflow && [...kinds].filter(k => captureKinds.includes(k)).length === 1;
+  for (const kind of kinds) {
+    if (brief.workflow?.some(step => step.kind === kind)) continue;
+    if (singleCapture && captureKinds.includes(kind) && captureGoals.length) {
+      materials.push(...captureGoals.map(goal => material(kind, goal)));
+    } else materials.push(material(kind));
+  }
+  return materials;
 }
 
 export function checkWorkflow(brief) {
@@ -82,10 +92,12 @@ export function planRequest({ request, requirements = {}, purposes, interpretati
   }
   proposal.purposes = [...new Set(materials.map(m => m.kind))];
   questions.unshift(...checkWorkflow(proposal));
+  const blocked = [], unknown = [];
   for (const step of workflow || []) {
-    if (step.access === 'blocked') questions.unshift(`无法展示「${step.action}」，请提供可访问的环境或授权素材。`);
-    else if (step.access !== 'available') questions.push(`能否演示「${step.action}」并看到「${step.result}」？`);
+    if (step.access === 'blocked') blocked.push(`无法展示「${step.action}」，请提供可访问的环境或授权素材。`);
+    else if (step.access !== 'available') unknown.push(`能否演示「${step.action}」并看到「${step.result}」？`);
   }
+  questions.unshift(...blocked, ...unknown);
   for (const topic of proposal.mustInclude) if (proposal.mustAvoid.includes(topic)) questions.unshift(`范围冲突：${topic} 同时被要求包含和排除。`);
   for (const m of materials) {
     if (m.status === 'mode-conflict') questions.push(`${m.kind}: 素材与 ${visualMode} 冲突，请确认范围或模式。`);

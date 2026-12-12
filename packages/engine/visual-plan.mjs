@@ -30,7 +30,11 @@ export function planVisuals(brief, genre) {
   const browser = capture && (!kinds.length || kinds.includes('browser'));
   return { questions, suggestedMode: genre === 'product-demo' ? 'capture' : genre === 'tech-explainer' ? 'mixed' : 'illustration',
     desktopModes: capture ? kinds.filter(k => k !== 'browser').map(k => k === 'desktop' ? 'steps' : 'video') : [],
-    captureTools: browser ? ['record_browser_step', 'auto_record_web_flow', 'get_step_screenshot'] : kinds.includes('desktop') ? ['get_step_screenshot'] : [] };
+    captureTools: [
+      ...(kinds.some(k => k !== 'browser') ? ['desktop_recording'] : []),
+      ...(browser ? ['record_browser_step', 'auto_record_web_flow'] : []),
+      ...(browser || kinds.includes('desktop') ? ['get_step_screenshot'] : []),
+    ] };
 }
 
 export function captureInventory(project) {
@@ -59,8 +63,10 @@ export function checkVisualPlan(board, brief, project) {
       continue;
     }
     const scene = captures.get(shot.captureId);
-    const step = brief.workflow?.find(s => s.result === shot.captureGoal);
-    if (step && (step.kind !== scene?.kind || (!covered.has(step.result) && brief.workflow[covered.size] !== step))) {
+    // Several consecutive captures may demonstrate the same result.
+    const index = covered.has(shot.captureGoal) ? covered.size - 1 : covered.size;
+    const step = brief.workflow?.[index];
+    if (brief.workflow && (step?.kind !== scene?.kind || step?.result !== shot.captureGoal)) {
       issues.push(shot.id + ': workflow source or order mismatch.');
     }
     if (scene) {
