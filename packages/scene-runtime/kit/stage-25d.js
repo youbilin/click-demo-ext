@@ -99,7 +99,9 @@ export function createStage25D(container, context = {}, options = {}) {
     shadow = true,
   } = {}) {
     const image = img || (src ? await loadAssetImage(src, context.assetsBaseUrl) : null);
-    const aspect = image && image.naturalWidth ? image.naturalHeight / image.naturalWidth : 1;
+    const natW = image ? (image.naturalWidth || image.width || 0) : 0;
+    const natH = image ? (image.naturalHeight || image.height || 0) : 0;
+    const aspect = natW > 0 && natH > 0 ? natH / natW : 1;
     const h = height || Math.round(width * aspect);
     const entry = {
       id, image, x, y, width, height: h, z, parallax, shadow,

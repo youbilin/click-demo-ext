@@ -72,11 +72,12 @@ export function buildArtPrompt(subjectPrompt, { artDirection = 'clay-diorama', k
 }
 
 /**
- * Pure-Node deterministic border flood-fill + feathered anti-aliased alpha matting.
- * Removes solid studio backgrounds from AI-generated sprite images while keeping interior subject
- * highlights 100% intact (never punches holes inside the subject!).
+ * Pure-Node deterministic gradient-aware border flood-fill + feathered anti-aliased alpha matting.
+ * Walks inward from all 4 borders across smooth studio wall gradients & soft shadows (local step
+ * similarity + border palette match), stopping cleanly at crisp subject silhouettes so interior
+ * subject highlights are NEVER punched out and rectangular sticker borders disappear completely.
  */
-export async function matteSolidBackgroundToAlpha(imageBytes, { tolerance = 38, feather = 22 } = {}) {
+export async function matteSolidBackgroundToAlpha(imageBytes, { tolerance = 56, feather = 26, stepLimit = 22 } = {}) {
   const img = await loadImage(imageBytes);
   const W = img.width;
   const H = img.height;
@@ -86,60 +87,98 @@ export async function matteSolidBackgroundToAlpha(imageBytes, { tolerance = 38, 
   const imgData = ctx.getImageData(0, 0, W, H);
   const data = imgData.data;
 
-  // Estimate studio background color from 4 corners
-  const corners = [0, (W - 1) * 4, ((H - 1) * W) * 4, (W * H - 1) * 4];
-  let br = 0, bg = 0, bb = 0;
-  for (const idx of corners) { br += data[idx]; bg += data[idx + 1]; bb += data[idx + 2]; }
-  br /= 4; bg /= 4; bb /= 4;
+  // Sample border palette along all 4 edges (32 anchor swatches) to handle studio wall gradients
+  const borderSamples = [];
+  for (let i = 0; i < 8; i += 1) {
+    const fx = Math.round(((i + 0.5) / 8) * (W - 1));
+    const fy = Math.round(((i + 0.5) / 8) * (H - 1));
+    for (const idx of [fx, (H - 1) * W + fx, fy * W, fy * W + (W - 1)]) {
+      const o = idx * 4;
+      borderSamples.push([data[o], data[o + 1], data[o + 2]]);
+    }
+  }
 
-  const dist = (px) => {
+  const distToBorderPalette = (px) => {
     const o = px * 4;
-    const dr = data[o] - br;
-    const dg = data[o + 1] - bg;
-    const db = data[o + 2] - bb;
+    const r = data[o], g = data[o + 1], b = data[o + 2];
+    let best = 9999;
+    for (let i = 0; i < borderSamples.length; i += 1) {
+      const s = borderSamples[i];
+      const dr = r - s[0], dg = g - s[1], db = b - s[2];
+      const d = Math.sqrt(dr * dr + dg * dg + db * db);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const pairDist = (a, b) => {
+    const oa = a * 4, ob = b * 4;
+    const dr = data[oa] - data[ob], dg = data[oa + 1] - data[ob + 1], db = data[oa + 2] - data[ob + 2];
     return Math.sqrt(dr * dr + dg * dg + db * db);
   };
 
-  // BFS flood-fill from all 4 borders across pixels within (tolerance + feather)
   const total = W * H;
   const visited = new Uint8Array(total);
   const bgMask = new Uint8Array(total);
+  const bgDist = new Float32Array(total);
   const queue = new Int32Array(total);
   let head = 0, tail = 0;
-
   const maxD = tolerance + feather;
-  const push = (idx) => {
+
+  const seedBorder = (idx) => {
     if (visited[idx]) return;
     visited[idx] = 1;
-    if (dist(idx) <= maxD) {
-      bgMask[idx] = 1;
-      queue[tail++] = idx;
+    const d = distToBorderPalette(idx);
+    bgMask[idx] = 1;
+    bgDist[idx] = d;
+    queue[tail++] = idx;
+  };
+  for (let x = 0; x < W; x += 1) { seedBorder(x); seedBorder((H - 1) * W + x); }
+  for (let y = 0; y < H; y += 1) { seedBorder(y * W); seedBorder(y * W + (W - 1)); }
+
+  const tryStep = (fromIdx, toIdx) => {
+    if (visited[toIdx]) return;
+    const dBorder = distToBorderPalette(toIdx);
+    const dStep = pairDist(fromIdx, toIdx);
+    if (dBorder <= maxD && (dBorder <= tolerance * 0.72 || dStep <= stepLimit)) {
+      visited[toIdx] = 1;
+      bgMask[toIdx] = 1;
+      bgDist[toIdx] = dBorder;
+      queue[tail++] = toIdx;
     }
   };
-
-  for (let x = 0; x < W; x += 1) { push(x); push((H - 1) * W + x); }
-  for (let y = 0; y < H; y += 1) { push(y * W); push(y * W + (W - 1)); }
 
   while (head < tail) {
     const idx = queue[head++];
     const x = idx % W;
     const y = (idx - x) / W;
-    if (x > 0) push(idx - 1);
-    if (x + 1 < W) push(idx + 1);
-    if (y > 0) push(idx - W);
-    if (y + 1 < H) push(idx + W);
+    if (x > 0) tryStep(idx, idx - 1);
+    if (x + 1 < W) tryStep(idx, idx + 1);
+    if (y > 0) tryStep(idx, idx - W);
+    if (y + 1 < H) tryStep(idx, idx + W);
   }
 
-  // Apply smooth feathered alpha onto flooded background region
+  // Soft outer 5% vignette fade so no faint rectangular boundary seam can ever survive
+  const edgeX = Math.max(4, Math.round(W * 0.05));
+  const edgeY = Math.max(4, Math.round(H * 0.05));
+
   for (let i = 0; i < total; i += 1) {
-    if (!bgMask[i]) continue;
-    const d = dist(i);
     const o = i * 4;
-    if (d <= tolerance) {
-      data[o + 3] = 0;
+    if (bgMask[i]) {
+      const d = bgDist[i];
+      if (d <= tolerance) {
+        data[o + 3] = 0;
+      } else {
+        const alpha = Math.max(0, Math.min(1, (d - tolerance) / Math.max(1, feather)));
+        data[o + 3] = Math.round(data[o + 3] * alpha);
+      }
     } else {
-      const alpha = Math.max(0, Math.min(1, (d - tolerance) / Math.max(1, feather)));
-      data[o + 3] = Math.round(data[o + 3] * alpha);
+      const x = i % W;
+      const y = (i - x) / W;
+      const fx = Math.min(1, x / edgeX, (W - 1 - x) / edgeX);
+      const fy = Math.min(1, y / edgeY, (H - 1 - y) / edgeY);
+      const ef = Math.min(fx, fy);
+      if (ef < 1) data[o + 3] = Math.round(data[o + 3] * ef * ef);
     }
   }
 
@@ -242,17 +281,30 @@ export async function generateSceneArt(projectPath, {
   const activeProv = provider || config.providers.imageGen.activeProvider;
   const secretStore = createSecretStore(configDir);
 
-  if (activeProv === 'dashscope-image') {
+  if (activeProv === 'dashscope-image' || provider === 'dashscope-image') {
     const profile = resolveDashScopeProfile(config, config.providers.imageGen.dashscopeImage);
-    const apiKey = await secretStore.get(profile.secretRef);
+    let secretRef = profile.secretRef;
+    let apiKey = await secretStore.get(secretRef);
+    if (!apiKey && config.providers.tts?.dashscopeTts?.secretRef) {
+      secretRef = config.providers.tts.dashscopeTts.secretRef;
+      apiKey = await secretStore.get(secretRef);
+    }
     if (apiKey) {
       const size = kind === 'backdrop' ? '1280*720' : '1024*1024';
-      const generated = await requestDashScopeImage(built.prompt, { ...profile, negativePrompt: built.negativePrompt, size }, {
-        apiKey,
+      const baseUrl = profile.baseUrl || config.providers.tts?.dashscopeTts?.baseUrl || 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+      const rawBuf = await requestDashScopeImage(built.prompt, {
+        ...profile,
+        baseUrl,
+        secretRef,
+        model: profile.model || 'wanx2.1-t2i-turbo',
+      }, {
+        secretStore,
+        negativePrompt: built.negativePrompt,
+        size,
         fetchImpl,
         signal,
       });
-      let bytes = generated.bytes;
+      let bytes = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(rawBuf.bytes || rawBuf);
       let matted = false;
       if (kind === 'sprite' && matteSubject !== false) {
         const res = await matteSolidBackgroundToAlpha(bytes);
