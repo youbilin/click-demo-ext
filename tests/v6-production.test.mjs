@@ -145,6 +145,15 @@ test('native desktop recording: upgrade, plan one take, validate media and inval
   assert.match((await submit(dir,'G3',fake)).issues.join(), /source mismatch/);
   assert.ok((await submit(dir,'G3',result.storyboard)).ok);
   approve(dir,'G3');
+  const reviewArgs = { projectPath: dir, shotId: 's0', configDir: dir };
+  await assert.rejects(handleToolCall('review_production_shot',reviewArgs), /privacy/);
+  const review = await handleToolCall('review_production_shot',{ ...reviewArgs, privacyReviewed: true });
+  const details = JSON.parse(review.content[0].text);
+  assert.equal(details.expected,goal);
+  assert.equal(details.narration,'A demo in 3 steps.');
+  assert.deepEqual(details.images.map(i => i.sourceMs),[150,1500,2850]);
+  assert.equal(new Set(details.hashes).size,3);
+  assert.equal(review.content.filter(c => c.type === 'image' && c.data.startsWith('iVBOR')).length,3);
   const build = await submit(dir,'G6');
   assert.ok(build.ok, JSON.stringify(build.issues));
   writeFileSync(metadata,JSON.stringify({ ...events, width: 1 }));
@@ -250,6 +259,9 @@ test('real strict render: checked shots, PNGs, animatic, QA binding, cold-read, 
       assets: [{ name: 'icons/marker.png', dataUrl: canvas.toDataURL('image/png') }] });
     atomicWrite(join(dir,'production/styleframes',shot.shotSize+'.png'), canvas.toBuffer('image/png'));
   }
+  const review = await handleToolCall('review_production_shot', { projectPath: dir, configDir: dir, shotId: 's1' });
+  assert.equal(review.content.length,4);
+  assert.equal(JSON.parse(review.content[0].text).source,'stage');
   const forced = await renderSceneKeyframes(dir, { force: true, width: 320, height: 180, progress: [0.5] });
   const ctx = canvas.getContext('2d');
   ctx.drawImage(await loadImage(forced.images[0].bytes), 0, 0);

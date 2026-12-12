@@ -146,7 +146,7 @@ export function planningInputs(path, options = {}) {
   const state = inspect(info);
   if (state.mode === 'legacy') throw new Error('Call init_production first.');
   const approved = gate => state.gates[gate].status === 'approved';
-  return { project, status: describe(project, state), genre: resolveGenre(state.genreId),
+  return { project, projectDir, status: describe(project, state), genre: resolveGenre(state.genreId),
     brief: approved('G0') ? load(projectDir, 'brief.json') : null,
     ledger: approved('G1') ? load(projectDir, 'facts.json') : null,
     gazetteer: approved('G1') ? load(projectDir, 'gazetteer.json') : null,
@@ -295,7 +295,7 @@ async function checkBuild(info, board, genre) {
   return issues;
 }
 
-async function checkRecording(dir, scene) {
+export async function checkRecording(dir, scene) {
   const path = resolveProjectAsset(dir, scene.src);
   const events = JSON.parse(readFileSync(resolveProjectAsset(dir, scene.eventsSrc), 'utf8'));
   const media = await probeMedia(path);
@@ -324,6 +324,10 @@ async function checkFrames(info) {
   }
   return issues;
 }
+export function animaticSize(project) {
+  return { '9:16': [540,960], '3:4': [540,720], '4:3': [720,540], '1:1': [540,540] }[project.canvas.aspectRatio] || [960,540];
+}
+
 async function checkAnimatic(info) {
   const path = file(info.projectDir, paths.G5[0]);
   if (!existsSync(path)) return ['Missing production/animatic.mp4.'];
@@ -335,7 +339,7 @@ async function checkAnimatic(info) {
   const [n,d] = (video?.avg_frame_rate || '').split('/');
   const length = load(info.projectDir, 'storyboard.json').shots.reduce((t,s) => t+s.durationMs, 0);
   const voice = streams.find(s => s.codec_type === 'audio');
-  const [width,height] = { '9:16': [540,960], '3:4': [540,720], '4:3': [720,540], '1:1': [540,540] }[info.project.canvas.aspectRatio] || [960,540];
+  const [width,height] = animaticSize(info.project);
   if (video?.width !== width || video?.height !== height || n/d !== 30 || !voice || Math.abs(durationMs-length) > 200 ||
       !(Math.abs(Number(voice.duration) - Number(video.duration)) <= 0.2)) return ['Expected 540p30 animatic with audio and storyboard aligned within 200ms.'];
   return [];

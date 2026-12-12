@@ -39,6 +39,8 @@ const workflow = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'ob
   required: ['action','kind','result'], properties: { action: phrases.items, kind: enumeration(captureKinds), result: phrases.items,
     access: enumeration(['available','unknown','blocked']) } } };
 export const V2_TOOLS = [
+  tool('review_production_shot', 'After G3, return three real frames, narration, cue offsets and intended result for visual review. For raw recording frames confirm local privacy review first. No automatic QA pass.',
+    { shotId: string, privacyReviewed: boolean }, ['projectPath','shotId']),
   tool('desktop_recording', 'Control ClickVideo Desktop. selector opens the visible picker only; the user chooses scope, steps/video and audio and confirms. Check status for sessionId before pause/resume/result/stop. result queues a step, not a video snapshot. Never retry blindly after a timeout.', {
     action: enumeration(['selector','status','pause','resume','result','stop']), scope: enumeration(['window','display','region']), sessionId: string,
   }, ['action']),
@@ -201,6 +203,10 @@ export async function handleV2Tool(name, args, context) {
       return textResult({ ...gateStatus(path), projectPath: path, revision: saved.revision });
     }
     case 'gate_status': return textResult(gateStatus(path, options));
+    case 'review_production_shot': {
+      const { reviewShot } = await import('../packages/engine/render/director-review.mjs');
+      return mediaResult(await reviewShot(path, options), textResult);
+    }
     case 'desktop_recording': return textResult(await bridgeRequest('/v1/desktop/recording', { configDir, method: 'POST', timeoutMs: 50000,
       body: { action: args.action, scope: args.scope, sessionId: args.sessionId } }));
     case 'plan_production': {
