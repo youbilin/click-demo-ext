@@ -96,6 +96,17 @@ node packages/engine/bridge/serve.mjs
 4. G3 批准并建好对应场景后，调用 `review_production_shot` 并传 `projectPath`、`shotId`。逐帧比对旁白、操作与结果。连续录屏会返回原片画面，先本地检查隐私，确认可交给当前客户端后再传 `privacyReviewed: true`。
 5. 全部镜头就绪后可用 `render_rough_cut` 导出带 DRAFT 水印的 MP4，检查旁白节奏和实际操作能否复现。预览保存在 `exports/previews/`，独立于 G5 样片和正式交付。
 
+### 在制作过程中检查与返工
+
+| 何时使用 | 工具 | 如何处理结果 |
+| --- | --- | --- |
+| 用户确认开始桌面录制后 | `desktop_flow` | 按 `current` 操作并回报可见结果。重复失败时停下检查。 |
+| 已采集真实画面，G0 机器检查通过 | `render_capture_preview` | 本地检查画面和音频隐私后，预览带 DRAFT 标记的实录剪辑。横屏 1080p、30 fps。 |
+| G3 批准后发现镜头问题 | `rework_production_shot` | 实录返回补录目标。代码场景由 Agent 提交完整修订，工具比较新旧画面并保留恢复点。 |
+| 想复用旧工程的图片、模型或音视频 | `search_project_assets`、`reuse_project_asset` | 指定工程范围，核实许可，复制带来源记录的文件。需另行编排到时间轴。 |
+
+浏览器页面采集可以展示公开说明。若旁白声称已完成上传或部署，还需要采集应用操作及成功结果。不要用文档截图证明一次部署成功。
+
 ### 追踪项目素材
 
 用 `list_project_assets` 查项目文件、引用、摘要和缺失状态。按 `nextOffset` 翻页。核实来源和许可后，将清单的 `src`、`digest`、`revision` 分别传给 `document_project_asset` 的 `src`、`digest`、`expectedRevision`，另填 `projectPath`、`source` 和 `license`。文件内容变化时，旧记录会标为 `changed`。许可记录由填写人提供，工具不判定使用权。

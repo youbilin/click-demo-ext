@@ -5,6 +5,8 @@ description: ClickVideo v6 audience planning and plain-language scripts for real
 
 # ClickVideo v6 Story & Audience Craft (`Checkpoint 0`)
 
+Match each verb to what the viewer can actually verify. A guide can demonstrate where an option is documented. Claim a successful action only with evidence of its outcome. Check `render_capture_preview` early for subtitle occlusion and missing actions. On an approved storyboard, cite the frame and issue for `rework_production_shot` and check that the revision addresses it.
+
 Read the user's phrasing for exclusions, intent and visible success criteria. In `plan_production`, keep stated constraints in `requirements` and inferred actions in `interpretation.workflow`. Each entry needs an action, a source kind (`desktop`, `continuous` or `browser`) and a distinct visible result. Set `access` to `unknown` when unverified. Resolve `nextQuestion` and preserve the order even when the workflow returns to an earlier app. Use one block per recorded segment and cue the relevant moments. After G3 compare `review_production_shot` frames with the actual words. Cite frame times and revise unsupported claims. Watch `render_rough_cut` for pacing before final delivery.
 
 Use `plan_production` before writing. Keep user statements separate from hypotheses, refine the viewer outcome and resolve access to evidence. Give each mandatory point a G1 fact with `covers`, then reference its ID in the relevant block's `factRefs`. Write a block per intended shot with timed `[cue:id]` markers; verify the final result against real pixels. Check the returned `review.coverage` after G2. A link proves traceability, not truth. The explanation recipes below never mandate an animation in place of real evidence.
