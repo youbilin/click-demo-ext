@@ -42,12 +42,12 @@ G3 批准后调用 `review_production_shot`。工具在 5%、50%、95% 取样并
 
 ## 第二轮实施与验证
 
-1. `desktop_flow` 在同一个 MCP 进程中按录制会话保存进度。启动时传入 `sessionId`、`scope` 和本次录制的 `workflow`。只选同一种桌面模式且已确认可操作的步骤。应用操作由有权限的 Agent 或用户完成。每次回报 `flowId`、`index`、`visible` 和 `observation`。步骤模式还检查原生计数是否增长。连续模式依靠操作方观察，录完必须复核原片。MCP 重启后没有先前的进度。
+1. `desktop_flow` 在同一个 MCP 进程中按录制会话保存进度。启动时传入 `sessionId`、`scope` 和本次录制的 `workflow`。只选同一种桌面模式且已确认可操作的步骤。应用操作由有权限的 Agent 或用户完成。每次回报 `flowId`、`index`、`visible` 和 `observation`。步骤模式还检查原生计数是否增长。收到 `await-capture` 时只传 `sessionId` 轮询。新帧到达后，已保存的观察会自动推进步骤。等待期间不要重做操作。`inspect-before-retry` 和 `request-help` 在轮询时保持有效。连续模式依靠操作方观察，录完必须复核原片。MCP 重启后没有先前的进度。
 2. `rework_production_shot` 接收 `shotId`、`expectedRevision`、`issue`，代码镜头另传评审返回的三项 `hashes`、完整 `source` 及所需 `assets`。工具对比旧帧，检查新场景可复现性和画面变化，提交前创建恢复点。结果包含新帧、`changed` 和 `checkpointId`。需要人工或多模态 Agent 检查原问题是否解决。实录返回 `recapture`，保留原始素材。
 3. `search_project_assets` 只搜索 `projectPaths` 中指定的工程，最多 32 个，可按 `query` 和 `kind` 过滤。相同摘要的文件列入 `copies`。`reuse_project_asset` 使用源工程 `sourceProjectPath`、`sourceRevision`、`src`、`digest` 和目标工程 `projectPath`、`expectedRevision`。确认许可和隐私后设置 `rightsConfirmed`。拷贝落在 `assets/reused/`，重复调用复用文件，来源冲突时拒绝覆盖。事件文件不参与共享。
 4. `render_capture_preview` 接收 `projectPath`、`expectedRevision` 和 `privacyReviewed`。G0 机器检查通过后可检查纯实录时间线，支持浏览器、原生步骤和连续录屏，排除摄像头和代码场景。固定写入 `exports/previews/`，保留 DRAFT 标记，不生成发布凭据。需混编时继续使用 G3 之后的 `render_rough_cut`。
 
-验收素材采用 Cloudflare 官方公开文档。采集 Pages 概览、直接上传、函数计费和中国网络四个页面的十个位置，配中文旁白、标注、镜头和字幕。抽查预览中字幕与正文的位置，修改后重渲染，核对视频与音频等长。该用例只验证公开页面演示，不包含登录和实际部署。
+验收素材采用 Cloudflare 官方公开文档。采集 Pages 概览、直接上传、函数计费和中国网络四个页面的十个位置，加上从概览点击 Direct Upload 的操作，共十一步，配中文旁白、标注、镜头和字幕。抽查预览中字幕与正文的位置，修改后重渲染，核对视频与音频等长。该用例只验证公开页面演示，不包含登录和实际部署。
 
 ## 发布与回滚
 

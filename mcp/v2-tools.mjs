@@ -55,7 +55,7 @@ export const V2_TOOLS = [
     source: { ...string, maxLength: 2097152 }, props: object,
     assets: { type: 'array', maxItems: 100, items: { type: 'object', required: ['name', 'dataUrl'], properties: { name: string, dataUrl: string } } },
   }, ['projectPath','expectedRevision','shotId','issue']),
-  tool('desktop_flow', 'Coordinate one active native take. Start with sessionId, scope and available workflow. Operate the current action through an authorized desktop tool or human. Report flowId, index, observation and visible, or query with sessionId. Does not send keystrokes or approve evidence.', {
+  tool('desktop_flow', 'Coordinate one active native take. Start with sessionId, scope and available workflow. On perform, operate the current action through an authorized desktop tool or human. Report flowId, index, observation and visible. On await-capture, poll with sessionId until a new frame advances the step. Never repeat an action for a frame. Inspect before retry and stop on request-help. Does not send keystrokes or approve evidence.', {
     sessionId: string, scope: enumeration(['window','display','region']), workflow, flowId: string,
     index: { type: 'integer', minimum: 0 }, observation: phrases.items, visible: boolean,
   }, ['sessionId']),
