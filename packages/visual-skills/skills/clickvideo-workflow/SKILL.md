@@ -5,6 +5,14 @@ description: ClickVideo v6 production workflow. Use for genre selection, story r
 
 # ClickVideo v6 Production Director
 
+## Choose evidence before style (overrides all animation recipes)
+
+1. Identify the audience, viewer outcome and observable final frame. When ambiguous, propose one direction and ask only questions that change the result, access or scope. Do not invent a use case and silently treat it as approved.
+2. Verify the connected MCP offers `gate_status` and `plan_story_brief.previewOnly`. If missing, report the mismatch and request a refresh. Do not bypass production with a standalone renderer. For new work use `init_production`, then preview without saving. Resolve `issues` and `questions`, then submit complete G0 without `previewOnly`.
+3. For product/tech set `keyQuestion` and `visualMode`: `capture` for real tasks, `mixed` for tasks with explanations, `illustration` for conceptual or explicitly simulated work. List distinct visible results in `captureGoals`. Real screens take priority over mockups, animation ratios and visual novelty. Never change modes silently on capture failure.
+4. Before final narration explore permitted UI with `record_browser_step`. Ask the user to handle sign-in or provide authorized material when blocked. Use `auto_record_web_flow` for verified actions. Review redacted frames with `get_step_screenshot`. Show a representative frame and proposed shot list early. Never imply success from a diagram.
+5. At G3 set `captureGoal` to the exact G0 goal, `captureId` to a unique ready `gate_status.captures[].sceneId`, and `durationMs` to its reported duration including hold. Omit both capture fields for illustrations. Retain capture slots and insert checked animations in storyboard order. Verify goals against actual pixels. Only illustrations use the craft recipes below.
+
 ## Required sequence for v6 workspaces
 
 Start with `gate_status` on existing workspaces. Use `init_production` with a project directory and `genreId` for new work or an explicitly requested upgrade. `legacy` is nonblocking. Use `strict` by default. `draft` skips only G4/G5 and renders with a DRAFT mark; it cannot release. Never automatically retry with `force`: it logs an exception and marks output UNREVIEWED.

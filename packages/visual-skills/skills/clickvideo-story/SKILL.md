@@ -6,7 +6,7 @@ description: ClickVideo v5 Audience Profiling (Checkpoint 0) & Plain-Language Sc
 # ClickVideo v5 Story & Audience Craft (`Checkpoint 0`)
 
 ## Mandatory Rule: Lock Audience Before Writing One Word of Script
-Always call `plan_story_brief` first to set `audience`:
+For v6 follow `clickvideo-workflow` first. Preview `plan_story_brief` with `previewOnly: true`. Establish audience, the viewer question, intended outcome and visual sources before writing. For tasks inspect the actual starting state, action and result before narrating. Never invent UI, measurements or a fictional scenario to fill missing requirements. Ask for material or revise scope with the user if a required result cannot be shown. Analogy rules below apply only to explanations.
 - **`general-public`** *(default for Vibe 知识大赏 & explainers)*:
   - **Analogy First**: Every abstract concept MUST be acted out through a concrete everyday physical metaphor first (locked safe box, express slide, numbered cubby, bookmark, butler knocking on the door).
   - **Zero Naked Acronyms**: Never drop `Protobuf`, `TLS 1.3 AEAD`, `TCP`, `ACK`, `SyncKey`, `APNs`, `RTT`, `B-rep` without first making the everyday physical intuition crystal clear.

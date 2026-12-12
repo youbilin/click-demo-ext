@@ -32,7 +32,7 @@ function tool(name, description, properties = {}, required = ['projectPath'], re
 const production = { genreId: enumeration(GENRES), mode: enumeration(['strict', 'draft']) };
 export const V2_TOOLS = [
   tool('init_production', 'Create or upgrade a workspace to a v6 production. Default: strict. Draft skips G4/G5 and watermarks renders.', { ...production, title: string, canvas: object }, ['projectPath','genreId']),
-  tool('gate_status', 'Check current artifact hashes, stale gates, next action, required files and render eligibility.', {}, ['projectPath'], true),
+  tool('gate_status', 'Check gates and available captures (sceneId, durationMs including hold, status). G3 shots for real UI require captureId=sceneId and captureGoal from G0. Review pixels with get_step_screenshot.', {}, ['projectPath'], true),
   tool('submit_gate_artifact', 'Submit v6 gate JSON. G2 reads script blocks, G4/G5 read production media, G6 checks actual scenes. Submit {} for these gates.', { gate: enumeration(GATES), artifact: object }, ['projectPath','gate','artifact']),
   tool('approve_gate', 'Only after explicit user review: approve or reject a gate with a note. For G8 release supply renderHash from render_video.production.renderHash.', { gate: enumeration(GATES), confirmed: boolean, reject: boolean, note: string, renderHash: string }, ['projectPath','gate','confirmed','note','expectedRevision']),
   tool('get_user_presets', 'Read public AI/style/brand defaults and credential availability. Secrets and secretRef are excluded.', {}, [], true),
@@ -122,7 +122,8 @@ export const V2_TOOLS = [
   tool('audit_project_audio', 'Mix and audit project audio: integrated LUFS, true peak dBTP, NaN/clipping count, voice-to-BGM SNR, section RMS contrast, transition SFX stats, and an annotated showspectrumpic spectrogram PNG.', {
     outputDir: string, spectrogram: boolean,
   }, ['projectPath'], true),
-  tool('plan_story_brief', 'Checkpoint 0: lock target audience (general-public / tech-curious / engineer), everyday analogy ladder, art direction, and fact ledger; audits unexplained technical jargon.', {
+  tool('plan_story_brief', 'Start with previewOnly=true for incomplete briefs. Resolve questions with user before G0. Product and tech require keyQuestion and visualMode. For real UI prefer capture or mixed; captureGoals list visible results to record before G3. Never silently substitute mock UI.', {
+    previewOnly: { type: 'boolean' }, visualMode: enumeration(['capture','mixed','illustration']), captureGoals: { type: 'array', items: string },
     subStyle: string, durationTargetSec: number(0.1, 1800), sensitivity: string, keyQuestion: string,
     mustInclude: { type: 'array', items: string }, mustAvoid: { type: 'array', items: string }, deliverables: { type: 'array', items: string },
     topic: string, audience: enumeration(AUDIENCE_PROFILES), tone: string, maxOnScreenChars: { type: 'integer', minimum: 6, maximum: 80 },

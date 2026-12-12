@@ -7,6 +7,7 @@ import { atomicWrite, readProject, resolveProjectAsset, writeProject } from './w
 import { resolveGenre } from './genre-resolver.mjs';
 import { checkBrief, checkColdRead, checkFacts, checkReport, checkSceneSource, checkScript, checkStoryboard, requiredMetrics, sizes } from './production-checks.mjs';
 import { probeMedia } from './render/media.mjs';
+import { captureInventory, checkVisualPlan, frameInputs, planVisuals } from './visual-plan.mjs';
 
 const paths = {
   G0: ['brief.json'], G1: ['facts.json', 'gazetteer.json'], G2: [], G3: ['storyboard.json'],
@@ -62,7 +63,20 @@ function inputs({ project: p, projectDir: dir }, gate) {
     case 'G0': return [b.topic, b.audience, b.tone, p.canvas.aspectRatio, resolveGenre(p.production.genreId)];
     case 'G1': return b.facts;
     case 'G2': return [b.analogyMap, b.jargonPolicy, p.script.blocks.map(({ id, text, factRefs, beats }) => ({ id, text, factRefs, beats }))];
-    case 'G3': return p.canvas.fps;
+    case 'G3': {
+      if (!existsSync(file(dir, 'storyboard.json'))) return p.canvas.fps;
+      let shots;
+      try { shots = load(dir, 'storyboard.json').shots; } catch { return null; }
+      const ids = Array.isArray(shots) ? shots.filter(s => s?.captureId).map(s => s.captureId) : [];
+      if (!ids.length) return p.canvas.fps;
+      const byId = new Map(p.tracks.visual.filter(s => s.type === 'capture-step').map(s => [s.id, s]));
+      return [p.canvas.fps, ids.map(id => {
+        const scene = byId.get(id);
+        if (!scene) return null;
+        const frames = frameInputs(scene).map(({ src }) => !src ? null : src.startsWith('data:') ? hash(src) : digest(resolveProjectAsset(dir, src)));
+        return [id, scene.captureStatus, scene.durationMs, scene.holdMs, frames];
+      })];
+    }
     case 'G4': return p.canvas;
     case 'G5': return [p.tracks.audio.voiceovers, trackMedia(dir, p.tracks.audio.voiceovers)];
     case 'G6': return [p.canvas, p.director, p.tracks, p.script.blocks.map(b => b.sceneId),
@@ -109,6 +123,7 @@ function firstMissing(state, through = 'G8') {
 function describe(project, state) {
   const result = { ...state, projectId: project.projectId, revision: project.revision };
   if (state.mode === 'legacy') return result;
+  result.captures = captureInventory(project);
   const gate = firstMissing(state);
   let action = gate && state.gates[gate].status === 'machine-passed' ? 'approve_gate' : 'submit_gate_artifact';
   if (gate === 'G8' && action === 'approve_gate') action = state.mode === 'draft' ? 'render_video' : 'render_video then approve_gate';
@@ -177,9 +192,17 @@ function editable(path, options) {
 function briefArtifact(raw, project, genre) {
   const { schema = 'clickvideo.brief/2', topic, genreId = genre.id, subStyle = genre.defaultSubStyle,
     audience, durationTargetSec, aspectRatio = project.canvas.aspectRatio, tone, keyQuestion,
-    mustInclude = [], mustAvoid = [], sensitivity, deliverables } = raw;
+    mustInclude = [], mustAvoid = [], sensitivity, deliverables, visualMode, captureGoals } = raw;
   return { schema, topic, genreId, subStyle, audience, durationTargetSec, aspectRatio, tone, keyQuestion,
-    mustInclude, mustAvoid, sensitivity, deliverables };
+    mustInclude, mustAvoid, sensitivity, deliverables, visualMode, captureGoals };
+}
+
+export function previewBrief(project, raw) {
+  const genre = resolveGenre(project.production.genreId);
+  const brief = briefArtifact(redactMetadata(raw), project, genre);
+  const plan = planVisuals(brief, genre.id);
+  const issues = [...checkBrief(brief, genre, project), ...plan.questions];
+  return { ...plan, brief, issues, ok: !issues.length, revision: project.revision, captures: captureInventory(project) };
 }
 
 export function prepareProductionScene(info, props, source) {
@@ -193,13 +216,14 @@ export function prepareProductionScene(info, props, source) {
   if (missing) blocked(missing);
   const shot = load(info.projectDir, 'storyboard.json').shots.find(s => s.id === props.shotId);
   if (!shot) throw new Error('STORY-001: provide props.shotId from the approved storyboard.');
+  if (shot.captureId) throw new Error('This shot requires its recorded capture, not a code scene.');
   return { ...props, shot };
 }
 
 export function sceneFingerprint(scene, dir) {
   return hash([scene.props, scene.theme, scene.durationMs, digest(resolveProjectAsset(dir, scene.entry)), sceneAssets(dir, scene.assetsBase)]);
 }
-function checkBuild(info, board, genre) {
+async function checkBuild(info, board, genre) {
   const scenes = info.project.tracks.visual, issues = [];
   for (const [src, sha] of trackMedia(info.projectDir, [info.project.tracks.audio, info.project.tracks.webcam])) {
     if (!sha) issues.push('Missing track media: ' + src);
@@ -207,6 +231,24 @@ function checkBuild(info, board, genre) {
   if (board.shots.length !== scenes.length) issues.push('Every shot needs exactly one scene.');
   for (const [i, scene] of scenes.entries()) {
     const shot = board.shots[i];
+    if (shot?.captureId) {
+      if (scene.type !== 'capture-step' || scene.id !== shot.captureId || scene.captureStatus !== 'ready' ||
+          scene.durationMs + (scene.holdMs ?? 1400) !== shot.durationMs) {
+        issues.push(shot.id + ': capture order, id, readiness or duration mismatch.');
+        continue;
+      }
+      const { loadImage } = await import('@napi-rs/canvas');
+      const frames = frameInputs(scene);
+      if (!frames.some(a => a.role === 'before' && a.src)) issues.push(shot.id + ': missing capture frame.');
+      for (const { src, role } of frames) {
+        try {
+          const bytes = src?.startsWith('data:image/') ? Buffer.from(src.split(',')[1], 'base64') : readFileSync(resolveProjectAsset(info.projectDir, src));
+          const image = await loadImage(bytes);
+          if (!image.width || !image.height) throw new Error();
+        } catch { issues.push(shot.id + ': missing or invalid capture frame: ' + role); }
+      }
+      continue;
+    }
     if (!shot || scene.props?.shotId !== shot.id || scene.durationMs !== shot.durationMs) issues.push(scene.id + ': shot order, id or duration mismatch.');
     if (scene.type !== 'code-scene') { issues.push(scene.id + ': expected a checked storyboard scene.'); continue; }
     if (!scene.entry || !existsSync(resolveProjectAsset(info.projectDir, scene.entry))) { issues.push(scene.id + ': missing scene.'); continue; }
@@ -257,10 +299,10 @@ export async function submitGateArtifact(path, options = {}) {
   const brief = gate !== 'G0' && load(dir, 'brief.json');
   switch (gate) {
     case 'G0': {
-      const b = briefArtifact(a, p, genre);
+      const { brief: b, issues: briefIssues } = previewBrief(p, a);
       files['brief.json'] = b;
       p.brief = normalizeBrief({ ...p.brief, ...a });
-      issues = checkBrief(b, genre, p);
+      issues = briefIssues;
       break;
     }
     case 'G1': {
@@ -281,6 +323,7 @@ export async function submitGateArtifact(path, options = {}) {
       const board = { schema: 'clickvideo.storyboard/1', fps: p.canvas.fps, ...a };
       files['storyboard.json'] = board;
       issues = checkStoryboard(board, p, genre, load(dir, 'facts.json'));
+      if (Array.isArray(board.shots)) issues.push(...checkVisualPlan(board, brief, p));
       break;
     }
     case 'G4': case 'G5': {
@@ -290,7 +333,12 @@ export async function submitGateArtifact(path, options = {}) {
       if (gate === 'G5') human = brief.durationTargetSec > 90;
       break;
     }
-    case 'G6': issues = checkBuild(info, load(dir, 'storyboard.json'), genre); break;
+    case 'G6': {
+      const before = fingerprint(info, 'G3');
+      issues = await checkBuild(info, load(dir, 'storyboard.json'), genre);
+      if (before !== fingerprint(info, 'G3')) throw new Error('Capture changed during validation. Resubmit.');
+      break;
+    }
     case 'G7':
       issues = checkReport(a, state.gates.G6.artifactHash, p);
       files['qa/report.json'] = a;

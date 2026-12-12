@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ import { renderVideo, renderSceneKeyframes } from '../packages/engine/render/sta
 import { detectMediaBinaries, runMediaCommand } from '../packages/engine/render/media.mjs';
 import { chromiumPath } from '../packages/engine/browser.mjs';
 
-const brief = { topic: 'Demo', audience: 'general-public', durationTargetSec: 3, mustInclude: ['demo'] };
+const brief = { topic: 'Demo', audience: 'general-public', durationTargetSec: 3, mustInclude: ['demo'], keyQuestion: 'What are the three steps?', visualMode: 'illustration' };
 const fact = { id: 'f.demo', claim: 'A demo with 3 steps', confidence: 'medium', sources: [{ title: 'Demo manual', publisher: 'Example', url: 'https://example.test/manual' }] };
 const shots = ['establishing','medium','close'].map((shotSize, i) => ({
   id: 's' + i, blockId: 'b' + i, shotSize, durationMs: 1000, camera: [{ op: 'pan', at: 0, cue: 'start' }],
@@ -119,8 +120,74 @@ test('draft skips only G4/G5; rejected work and changed scripts cannot pass via 
 });
 
 const binaries = detectMediaBinaries();
+test('brief preview is read-only; direct submissions enforce the same visual contract', async t => {
+  const dir = workspace(t);
+  const project = initProduction(dir);
+  const preview = await handleToolCall('plan_story_brief', { projectPath: dir, topic: 'Show the product', previewOnly: true });
+  const result = JSON.parse(preview.content[0].text);
+  assert.equal(result.suggestedMode, 'capture');
+  assert.match(result.questions.join(';'), /keyQuestion.*visualMode/);
+  assert.equal(gateStatus(dir).revision, project.revision);
+  assert.equal(existsSync(join(dir,'production/brief.json')), false);
+  assert.match((await submit(dir,'G0',{ ...brief, visualMode: 'mixed' })).issues.join(';'), /captureGoals/);
+});
+
+test('capture goals require distinct recorded shots; frame replacement invalidates approved storyboard', async t => {
+  const dir = workspace(t);
+  const { createCanvas } = createRequire(new URL('../packages/engine/package.json', import.meta.url))('@napi-rs/canvas');
+  const steps = shots.map((s,i) => ({ id: 'rec'+i, frameId: 'rec'+i, captureStatus: 'ready', durationMs: 400, holdMs: 600, frame: { before: 'frames/rec'+i+'.png' } }));
+  initProduction(dir, { mode: 'draft', project: { tracks: { visual: steps.map(s => ({ ...s, type: 'capture-step' })) } } });
+  for (const step of steps) atomicWrite(join(dir,step.frame.before),createCanvas(80,60).toBuffer('image/png'));
+  const goals = ['open', 'click', 'result'];
+  assert.ok((await submit(dir,'G0',{ ...brief, visualMode: 'capture', captureGoals: goals })).ok);
+  approve(dir,'G0');
+  assert.ok((await submit(dir,'G1',{ facts: [fact] })).ok);
+  setScriptBlocks(dir,{ blocks });
+  assert.ok((await submit(dir,'G2')).ok);
+  approve(dir,'G2');
+  assert.match((await submit(dir,'G3',{ shots })).issues.join(';'), /Missing capture/);
+  const bound = shots.map((s,i) => ({ ...s, captureId: steps[i].id, captureGoal: goals[i] }));
+  assert.match((await submit(dir,'G3',{ shots: [bound[0],{ ...bound[1],captureId: 'rec0' },bound[2]] })).issues.join(';'), /unique ready/);
+  const board = await submit(dir,'G3',{ shots: bound });
+  assert.ok(board.ok,JSON.stringify(board.issues));
+  approve(dir,'G3');
+  const build = await submit(dir,'G6');
+  assert.ok(build.ok,JSON.stringify(build.issues));
+  writeFileSync(join(dir,steps[0].frame.before),'changed');
+  assert.equal(gateStatus(dir).next.gate,'G3');
+  assert.equal(gateStatus(dir).gates.G6.status,'stale');
+});
 let browser = false;
 try { browser = Boolean(chromiumPath()); } catch {}
+test('mixed: record a browser action through MCP and compose it with checked explanatory scenes', { skip: !browser }, async t => {
+  const dir = workspace(t);
+  const server = createServer((req,res) => {
+    res.setHeader('Content-Type','text/html');
+    res.end(`<button onclick='this.textContent=123'>Show result</button>`);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  initProduction(dir, { mode: 'draft' });
+  const goal = 'Show result';
+  assert.ok((await submit(dir,'G0',{ ...brief, visualMode: 'mixed', captureGoals: [goal] })).ok);
+  approve(dir,'G0');
+  assert.ok((await submit(dir,'G1',{ facts: [fact] })).ok);
+  await handleToolCall('auto_record_web_flow', { projectPath: dir, configDir: dir, headless: true,
+    url: `http://127.0.0.1:${server.address().port}/`, actions: [{ type: 'click', selector: 'button' }] });
+  const [capture] = gateStatus(dir).captures;
+  assert.equal(capture.status,'ready');
+  assert.ok(readProject(dir).project.tracks.visual[0].frame.after);
+  setScriptBlocks(dir,{ blocks });
+  assert.ok((await submit(dir,'G2')).ok);
+  approve(dir,'G2');
+  const bound = [{ ...shots[0], durationMs: capture.durationMs, captureId: capture.sceneId, captureGoal: goal }, ...shots.slice(1)];
+  const board = await submit(dir,'G3',{ shots: bound });
+  assert.ok(board.ok,JSON.stringify(board.issues));
+  approve(dir,'G3');
+  for (const shot of shots.slice(1)) await addCodeSceneChecked(dir, { props: { shotId: shot.id }, source });
+  const build = await submit(dir,'G6');
+  assert.ok(build.ok,JSON.stringify(build.issues));
+});
 test('real strict render: checked shots, PNGs, animatic, QA binding, cold-read, release and invalidation', { skip: !browser || !binaries.ffmpeg.available || !binaries.ffprobe.available }, async t => {
   const dir = workspace(t);
   const { createCanvas, loadImage } = createRequire(new URL('../packages/engine/package.json', import.meta.url))('@napi-rs/canvas');

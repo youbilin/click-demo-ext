@@ -13,7 +13,7 @@
 先调用 `init_production`，再依次调用 `submit_gate_artifact`。`plan_story_brief` 也可以提交 G0。历史题材选 `history-documentary`，例如 `subStyle: staff-map`，须指定 `sensitivity: historical-political`。科技解说选 `tech-explainer`。
 
 ```json
-{"projectPath":"D:/video/demo","gate":"G0","artifact":{"topic":"Export a clip","audience":"general-public","durationTargetSec":12,"mustInclude":["export"]}}
+{"projectPath":"D:/video/demo","gate":"G0","artifact":{"topic":"Export a clip","audience":"general-public","durationTargetSec":12,"mustInclude":["export"],"keyQuestion":"How does encoding work?","visualMode":"illustration"}}
 ```
 
 `machine-passed` 表示等待人工确认，不是审批通过。展示产物、取得明确同意后调用 `approve_gate`，驳回时加 `reject: true`。`machine-failed` 应先修复 `issues`，不得手动改状态文件。
@@ -38,7 +38,9 @@ G2 先调用 `set_script_blocks`，再用 `submit_gate_artifact` 提交空对象
 {"projectPath":"D:/video/demo","gate":"G2","artifact":{}}
 ```
 
-G3 要覆盖全部 cue，至少包含三种景别，节拍间距不超过 3000 ms。时间相对于当前镜头，以毫秒计。审批后按顺序调用 `add_code_scene` 或 `add_preset_scene`，例如 `props: {"shotId":"s1"}`；引擎注入 `props.shot` 和时长。建议每个镜头对应一个独立旁白块。
+G3 要覆盖全部 cue，至少包含三种景别，节拍间距不超过 3000 ms。时间相对于当前镜头，以毫秒计。建议每个镜头对应一个独立旁白块。
+
+产品和技术题材的 G0 必须指定 `keyQuestion` 与 `visualMode`。可先通过 `plan_story_brief` 的 `previewOnly: true` 检查缺项。`capture` 只允许采集镜头；`mixed` 还要有解释动画；两者都要求非空的 `captureGoals` 字符串数组。`illustration` 不填采集目标。提交 G3 前用浏览器采集实际步骤，核对脱敏帧。每个实操镜头在普通分镜字段之外填写 `captureId`（`gate_status.captures` 的唯一 `sceneId`）和 `captureGoal`（与 G0 某一项完全相同），`durationMs` 使用该条目含停留的总时长。所有目标都须覆盖。替换已绑定帧会使 G3 和后续审批失效。仅动画镜头在审批后调用 `add_code_scene` 或 `add_preset_scene`，例如 `props: {"shotId":"s1"}`。
 
 ```json
 {"projectPath":"D:/video/demo","gate":"G3","artifact":{"shots":[
@@ -54,7 +56,7 @@ G3 要覆盖全部 cue，至少包含三种景别，节拍间距不超过 3000 m
 | --- | --- |
 | G4 | G3 通过后可用 `render_scene_keyframes`。将短边至少 1080 px 的 `establishing.png`、`medium.png`、`close.png` 放入 `production/styleframes/`，提交 `{}` 并人工审看。 |
 | G5 | 准备 `production/animatic.mp4`，短边 540 px，30 fps，含音轨，音视频及时长与分镜的允许误差为 200 ms。提交 `{}`，目标时长超过 90 秒时需人工审批。 |
-| G6 | 提交 `{}`，检查分镜顺序、时长、注入内容、实际场景文件与预检指纹。使用经过反向跳转预检的代码或预设场景。当前不支持将原始录屏或外部视频直接当作已预检镜头。 |
+| G6 | 提交 `{}`，检查分镜顺序与时长。录制步骤核对绑定 ID、状态与帧解码；代码或预设镜头核对分镜注入与预检指纹。不接受 `video-clip`。 |
 | G7 | 提交外部实测报告。`schema` 为 `clickvideo.qa.report/1`，含 `projectId`、`genreId`、`buildHash`（G6 的 `artifactHash`）、`passed: true`、`summary.blockers: 0`。`metrics` 数组须逐项覆盖 `gate_status.next.requiredMetrics`，每项含 `id`、`level: blocker`、`passed: true`。非必需警告项未通过时需提供 `reason`。 |
 | G8 | 提交 `qaHash`（G7 的 `artifactHash`）、独立审读人 `reviewer` 和 `scores` 十项评分，按顺序权重为 10、15、15、15、10、10、10、5、5、5。每项 6 至 10 分，加权总分至少 80。达标后 `canRender` 为真，但尚未发布。 |
 
