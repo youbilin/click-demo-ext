@@ -8,7 +8,7 @@ import { resolveGenre } from './genre-resolver.mjs';
 import { checkBrief, checkColdRead, checkFacts, checkReport, checkSceneSource, checkScript, checkStoryboard, requiredMetrics, sizes } from './production-checks.mjs';
 import { defaultFfmpegBinary, probeMedia, runMediaCommand } from './render/media.mjs';
 import { captureInventory, captureKind, checkVisualPlan, frameInputs, planVisuals } from './visual-plan.mjs';
-import { planSources, sourceKinds } from './production-planner.mjs';
+import { checkWorkflow, planSources, sourceKinds } from './production-planner.mjs';
 
 const paths = {
   G0: ['brief.json'], G1: ['facts.json', 'gazetteer.json'], G2: [], G3: ['storyboard.json'],
@@ -210,18 +210,19 @@ function briefArtifact(raw, project, genre) {
     audience, durationTargetSec, aspectRatio = project.canvas.aspectRatio, tone, keyQuestion,
     mustInclude = [], mustAvoid = [], sensitivity, deliverables, visualMode, captureGoals } = raw;
   return { schema, topic, genreId, subStyle, audience, durationTargetSec, aspectRatio, tone, keyQuestion,
-    mustInclude, mustAvoid, sensitivity, deliverables, visualMode, captureGoals, outcome: raw.outcome, purposes: raw.purposes };
+    mustInclude, mustAvoid, sensitivity, deliverables, visualMode, captureGoals, outcome: raw.outcome, purposes: raw.purposes, workflow: raw.workflow };
 }
 
 export function previewBrief(project, raw) {
   const genre = resolveGenre(project.production.genreId);
   const brief = briefArtifact(redactMetadata(raw), project, genre);
   const plan = planVisuals(brief, genre.id);
-  const issues = [...checkBrief(brief, genre, project), ...plan.questions];
+  const workflowIssues = checkWorkflow(brief);
+  const issues = [...checkBrief(brief, genre, project), ...plan.questions, ...workflowIssues];
   if (brief.outcome != null && (typeof brief.outcome !== 'string' || !brief.outcome.trim())) issues.push('Expected a viewer outcome.');
   if (brief.purposes != null) {
     if (!Array.isArray(brief.purposes) || !brief.purposes.every(k => sourceKinds.includes(k))) issues.push('Unknown material purpose.');
-    else if (!plan.questions.length) {
+    else if (!plan.questions.length && !workflowIssues.length) {
       for (const item of planSources(brief, brief.purposes)) {
         if (item.status !== 'needed') issues.push(`${item.kind}: ${item.status}. ${item.next}`);
       }

@@ -9,6 +9,23 @@ import { createProject } from '../packages/core/model.js';
 
 const plan = async args => JSON.parse((await handleToolCall('plan_production', args)).content[0].text);
 
+test('interpreted intent supersedes misleading keywords and carries per-step expectations through G3', async () => {
+  const workflow = [{ action: '发布', kind: 'desktop', result: '发布完成', access: 'blocked' },
+    { action: '打开链接', kind: 'browser', result: '看见页面', access: 'available' }];
+  const p = await plan({ request: '不要连续录屏，演示发布和验证', interpretation: { workflow }, requirements: { audience: 'engineer' } });
+  assert.deepEqual(p.proposal.purposes, ['desktop','browser']);
+  assert.equal(p.explicit.workflow, undefined);
+  assert.match(p.nextQuestion, /发布/);
+  const project = createProject({ production: { genreId: 'product-demo', mode: 'draft' }, tracks: { visual: workflow.map((s,i) => ({
+    id: `s${i}`, type: 'capture-step', source: s.kind, captureStatus: 'ready', durationMs: 1000, holdMs: 0 })) } });
+  assert.deepEqual(previewBrief(project,p.proposal).issues, []);
+  const captures = captureInventory(project);
+  const shots = workflow.map((s,i) => ({ id: `b${i}`, captureId: `s${i}`, captureGoal: s.result, durationMs: captures[i].durationMs }));
+  assert.deepEqual(checkVisualPlan({ shots },p.proposal,project), []);
+  assert.match(checkVisualPlan({ shots: shots.reverse() },p.proposal,project).join(), /order mismatch/);
+  assert.match(previewBrief(project,{ ...p.proposal, workflow: [null] }).issues.join(), /observable result/);
+});
+
 test('single desktop window step can stand alone and a web step cannot fulfill it', () => {
   const step = { type: 'capture-step', id: 'step', frameId: 'step', durationMs: 900, holdMs: 1100, captureStatus: 'ready' };
   const project = createProject({ tracks: { visual: [{ ...step, desktop: { captureMode: 'window', windowTitle: 'private' } }] } });

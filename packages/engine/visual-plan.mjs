@@ -59,6 +59,10 @@ export function checkVisualPlan(board, brief, project) {
       continue;
     }
     const scene = captures.get(shot.captureId);
+    const step = brief.workflow?.find(s => s.result === shot.captureGoal);
+    if (step && (step.kind !== scene?.kind || (!covered.has(step.result) && brief.workflow[covered.size] !== step))) {
+      issues.push(shot.id + ': workflow source or order mismatch.');
+    }
     if (scene) {
       kinds.add(scene.kind);
       if ((shot.kind && shot.kind !== scene.kind) || (required.length && !required.includes(scene.kind))) issues.push(shot.id + ': capture source mismatch.');

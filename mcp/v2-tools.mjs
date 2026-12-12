@@ -13,7 +13,7 @@ import { planStoryboard } from '../packages/engine/storyboard-planner.mjs';
 import { GENRES } from '../packages/engine/genre-resolver.mjs';
 import { planStoryBrief } from '../packages/engine/story-brief.mjs';
 import { planRequest, sourceKinds } from '../packages/engine/production-planner.mjs';
-import { visualModes } from '../packages/engine/visual-plan.mjs';
+import { captureKinds, visualModes } from '../packages/engine/visual-plan.mjs';
 import { generateSceneArt, listArtAssets } from '../packages/engine/art-pipeline.mjs';
 import { import3dAsset, list3dAssets } from '../packages/engine/models-3d-library.mjs';
 import { renderBlenderShot } from '../packages/engine/render/blender-runner.mjs';
@@ -34,7 +34,10 @@ function tool(name, description, properties = {}, required = ['projectPath'], re
 }
 const production = { genreId: enumeration(GENRES), mode: enumeration(['strict', 'draft']) };
 const phrases = { type: 'array', maxItems: 100, items: { ...string, minLength: 1, maxLength: 1000 } };
-const purposes = { type: 'array', items: enumeration(sourceKinds), maxItems: 7 };
+const purposes = { type: 'array', items: enumeration(sourceKinds), maxItems: sourceKinds.length };
+const workflow = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false,
+  required: ['action','kind','result'], properties: { action: phrases.items, kind: enumeration(captureKinds), result: phrases.items,
+    access: enumeration(['available','unknown','blocked']) } } };
 export const V2_TOOLS = [
   tool('desktop_recording', 'Control ClickVideo Desktop. selector opens the visible picker only; the user chooses scope, steps/video and audio and confirms. Check status for sessionId before pause/resume/result/stop. result queues a step, not a video snapshot. Never retry blindly after a timeout.', {
     action: enumeration(['selector','status','pause','resume','result','stop']), scope: enumeration(['window','display','region']), sessionId: string,
@@ -44,6 +47,8 @@ export const V2_TOOLS = [
       properties: { blockId: string, kind: enumeration(sourceKinds), captureId: string, captureGoal: string, purpose: string } } },
     storyboard: { type: 'object', required: ['shots'], properties: { shots: { type: 'array', maxItems: 400, items: object } } },
     request: { ...string, maxLength: 16000 }, purposes,
+    interpretation: { type: 'object', additionalProperties: false, description: 'Agent hypotheses, separate from explicit requirements. Supply ordered actions and visible results. Resolve nextQuestion and replan.',
+      properties: { workflow, audience: enumeration(AUDIENCE_PROFILES), outcome: phrases.items, scope: enumeration(['window','region','display']) } },
     requirements: { type: 'object', additionalProperties: false, properties: { topic: string, genreId: production.genreId,
       audience: enumeration(AUDIENCE_PROFILES), keyQuestion: string, outcome: string, durationTargetSec: number(1, 1800),
       visualMode: enumeration(visualModes), captureGoals: phrases, mustInclude: phrases, mustAvoid: phrases } },
@@ -140,7 +145,7 @@ export const V2_TOOLS = [
     outputDir: string, spectrogram: boolean,
   }, ['projectPath'], true),
   tool('plan_story_brief', 'Start with previewOnly=true for incomplete briefs. Resolve questions with user before G0. Product and tech require keyQuestion and visualMode. For real UI prefer capture or mixed; captureGoals list visible results to record before G3. Never silently substitute mock UI.', {
-    previewOnly: boolean, visualMode: enumeration(visualModes), captureGoals: { type: 'array', items: string }, outcome: string, purposes,
+    previewOnly: boolean, visualMode: enumeration(visualModes), captureGoals: { type: 'array', items: string }, outcome: string, purposes, workflow,
     subStyle: string, durationTargetSec: number(0.1, 1800), sensitivity: string, keyQuestion: string,
     mustInclude: { type: 'array', items: string }, mustAvoid: { type: 'array', items: string }, deliverables: { type: 'array', items: string },
     topic: string, audience: enumeration(AUDIENCE_PROFILES), tone: string, maxOnScreenChars: { type: 'integer', minimum: 6, maximum: 80 },
@@ -199,7 +204,7 @@ export async function handleV2Tool(name, args, context) {
     case 'desktop_recording': return textResult(await bridgeRequest('/v1/desktop/recording', { configDir, method: 'POST', timeoutMs: 50000,
       body: { action: args.action, scope: args.scope, sessionId: args.sessionId } }));
     case 'plan_production': {
-      if (path && (args.request != null || args.requirements || args.purposes)) throw new Error('Use projectPath or request separately.');
+      if (path && (args.request != null || args.requirements || args.purposes || args.interpretation)) throw new Error('Use projectPath or request separately.');
       if (!path && (args.bindings || args.storyboard)) throw new Error('Review requires projectPath.');
       return textResult(path ? planStoryboard(planningInputs(path, options), args) : planRequest(args));
     }
