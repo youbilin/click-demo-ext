@@ -8,6 +8,8 @@ import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInput
 import { listVisualSkills, addCodeSceneChecked, addPresetSceneChecked } from '../packages/engine/scenes.mjs';
 import { listAllStyleSkills, listBgmTracks, resolveStyleSkill } from '../packages/engine/assets-library.mjs';
 import { applyStylePresetToProject } from '../packages/engine/style-resolver.mjs';
+import { initProduction, gateStatus, submitGateArtifact, approveGate, GATES } from '../packages/engine/production.mjs';
+import { GENRES } from '../packages/engine/genre-resolver.mjs';
 import { planStoryBrief } from '../packages/engine/story-brief.mjs';
 import { generateSceneArt, listArtAssets } from '../packages/engine/art-pipeline.mjs';
 import { import3dAsset, list3dAssets } from '../packages/engine/models-3d-library.mjs';
@@ -18,7 +20,7 @@ const string = { type: 'string' }, boolean = { type: 'boolean' }, object = { typ
 const number = (minimum, maximum) => ({ type: 'number', minimum, maximum });
 const enumeration = (values) => ({ type: 'string', enum: values });
 const common = { projectPath: string, expectedRevision: { type: 'integer', minimum: 0 }, configDir: string };
-const block = { type: 'object', required: ['sceneId', 'text'], properties: { id: string, sceneId: string, text: { ...string, maxLength: 16000 }, cueNote: string } };
+const block = { type: 'object', required: ['text'], properties: { id: string, sceneId: string, factRefs: { type: 'array', items: string }, beats: { type: 'array', items: object }, text: { ...string, maxLength: 16000 }, cueNote: string } };
 const blocks = { type: 'array', maxItems: 400, items: block };
 const cameraBlock = { type: 'object', required: ['startMs', 'endMs', 'keyframes'], properties: { id: string, startMs: number(0, 1800000), endMs: number(1, 1800000),
   keyframes: { type: 'array', minItems: 1, items: { type: 'object', properties: { timeMs: number(0, 1800000), fx: number(0, 1), fy: number(0, 1), scale: number(1, 2.6), easing: string } } } } };
@@ -27,9 +29,14 @@ function tool(name, description, properties = {}, required = ['projectPath'], re
     annotations: { readOnlyHint: readOnly, destructiveHint: name === 'restore_checkpoint', idempotentHint: readOnly,
       openWorldHint: ['synthesize_voiceover', 'transcribe_audio_track', 'plan_cover_assets', 'open_auth_browser', 'auto_record_web_flow', 'record_browser_step'].includes(name) } };
 }
+const production = { genreId: enumeration(GENRES), mode: enumeration(['strict', 'draft']) };
 export const V2_TOOLS = [
+  tool('init_production', 'Create or upgrade a workspace to a v6 production. Default: strict. Draft skips G4/G5 and watermarks renders.', { ...production, title: string, canvas: object }, ['projectPath','genreId']),
+  tool('gate_status', 'Check current artifact hashes, stale gates, next action, required files and render eligibility.', {}, ['projectPath'], true),
+  tool('submit_gate_artifact', 'Submit v6 gate JSON. G2 reads script blocks, G4/G5 read production media, G6 checks actual scenes. Submit {} for these gates.', { gate: enumeration(GATES), artifact: object }, ['projectPath','gate','artifact']),
+  tool('approve_gate', 'Only after explicit user review: approve or reject a gate with a note. For G8 release supply renderHash from render_video.production.renderHash.', { gate: enumeration(GATES), confirmed: boolean, reject: boolean, note: string, renderHash: string }, ['projectPath','gate','confirmed','note','expectedRevision']),
   tool('get_user_presets', 'Read public AI/style/brand defaults and credential availability. Secrets and secretRef are excluded.', {}, [], true),
-  tool('create_project', 'Create an empty Schema v4 workspace with project.json and immutable media folders.', { workspaceDir: string, title: string, description: string,
+  tool('create_project', 'Create a strict v6 production workspace (product-demo by default).', { ...production, workspaceDir: string, title: string, description: string,
     aspectRatio: enumeration(['16:9', '9:16', '3:4', '1:1', '4:3']), theme: enumeration(SCENE_THEMES), canvas: object }, []),
   tool('create_checkpoint', 'Snapshot the current project before a batch edit. Returns a checkpoint ID for restore_checkpoint.', { label: string }),
   tool('restore_checkpoint', 'Restore a checkpoint as a new revision while retaining the previous project and immutable media.', { checkpointId: string }, ['projectPath', 'checkpointId']),
@@ -60,7 +67,7 @@ export const V2_TOOLS = [
     assets: { type: 'array', maxItems: 100, items: { type: 'object', required: ['name', 'dataUrl'], properties: { name: string, dataUrl: string } } },
   }),
   tool('render_scene_keyframes', 'Render multimodal keyframes at 15%, 50%, 85% for a scene or the complete video; inspect overflow and target occlusion.', {
-    sceneId: string, progress: { type: 'array', minItems: 1, maxItems: 12, items: number(0, 1) }, outputDir: string, width: number(2, 7680), height: number(2, 7680),
+    force: boolean, sceneId: string, progress: { type: 'array', minItems: 1, maxItems: 12, items: number(0, 1) }, outputDir: string, width: number(2, 7680), height: number(2, 7680),
   }, ['projectPath'], true),
   tool('select_best_cover_frames', 'Score redacted product frames and camera candidates, returning Top 3 with 200px multimodal previews.', {}, ['projectPath'], true),
   tool('plan_cover_assets', 'Plan a cover background. Default agent policy returns a native image generation delegation; configured/procedural routes save local assets. action=attach imports the agent image.', {
@@ -73,7 +80,7 @@ export const V2_TOOLS = [
     aspectRatios: { type: 'array', maxItems: 3, items: enumeration(['16:9', '3:4', '9:16']) },
   }),
   tool('render_video', 'Render deterministic MP4 with unified dual-pipeline (Skia Fast Track + parallel Chromium DOM workers), hardware-probed H.264, typing, camera, word captions, TTS/BGM/SFX. Verify exact frame count and AAC; cancellation preserves earlier exports.', {
-    outputPath: string, fps: { type: 'integer', enum: [24, 25, 30, 50, 60] }, width: number(2, 7680), height: number(2, 7680), audio: boolean,
+    force: boolean, outputPath: string, fps: { type: 'integer', enum: [24, 25, 30, 50, 60] }, width: number(2, 7680), height: number(2, 7680), audio: boolean,
     preset: enumeration(['draft', 'master']),
     encoder: enumeration(['auto', 'libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'h264_vaapi']),
     workers: { type: 'integer', minimum: 1, maximum: 4 },
@@ -116,6 +123,8 @@ export const V2_TOOLS = [
     outputDir: string, spectrogram: boolean,
   }, ['projectPath'], true),
   tool('plan_story_brief', 'Checkpoint 0: lock target audience (general-public / tech-curious / engineer), everyday analogy ladder, art direction, and fact ledger; audits unexplained technical jargon.', {
+    subStyle: string, durationTargetSec: number(0.1, 1800), sensitivity: string, keyQuestion: string,
+    mustInclude: { type: 'array', items: string }, mustAvoid: { type: 'array', items: string }, deliverables: { type: 'array', items: string },
     topic: string, audience: enumeration(AUDIENCE_PROFILES), tone: string, maxOnScreenChars: { type: 'integer', minimum: 6, maximum: 80 },
     jargonPolicy: enumeration(['analogy-first', 'dual-label', 'direct-technical']), artDirection: enumeration(ART_DIRECTIONS),
     analogyMap: { type: 'array', maxItems: 40, items: object }, facts: { type: 'array', maxItems: 60, items: object },
@@ -161,15 +170,23 @@ export async function handleV2Tool(name, args, context) {
   const { resolvePath, textResult } = context, configDir = args.configDir || process.env.CLICKVIDEO_CONFIG_DIR;
   const options = { ...args, configDir, updatedBy: 'mcp', signal: context.signal, onProgress: context.onProgress };
   const path = args.projectPath && resolvePath(args.projectPath);
-  if (path && name !== 'create_project' && args.expectedRevision !== undefined && readProject(path).project.revision !== args.expectedRevision) throw new Error('The project changed. Reload before editing.');
+  if (path && !['create_project','init_production'].includes(name) && args.expectedRevision !== undefined && readProject(path).project.revision !== args.expectedRevision) throw new Error('The project changed. Reload before editing.');
   switch (name) {
     case 'get_user_presets': return textResult(getUserPresets(configDir));
+    case 'init_production': {
+      const saved = initProduction(path, { genreId: args.genreId, mode: args.mode, title: args.title, canvas: args.canvas, expectedRevision: args.expectedRevision });
+      return textResult({ ...gateStatus(path), projectPath: path, revision: saved.revision });
+    }
+    case 'gate_status': return textResult(gateStatus(path, options));
+    case 'submit_gate_artifact': return textResult(await submitGateArtifact(path, options));
+    case 'approve_gate': return textResult(approveGate(path, options));
     case 'create_project': {
       const config = readUserConfig(configDir), project = createProject({ title: args.title || 'New video', description: args.description,
         canvas: { aspectRatio: args.aspectRatio || config.stylePresets.defaultAspectRatio, theme: args.theme || config.stylePresets.defaultTheme, ...args.canvas } });
       const dir = path || join(resolvePath(args.workspaceDir || config.workspaceDir), project.projectId);
       if (existsSync(join(dir, 'project.json')) || existsSync(join(dir, 'session.json'))) throw new Error('Choose a new project directory.');
-      const saved = writeProject(dir, project, { updatedBy: 'mcp' }); return textResult({ projectId: saved.projectId, projectPath: dir, revision: saved.revision, schemaVersion: 4 });
+      const saved = initProduction(dir, { project, mode: args.mode, genreId: args.genreId, expectedRevision: 0 });
+      return textResult({ projectId: saved.projectId, projectPath: dir, revision: saved.revision, schemaVersion: 4, production: saved.production });
     }
     case 'create_checkpoint': return textResult(createCheckpoint(path, args.label));
     case 'restore_checkpoint': { const project = restoreCheckpoint(path, args.checkpointId, options); return textResult({ ok: true, projectId: project.projectId, revision: project.revision }); }
@@ -287,7 +304,7 @@ export async function handleV2Tool(name, args, context) {
         ...options, ...(args.outputDir ? { outputDir: resolvePath(args.outputDir) } : {}),
       }), textResult);
     }
-    case 'plan_story_brief': return textResult(planStoryBrief(path, args, options));
+    case 'plan_story_brief': return textResult(await planStoryBrief(path, args, options));
     case 'generate_scene_art': return mediaResult(await generateSceneArt(path, {
       ...options, ...(args.sourceImagePath ? { sourceImagePath: resolvePath(args.sourceImagePath) } : {}),
     }), textResult);

@@ -1,9 +1,27 @@
 ---
 name: clickvideo-workflow
-description: End-to-end ClickVideo v4.5 Hybrid 2D+3D Video Director — 80% high-craft 2D/2.5D motion graphics + 20% restrained matte 3D, shape-continuity transitions, voice-first SOP, Cold-Read visual critique gate, and versioned delivery.
+description: ClickVideo v6 production workflow. Use for genre selection, story research, narration, storyboard, checked scenes, external QA, independent cold read and reviewed MP4 delivery.
 ---
 
-# ClickVideo v4.5 Hybrid 2D+3D Video Director
+# ClickVideo v6 Production Director
+
+## Required sequence for v6 workspaces
+
+Start with `gate_status` on existing workspaces. Use `init_production` with a project directory and `genreId` for new work or an explicitly requested upgrade. `legacy` is nonblocking. Use `strict` by default. `draft` skips only G4/G5 and renders with a DRAFT mark; it cannot release. Never automatically retry with `force`: it logs an exception and marks output UNREVIEWED.
+
+Follow `gate_status.next`, not the cached project summary. Submit with `submit_gate_artifact` and the current revision. On `machine-failed` or `stale`, fix the first affected input and resubmit. On `machine-passed` present the artifact and wait for explicit user review. Only then call `approve_gate` with `confirmed: true`, `expectedRevision` and the review note; set `reject: true` for rejection. Do not infer approval from a request to make a video.
+
+1. **G0 Brief**: lock genre, substyle, audience, aspect, duration, required facts and sensitivity. Genre rules override the product/tech craft notes below.
+2. **G1 Research**: submit sourced facts and gazetteer. Verify names, coordinates and source independence yourself; low confidence facts cannot appear on screen.
+3. **G2 Narration**: `set_script_blocks` with stable IDs, `factRefs` and `[cue:id]`. Submit `{}`. Unbound blocks are allowed before scene construction.
+4. **G3 Storyboard**: submit ordered shots with `id`, `blockId`, `shotSize`, `durationMs`, camera, actions and cue coverage. After approval, use `props.shotId` in checked code/preset scenes. The engine injects `props.shot` and duration. Replace scratch work before G6.
+5. **G4 Style**: render and review actual establishing, medium and close keyframes. Put the three PNGs under `production/styleframes/` and submit `{}`.
+6. **G5 Animatic**: prepare `production/animatic.mp4` with audio and timing matched to the storyboard. Submit `{}`. Review when prompted.
+7. **G6 Build**: finish scenes, voice, score and transitions, then submit `{}`. Ensure one checked scene per shot, in order. Changed inputs can reopen earlier gates.
+8. **G7 QA**: obtain a real external report bound to the current G6 `artifactHash` and all `next.requiredMetrics`. Resolve blockers and explain warnings. Do not substitute a passing flag or invented measurements.
+9. **G8 Cold read and release**: submit an independent review bound to G7 `artifactHash`. When `canRender`, render a versioned MP4 directly under `exports/`. Show that exact file to the user. After approval pass `renderHash` from `render_video.production.renderHash` to `approve_gate`. Only `released` identifies an approved deliverable.
+
+For payloads and implementation limits see `docs/v6/IMPLEMENTATION.md` in the source repository.
 
 ## Core Craft Laws (Synthesized from `opus-video-skills`, `case-file-explainer`, `explainer-video`, `sn-code-video`)
 1. **Video ≠ PPT, AND 3D ≠ Plastic Toys**:
@@ -17,7 +35,7 @@ description: End-to-end ClickVideo v4.5 Hybrid 2D+3D Video Director — 80% high
 4. **Voice-First Timing + Calm Subtitles**: Synthesize voice first (`synthesize_voiceover`) so `[cue:id]` resolves via character-offset accuracy. Use rock-steady Songti (`editorial-serif`) or Kaiti (`editorial-kai`) captions — NEVER robotic per-word bounce!
 5. **Cold-Read Visual QA Gate (Mandatory)**: Render 1080p stills BEFORE full video render and inspect every image with `Read` as a **stranger who doesn't know the code**. If a stranger sees "a plastic pipe" or "crude boxes" or "blown-out white glow", mark FAIL and redesign immediately.
 
-## 6-Step Production SOP
+## Legacy and product/tech craft notes (not a substitute for G0?G8)
 1. **Discover & Ground**: Read `get_user_presets`, `list_style_skills`, `get_style_guide`. Lock 1 restrained color palette.
 2. **Storyboard**: Assign each shot its exact medium (`2.5D HTML UI` / `Dark System Map` / `2D Vector Mechanism` / `Minimalist Matte 3D Diorama`) + shape-continuity transition + `[cue:id]` narration beats.
 3. **Voice First**: Set script blocks & run `synthesize_voiceover` to capture exact durations & `resolvedCues`.

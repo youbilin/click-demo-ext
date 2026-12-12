@@ -34,6 +34,7 @@ export function redactMetadata(value, key = '', depth = 0) {
   const field = key.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
   if (PRIVATE_FIELD.test(field)) return '[redacted]';
   if (typeof value === 'string') {
+    if (['stateHash', 'renderHash', 'artifactHash', 'preflightHash', 'upstreamHash', 'buildHash', 'qaHash', 'sha256'].includes(key) && /^sha256:[a-f0-9]{64}$/.test(value)) return value;
     if (/^data:(?:image\/(?:png|jpeg|webp)|audio\/[a-z0-9.+-]+);(?:[^,]*;)?base64,/i.test(value)) return value;
     return URL_FIELDS.has(key) ? sanitizePublicUrl(value) : redactText(value);
   }

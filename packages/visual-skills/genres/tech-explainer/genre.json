@@ -1,0 +1,48 @@
+{
+  "id": "tech-explainer",
+  "name": "科技科普",
+  "contractVersion": 1,
+  "subStyles": [
+    "editorial-paper",
+    "blueprint-chalk",
+    "broadcast-data",
+    "cyber-terminal",
+    "kinetic-punch",
+    "painted-ink"
+  ],
+  "defaultSubStyle": "editorial-paper",
+  "text": {
+    "maxCharsPerLabel": 20
+  },
+  "bans": {
+    "api": []
+  },
+  "shotGrammar": {
+    "cameraOps": [
+      "hold",
+      "flyTo",
+      "follow",
+      "pushIn",
+      "pullOut",
+      "pan",
+      "rackFocus",
+      "shake-light",
+      "shake"
+    ],
+    "transitions": [
+      "cut",
+      "crossfade",
+      "zoom-push",
+      "slide-wipe",
+      "glow-dissolve",
+      "zoom-through",
+      "iris",
+      "whip-pan",
+      "slats",
+      "grid",
+      "push",
+      "ink-wipe",
+      "glitch-cut"
+    ]
+  }
+}

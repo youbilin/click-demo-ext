@@ -1,3 +1,4 @@
+import { drawReviewMark } from './review-mark.mjs';
 import { launchBrowser } from '../browser.mjs';
 import { sampleTimelineState } from '../../core/motion-engine.js';
 import { spawnVideoEncoder } from './skia-renderer.mjs';
@@ -23,6 +24,7 @@ export async function renderDomSegment({
   project,
   timeline,
   safeFrames,
+  watermark,
   startFrame,
   endFrame,
   fps,
@@ -72,6 +74,7 @@ export async function renderDomSegment({
       15000,
       'Stage initialization',
     );
+    if (watermark) await page.evaluate(drawReviewMark, { label: watermark, width, height });
     const cdp = await context.newCDPSession(page);
 
     pipe = spawnVideoEncoder(outputPath, audioPath, {

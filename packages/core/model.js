@@ -474,6 +474,13 @@ export function createSession(input = {}) {
     steps,
   };
   session.canvas = normalizeCanvas(input.canvas, session.viewport);
+  // Missing metadata denotes an imported v3–v5 workspace, never a new production.
+  const prod = input.production;
+  session.production = !prod || prod.mode === 'legacy' ? { mode: 'legacy' } : {
+    mode: prod.mode === 'draft' ? 'draft' : 'strict', genreId: projectKey(prod.genreId),
+    gateStatus: structuredClone(prod.gateStatus || {}), artifacts: structuredClone(prod.artifacts || {}),
+    stateHash: String(prod.stateHash || ''),
+  };
   session.script = normalizeScript(input.script);
   session.tracks = normalizeTracks(steps, input.tracks);
   session.coverRef = safeAssetSource(input.coverRef);

@@ -114,7 +114,7 @@ test('North Star A: pure Agent + Visual Skills + TTS + cover + deterministic MP4
   const tts = await call('synthesize_voiceover', { projectPath });
   assert.equal(tts.synthesized, 2);
 
-  const keyframes = await call('render_scene_keyframes', { projectPath, sceneId: card.sceneId, width: 320, height: 180 });
+  const keyframes = await call('render_scene_keyframes', { projectPath, force: true, sceneId: card.sceneId, width: 320, height: 180 });
   assert.equal(keyframes.content.filter((item) => item.type === 'image').length, 3);
 
   const bgPlan = await call('plan_cover_assets', {
@@ -135,7 +135,8 @@ test('North Star A: pure Agent + Visual Skills + TTS + cover + deterministic MP4
   assert.ok(cover.candidates?.length >= 1);
 
   const mp4Path = join(projectPath, 'exports/north-star-a.mp4');
-  const rendered = await call('render_video', { projectPath, outputPath: mp4Path, fps: 24, width: 640, height: 360, audio: true });
+  const rendered = await call('render_video', { projectPath, force: true, outputPath: mp4Path, fps: 24, width: 640, height: 360, audio: true });
+  assert.equal(rendered.production.watermark, 'UNREVIEWED');
   assert.ok(existsSync(mp4Path));
   assert.ok(rendered.frameCount > 0);
   const bytes = readFileSync(mp4Path);

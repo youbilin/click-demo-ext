@@ -18,7 +18,7 @@ export function setScriptBlocks(projectPath, options = {}) {
     if (!Array.isArray(options.blocks) || options.blocks.length > 400) throw new Error('Provide up to 400 script blocks.');
     const old = new Map(project.script.blocks.map((block) => [block.id, block])), seen = new Set();
     const blocks = options.blocks.map((block) => {
-      if (!project.tracks.visual.some((scene) => scene.id === block.sceneId)) throw new Error('Bind every script block to an existing visual scene.');
+      if ((block.sceneId || project.production.mode === 'legacy') && !project.tracks.visual.some((scene) => scene.id === block.sceneId)) throw new Error('Bind every script block to an existing visual scene.');
       const id = block.id || `blk_${randomUUID().replaceAll('-', '')}`;
       if (seen.has(id)) throw new Error('Script block IDs must be unique.'); seen.add(id);
       return { ...old.get(id), ...block, id };

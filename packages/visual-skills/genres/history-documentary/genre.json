@@ -1,0 +1,151 @@
+{
+  "id": "history-documentary",
+  "name": "历史纪录片 · History Documentary",
+  "contractVersion": 1,
+  "bestFor": [
+    "战役与行军",
+    "历史事件复盘",
+    "人物生平",
+    "古代地理与交通"
+  ],
+  "subStyles": [
+    "staff-map",
+    "ink-wash",
+    "woodcut-poster"
+  ],
+  "defaultSubStyle": "staff-map",
+  "components": {
+    "required": [
+      "cv/carto",
+      "cv/camera2d",
+      "cv/labels"
+    ],
+    "allowed": [
+      "cv/kit/painted-ink",
+      "cv/kit/type",
+      "cv/kit/stage-25d",
+      "archival-frame",
+      "date-ticker",
+      "documentary-lower-third"
+    ],
+    "discouraged": [
+      "cv/kit/stage-3d",
+      "cv/kit/prefabs-3d"
+    ]
+  },
+  "bans": {
+    "api": [
+      "drawSurfacePanel",
+      "drawLucideIcon",
+      "drawGlowBeam",
+      "createChromeKnotLayer",
+      "createLiquidLayer",
+      "createDevice3DRig",
+      "createSmartphone3D"
+    ],
+    "canvas": [
+      {
+        "rule": "shadowBlur-colored",
+        "max": 0,
+        "except": [
+          "fire",
+          "torch",
+          "explosion"
+        ]
+      },
+      {
+        "rule": "roundRect-radius-px",
+        "max": 4
+      },
+      {
+        "rule": "backdrop-filter-blur",
+        "max": 0
+      }
+    ],
+    "visual": [
+      "霓虹外发光",
+      "毛玻璃卡片",
+      "图标 + 标题 + 副标题卡片",
+      "渐变按钮",
+      "科技网格背景",
+      "emoji"
+    ],
+    "sfx": [
+      "ui-click",
+      "digital-whoosh",
+      "glitch",
+      "notification"
+    ]
+  },
+  "text": {
+    "maxCharsPerLabel": 12,
+    "maxLabelsOnScreen": 7,
+    "minFontPx1080": 20,
+    "minCaptionPx1080": 40,
+    "numbersRequireFactRef": true
+  },
+  "shotGrammar": {
+    "shotSizeMix": {
+      "establishing": [
+        0.15,
+        0.3
+      ],
+      "medium": [
+        0.4,
+        0.6
+      ],
+      "close": [
+        0.2,
+        0.35
+      ]
+    },
+    "cameraOps": [
+      "hold",
+      "flyTo",
+      "follow",
+      "pushIn",
+      "pullOut",
+      "pan",
+      "rackFocus",
+      "shake-light"
+    ],
+    "defaultEase": "inOutCubic",
+    "bannedEase": {
+      "easeOutBack": "仅允许用于 ≤ 16px 的小符号落位"
+    },
+    "maxStaticMs": 2500,
+    "transitions": [
+      "camera-continuous",
+      "dissolve",
+      "ink-bleed",
+      "paper-burn",
+      "match-cut",
+      "cut"
+    ]
+  },
+  "score": {
+    "preset": "documentary-tension",
+    "instruments": [
+      "低音弦乐",
+      "定音鼓",
+      "军鼓滚奏",
+      "环境风声"
+    ],
+    "bpm": [
+      64,
+      88
+    ]
+  },
+  "compliance": {
+    "sensitivity": "historical-political",
+    "aiPortraitOfRealPerson": "forbidden",
+    "aiImageLabel": "示意画面",
+    "requireFactRefFor": [
+      "date",
+      "number",
+      "quote",
+      "casualty"
+    ],
+    "quoteRule": "引语必须标注出处；出处存疑时用'据……回忆'等转述口径"
+  }
+}

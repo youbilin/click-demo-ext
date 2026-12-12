@@ -109,10 +109,14 @@ export function writeProject(projectDir, input, options = {}) {
     if ((current?.revision || 0) !== expected) throw new Error('The project changed on disk. Reload before saving.');
     if (current && current.projectId !== input.projectId) throw new Error('Project identity cannot change during an update.');
     const project = createProject(input);
+    // A normal edit / checkpoint restore must not downgrade the current production policy.
+    if (current && !options.commitProduction) project.production = current.production;
     project.revision = (current?.revision || 0) + 1;
     project.updatedAt = Math.max(Date.now(), (Number(current?.updatedAt) || 0) + 1);
     project.updatedBy = options.updatedBy || input.updatedBy || 'local';
     if (currentText) atomicWrite(resolveProjectAsset(projectDir, `history/revision_${current.revision}_${randomUUID()}.json`), currentText);
+    // Sidecars are published only after revision/identity checks, under the same writer lock.
+    options.commitProduction?.(project);
     atomicWrite(file, JSON.stringify(redactMetadata(project), null, 2));
     return project;
   });

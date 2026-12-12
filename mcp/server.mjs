@@ -596,7 +596,7 @@ export async function handleToolCall(name, args = {}, context = {}) {
   if (!tool) throw new Error(`Unknown tool: ${name}`);
   validateArguments(args, tool.inputSchema);
   if (context.signal?.aborted) throw new Error('Operation cancelled.');
-  if (args.expectedRevision !== undefined && args.projectPath && name !== 'create_project') {
+  if (args.expectedRevision !== undefined && args.projectPath && !['create_project', 'init_production'].includes(name)) {
     if (readProject(resolvePath(args.projectPath)).project.revision !== args.expectedRevision) throw new Error('The project changed. Reload before editing.');
   }
   const result = V2_TOOLS.some((item) => item.name === name)

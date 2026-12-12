@@ -5,6 +5,7 @@ import { dirname, join, resolve, extname, relative, isAbsolute } from 'node:path
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
+import { initProduction } from '../production.mjs';
 import { createProject, projectKey } from '../../core/model.js';
 import { normalizeDirector, resolveAspectViewport } from '../../core/director.js';
 import { redactMetadata } from '../../core/privacy-metadata.js';
@@ -128,7 +129,7 @@ export async function startBridge(options = {}) {
         const body = await jsonBody(req), defaults = readUserConfig(configDir).stylePresets;
         const director = normalizeDirector({ aspectRatio: defaults.defaultAspectRatio, cameraPolicy: { mode: defaults.defaultCameraMode }, captionStyle: { template: defaults.defaultCaptionTemplate }, ...body.director });
         const project = createProject({ ...body, director, canvas: { ...resolveAspectViewport(defaults.defaultAspectRatio), aspectRatio: defaults.defaultAspectRatio, theme: defaults.defaultTheme, ...body.canvas }, projectId: `project_${randomUUID().replaceAll('-', '')}` });
-        const dir = join(workspaceDir, project.projectId); const saved = writeProject(dir, project); refreshWatchers(); return send(res, 201, { project: saved, projectPath: dir });
+        const dir = join(workspaceDir, project.projectId); const saved = initProduction(dir, { project, genreId: body.genreId, mode: body.mode, expectedRevision: 0 }); refreshWatchers(); return send(res, 201, { project: saved, projectPath: dir });
       }
       const match = /^\/v1\/projects\/([\w-]+)(?:\/(.*))?$/.exec(path);
       if (match) {

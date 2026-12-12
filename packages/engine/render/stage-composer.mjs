@@ -18,6 +18,8 @@ import { planRenderSegments, resolveRenderConfig } from './planner.mjs';
 import { renderSkiaSegment } from './skia-renderer.mjs';
 import { renderDomSegment, runWithConcurrency } from './dom-workers.mjs';
 import { resolveProjectStyle } from '../style-resolver.mjs';
+import { checkRender, recordRender } from '../production.mjs';
+import { drawReviewMark } from './review-mark.mjs';
 import { auditBriefJargon } from '../story-brief.mjs';
 
 const requireEngine = createRequire(new URL('../package.json', import.meta.url));
@@ -116,9 +118,12 @@ export async function openStage(projectPath, options = {}) {
 }
 
 export async function renderSceneKeyframes(projectPath, { sceneId, progress = [0.15, 0.5, 0.85], outputDir, ...options } = {}) {
-  const stage = await openStage(projectPath, options), timeline = buildTimeline(stage.project), scene = sceneId && timeline.scenes.find((item) => item.id === sceneId);
+  const original = typeof projectPath === 'string' ? readProject(projectPath) : projectPath;
+  const production = checkRender(original, 'keyframes', options);
+  const stage = await openStage(original, options), timeline = buildTimeline(stage.project), scene = sceneId && timeline.scenes.find((item) => item.id === sceneId);
   if (sceneId && !scene) { await stage.close(); throw new Error('Scene not found.'); }
   try {
+    if (production.watermark) await stage.page.evaluate(drawReviewMark, { label: production.watermark, width: stage.width, height: stage.height });
     const images = [];
     for (const value of progress) {
       if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error('Keyframe progress must be between 0 and 1.');
@@ -130,7 +135,7 @@ export async function renderSceneKeyframes(projectPath, { sceneId, progress = [0
       atomicWrite(file, bytes);
       images.push({ progress: value, timeMs, path: file, mimeType: 'image/png', bytes });
     }
-    return { images, blockedRequests: stage.blockedRequests, durationMs: stage.durationMs };
+    return { images, production, blockedRequests: stage.blockedRequests, durationMs: stage.durationMs };
   } finally {
     await stage.close();
   }
@@ -717,7 +722,6 @@ async function concatSegments(segmentFiles, audioPath, outputPath, { ffmpeg = 'f
 
 export async function renderVideo(projectPath, options = {}) {
   const start = Date.now();
-  const ffmpeg = options.ffmpeg || defaultFfmpegBinary();
   const original = typeof projectPath === 'string' ? readProject(projectPath) : projectPath;
   const project = options.titleCards === false ? createProject(original.project) : renderProjectWithCards(original.project);
   const config = resolveRenderConfig(project, options);
@@ -727,6 +731,8 @@ export async function renderVideo(projectPath, options = {}) {
     throw new Error('Invalid render dimensions.');
   }
   const timeline = buildTimeline(project);
+  const production = checkRender(original, 'video', options);
+  const ffmpeg = options.ffmpeg || defaultFfmpegBinary();
   const frameCount = Math.ceil((timeline.totalMs / 1000) * fps);
   const durationMs = (frameCount / fps) * 1000;
   if (![24, 25, 30, 50, 60].includes(fps) || !frameCount || durationMs > 30 * 60 * 1000 || width % 2 || height % 2) {
@@ -797,6 +803,7 @@ export async function renderVideo(projectPath, options = {}) {
             height,
             outputPath: temporary,
             audioPath: mix?.outputPath || null,
+            watermark: production.watermark,
             encoder: encoderName,
             preset,
             ffmpeg,
@@ -818,6 +825,7 @@ export async function renderVideo(projectPath, options = {}) {
             height,
             outputPath: temporary,
             audioPath: mix?.outputPath || null,
+            watermark: production.watermark,
             encoder: encoderName,
             preset,
             ffmpeg,
@@ -867,6 +875,7 @@ export async function renderVideo(projectPath, options = {}) {
               height,
               outputPath: segmentPaths[seg.index],
               audioPath: null,
+              watermark: production.watermark,
               encoder: encoderName,
               preset,
               ffmpeg,
@@ -894,6 +903,7 @@ export async function renderVideo(projectPath, options = {}) {
               height,
               outputPath: segmentPaths[seg.index],
               audioPath: null,
+              watermark: production.watermark,
               encoder: encoderName,
               preset,
               ffmpeg,
@@ -962,13 +972,15 @@ export async function renderVideo(projectPath, options = {}) {
     }
     renameSync(temporary, outputPath);
     return {
-      outputPath,
+      outputPath, production,
       durationMs: measured.durationMs,
       fps,
       frameCount,
       width,
       height,
       elapsedMs: Date.now() - start,
+    const renderHash = recordRender(original, production, outputPath);
+    if (renderHash) production.renderHash = renderHash;
       hasAudio: Boolean(mix),
       audio: mix ? { normalizedVoices: mix.normalizedVoices, sfxEvents: mix.sfxEvents, limiterGain: mix.limiterGain } : null,
       blockedRequests,

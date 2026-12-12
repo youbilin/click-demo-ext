@@ -5,6 +5,8 @@ import { createProject, isValidThemeId, normalizeTransition, projectKey, SCENE_T
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject } from './workspace.mjs';
 import { BUILTIN_SKILLS_ROOT, listAllVisualSkills, resolveSkillEntry, validateSceneHtml } from './assets-library.mjs';
 
+import { prepareProductionScene, sceneFingerprint } from './production.mjs';
+
 export const SKILLS_ROOT = BUILTIN_SKILLS_ROOT;
 export function listVisualSkills(options = {}) {
   return listAllVisualSkills(options);
@@ -48,6 +50,8 @@ export function prepareCodeScene(projectPath, { source, props = {}, durationMs =
   validateSceneSource(source);
   const { project, projectDir } = readProject(projectPath);
   if (options.expectedRevision !== undefined && options.expectedRevision !== project.revision) throw new Error('The project changed. Reload before adding a scene.');
+  props = prepareProductionScene({ project, projectDir }, props, source);
+  if (project.production.mode !== 'legacy' && props.shotId) durationMs = props.shot.durationMs;
   const id = projectKey(options.replaceSceneId) || `scn_${randomUUID().replaceAll('-', '')}`;
   const folder = `scenes/${id}/version_${randomUUID().replaceAll('-', '')}`;
   // A new asset directory for each version preserves old checkpoint media.
@@ -78,6 +82,10 @@ export function prepareCodeScene(projectPath, { source, props = {}, durationMs =
     ...(Number(options.audioLeadMs) > 0 ? { audioLeadMs: Number(options.audioLeadMs) } : {}),
     ...(Number(options.audioTailMs) > 0 ? { audioTailMs: Number(options.audioTailMs) } : {}),
   };
+  if (project.production.mode !== 'legacy' && props.shotId) {
+    const block = project.script.blocks.find(b => b.id === props.shot.blockId);
+    if (block && !block.sceneId) block.sceneId = options.replaceSceneId || scene.id;
+  }
   const next = insert(project, scene, options);
   return { project: next, projectDir, baseRevision: project.revision, sceneId: id, entry };
 }
@@ -126,6 +134,10 @@ export async function addCodeSceneChecked(projectPath, options) {
     }
     if (!deterministic) throw new Error('Scene is not deterministic after reverse seeking. Derive every frame from timeMs.');
     if (stage.blockedRequests.length) throw new Error('Scene attempted to load unapproved external assets.');
+    if (prepared.project.production.mode !== 'legacy') {
+      const scene = prepared.project.tracks.visual.find(s => s.id === prepared.sceneId);
+      scene.preflightHash = sceneFingerprint(scene, prepared.projectDir);
+    }
     const result = commitPrepared(prepared, options);
     return { ...result, validation: { static: true, deterministic: true, keyframesRequired: false, keyframes: 3 }, images };
   } finally { await stage.close(); }

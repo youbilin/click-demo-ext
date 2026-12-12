@@ -1,0 +1,45 @@
+{
+  "id": "product-demo",
+  "name": "产品演示",
+  "contractVersion": 1,
+  "subStyles": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "warm-studio"
+  ],
+  "defaultSubStyle": "obsidian-glass",
+  "text": {
+    "maxCharsPerLabel": 20
+  },
+  "bans": {
+    "api": []
+  },
+  "shotGrammar": {
+    "cameraOps": [
+      "hold",
+      "flyTo",
+      "follow",
+      "pushIn",
+      "pullOut",
+      "pan",
+      "rackFocus",
+      "shake-light",
+      "shake"
+    ],
+    "transitions": [
+      "cut",
+      "crossfade",
+      "zoom-push",
+      "slide-wipe",
+      "glow-dissolve",
+      "zoom-through",
+      "iris",
+      "whip-pan",
+      "slats",
+      "grid",
+      "push",
+      "ink-wipe",
+      "glitch-cut"
+    ]
+  }
+}

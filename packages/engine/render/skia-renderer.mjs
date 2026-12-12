@@ -1,3 +1,4 @@
+import { drawReviewMark } from './review-mark.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createCanvas, ImageData, loadImage } from '@napi-rs/canvas';
@@ -115,6 +116,7 @@ export async function renderSkiaSegment({
   timeline,
   projectDir,
   safeFrames,
+  watermark,
   startFrame,
   endFrame,
   fps,
@@ -258,6 +260,7 @@ export async function renderSkiaSegment({
         drawSkiaCaptions(ctx, project, timeline, sourceTime, state, width, height);
       }
 
+      if (watermark) drawReviewMark({ label: watermark, width, height }, ctx);
       await pipe.write(canvas.data());
 
       const done = frame - startFrame + 1;

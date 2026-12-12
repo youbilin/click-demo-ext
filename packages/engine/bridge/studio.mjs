@@ -30,6 +30,7 @@ import { auditProjectAudio } from '../render/audio-audit.mjs';
 import { listArtAssets } from '../art-pipeline.mjs';
 import { list3dAssets } from '../models-3d-library.mjs';
 import { detectBlender } from '../render/blender-runner.mjs';
+import { gateStatus, submitGateArtifact, approveGate } from '../production.mjs';
 import { planStoryBrief } from '../story-brief.mjs';
 import { writeProject } from '../workspace.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -55,7 +56,8 @@ function configureScoreAction(dir, options = {}) {
 }
 const ACTIONS = { set_script_blocks: setScriptBlocks, set_teleprompter_script: setTeleprompterScript, plan_camera_clusters: planCameraClusters,
   update_input_step: updateInputStep, set_webcam_layout: setWebcamLayout, set_bgm_and_sfx: setBgmAndSfx, add_preset_scene: addPresetSceneChecked, add_code_scene: addCodeSceneChecked,
-  apply_style_preset: applyStyleAction, configure_score: configureScoreAction, plan_story_brief: planStoryBrief };
+  apply_style_preset: applyStyleAction, configure_score: configureScoreAction, plan_story_brief: (dir, options) => planStoryBrief(dir, options, options),
+  gate_status: gateStatus, submit_gate_artifact: submitGateArtifact, approve_gate: approveGate };
 export function createStudioService({ studioDir = join(ROOT, 'packages/studio-app/dist'), configDir, projectPath }) {
   const sessions = new Map(), audioCache = new Map(), htmlPreviews = new Map(), thumbnails = new Map();
   let thumbnailWork = Promise.resolve();
