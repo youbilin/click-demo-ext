@@ -41,6 +41,11 @@ const workflow = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'ob
   required: ['action','kind','result'], properties: { action: phrases.items, kind: enumeration(captureKinds), result: phrases.items,
     access: enumeration(['available','unknown','blocked']) } } };
 export const V2_TOOLS = [
+  tool('rework_production_shot', 'After review, supply the three frame hashes, issue and complete revised scene source with all its assets. Recheck before committing and return a checkpoint and replacement frames. Recorded evidence requests a retake. No approval.', {
+    shotId: string, issue: phrases.items, hashes: { type: 'array', minItems: 3, maxItems: 3, items: string },
+    source: { ...string, maxLength: 2097152 }, props: object,
+    assets: { type: 'array', maxItems: 100, items: { type: 'object', required: ['name', 'dataUrl'], properties: { name: string, dataUrl: string } } },
+  }, ['projectPath','expectedRevision','shotId','issue']),
   tool('desktop_flow', 'Coordinate one active native take. Start with sessionId, scope and available workflow. Operate the current action through an authorized desktop tool or human. Report flowId, index, observation and visible, or query with sessionId. Does not send keystrokes or approve evidence.', {
     sessionId: string, scope: enumeration(['window','display','region']), workflow, flowId: string,
     index: { type: 'integer', minimum: 0 }, observation: phrases.items, visible: boolean,
@@ -217,6 +222,10 @@ export async function handleV2Tool(name, args, context) {
     }
     case 'gate_status': return textResult(gateStatus(path, options));
     case 'desktop_flow': return textResult(await desktopFlow(options));
+    case 'rework_production_shot': {
+      const { reworkShot } = await import('../packages/engine/render/director-review.mjs');
+      return mediaResult(await reworkShot(path, options), textResult);
+    }
     case 'list_project_assets': return textResult(inventory(path, options));
     case 'document_project_asset': return textResult(documentAsset(path, options));
     case 'render_rough_cut': return textResult(await renderRoughCut(path, options));

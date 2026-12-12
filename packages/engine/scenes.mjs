@@ -138,6 +138,8 @@ export async function addCodeSceneChecked(projectPath, options) {
       const scene = prepared.project.tracks.visual.find(s => s.id === prepared.sceneId);
       scene.preflightHash = sceneFingerprint(scene, prepared.projectDir);
     }
+    if (options.beforeCommit) await options.beforeCommit(prepared);
+    options.signal?.throwIfAborted();
     const result = commitPrepared(prepared, options);
     return { ...result, validation: { static: true, deterministic: true, keyframesRequired: false, keyframes: 3 }, images };
   } finally { await stage.close(); }

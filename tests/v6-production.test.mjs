@@ -149,6 +149,8 @@ test('native desktop recording: upgrade, plan one take, validate media and inval
   await assert.rejects(handleToolCall('review_production_shot',reviewArgs), /privacy/);
   const review = await handleToolCall('review_production_shot',{ ...reviewArgs, privacyReviewed: true });
   const details = JSON.parse(review.content[0].text);
+  const retake = await handleToolCall('rework_production_shot', { ...reviewArgs, issue: 'missing result', expectedRevision: details.revision, source });
+  assert.equal(JSON.parse(retake.content[0].text).next, 'recapture');
   assert.equal(details.expected,goal);
   assert.equal(details.narration,'A demo in 3 steps.');
   assert.deepEqual(details.images.map(i => i.sourceMs),[150,1500,2850]);
@@ -248,6 +250,25 @@ test('mixed: record a browser action through MCP and compose it with checked exp
   for (const shot of shots.slice(1)) await addCodeSceneChecked(dir, { props: { shotId: shot.id }, source });
   const build = await submit(dir,'G6');
   assert.ok(build.ok,JSON.stringify(build.issues));
+});
+test('rework compares actual frames before commit and keeps a reversible checkpoint', { skip: !browser }, async t => {
+  const dir = workspace(t);
+  await storyboard(dir);
+  const original = await addCodeSceneChecked(dir, { props: { shotId: 's0' }, source });
+  const args = { projectPath: dir, configDir: dir, shotId: 's0', expectedRevision: original.revision };
+  const review = JSON.parse((await handleToolCall('review_production_shot', args)).content[0].text);
+  const change = opts => handleToolCall('rework_production_shot', { ...args, issue: 'insufficient contrast', source, hashes: review.hashes, ...opts });
+  await assert.rejects(change({ hashes: ['x','y','z'] }), /frames changed/);
+  await assert.rejects(change({}), /No sampled visual change/);
+  assert.equal(readProject(dir).project.revision, original.revision);
+  const out = await change({ source: source.replace('#fff','#222') });
+  const revised = JSON.parse(out.content[0].text);
+  assert.equal(out.content.length,4);
+  assert.equal(revised.sceneId, original.sceneId);
+  assert.ok(revised.changed.every(Boolean));
+  await assert.rejects(change({}), /changed/);
+  const restored = restoreCheckpoint(dir, revised.checkpointId, { expectedRevision: revised.revision });
+  assert.equal(restored.tracks.visual[0].entry,original.entry);
 });
 test('real strict render: checked shots, PNGs, animatic, QA binding, cold-read, release and invalidation', { skip: !browser || !binaries.ffmpeg.available || !binaries.ffprobe.available }, async t => {
   const dir = workspace(t);
