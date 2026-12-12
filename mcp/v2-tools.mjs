@@ -8,7 +8,7 @@ import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInput
 import { listVisualSkills, addCodeSceneChecked, addPresetSceneChecked } from '../packages/engine/scenes.mjs';
 import { listAllStyleSkills, listBgmTracks, resolveStyleSkill } from '../packages/engine/assets-library.mjs';
 import { applyStylePresetToProject } from '../packages/engine/style-resolver.mjs';
-import { initProduction, gateStatus, submitGateArtifact, approveGate, planningInputs, GATES } from '../packages/engine/production.mjs';
+import { initProduction, gateStatus, submitGateArtifact, approveGate, planningInputs, renderRoughCut, GATES } from '../packages/engine/production.mjs';
 import { planStoryboard } from '../packages/engine/storyboard-planner.mjs';
 import { GENRES } from '../packages/engine/genre-resolver.mjs';
 import { planStoryBrief } from '../packages/engine/story-brief.mjs';
@@ -39,6 +39,7 @@ const workflow = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'ob
   required: ['action','kind','result'], properties: { action: phrases.items, kind: enumeration(captureKinds), result: phrases.items,
     access: enumeration(['available','unknown','blocked']) } } };
 export const V2_TOOLS = [
+  tool('render_rough_cut', 'After G3 and scene construction, render a separate 540p30 DRAFT MP4 with audio for user review. Never overwrites the animatic or supplies a release receipt.'),
   tool('review_production_shot', 'After G3, return three real frames, narration, cue offsets and intended result for visual review. For raw recording frames confirm local privacy review first. No automatic QA pass.',
     { shotId: string, privacyReviewed: boolean }, ['projectPath','shotId']),
   tool('desktop_recording', 'Control ClickVideo Desktop. selector opens the visible picker only; the user chooses scope, steps/video and audio and confirms. Check status for sessionId before pause/resume/result/stop. result queues a step, not a video snapshot. Never retry blindly after a timeout.', {
@@ -203,6 +204,7 @@ export async function handleV2Tool(name, args, context) {
       return textResult({ ...gateStatus(path), projectPath: path, revision: saved.revision });
     }
     case 'gate_status': return textResult(gateStatus(path, options));
+    case 'render_rough_cut': return textResult(await renderRoughCut(path, options));
     case 'review_production_shot': {
       const { reviewShot } = await import('../packages/engine/render/director-review.mjs');
       return mediaResult(await reviewShot(path, options), textResult);

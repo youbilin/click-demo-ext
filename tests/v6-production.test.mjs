@@ -253,12 +253,24 @@ test('real strict render: checked shots, PNGs, animatic, QA binding, cold-read, 
   const dir = workspace(t);
   const { createCanvas, loadImage } = createRequire(new URL('../packages/engine/package.json', import.meta.url))('@napi-rs/canvas');
   await storyboard(dir);
+  const rough = async () => JSON.parse((await handleToolCall('render_rough_cut',{ projectPath: dir, configDir: dir })).content[0].text);
+  await assert.rejects(rough(), /Every shot needs exactly one scene/);
   const canvas = createCanvas(1920,1080);
   for (const shot of shots) {
     await addCodeSceneChecked(dir, { props: { shotId: shot.id }, source,
       assets: [{ name: 'icons/marker.png', dataUrl: canvas.toDataURL('image/png') }] });
     atomicWrite(join(dir,'production/styleframes',shot.shotSize+'.png'), canvas.toBuffer('image/png'));
   }
+  const before = gateStatus(dir);
+  const preview = await rough();
+  assert.equal(preview.production.watermark,'DRAFT');
+  assert.equal(preview.production.renderHash,undefined);
+  assert.deepEqual([preview.width,preview.height,preview.fps,preview.hasAudio],[960,540,30,true]);
+  assert.ok(Math.abs(preview.timingDeltaMs) < 100);
+  assert.ok(existsSync(preview.outputPath));
+  assert.equal(existsSync(join(dir,'production/animatic.mp4')),false);
+  assert.deepEqual(gateStatus(dir),before);
+  await assert.rejects(renderVideo(dir,{ roughCut: true }), /GATE_BLOCKED: G4/);
   const review = await handleToolCall('review_production_shot', { projectPath: dir, configDir: dir, shotId: 's1' });
   assert.equal(review.content.length,4);
   assert.equal(JSON.parse(review.content[0].text).source,'stage');

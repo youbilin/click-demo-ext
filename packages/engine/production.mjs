@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { createProject, normalizeBrief } from '../core/model.js';
@@ -442,6 +442,30 @@ export function approveGate(path, options = {}) {
   return describe(saved, state);
 }
 
+// Only the fixed preview path below may request an early, watermarked render.
+const roughCut = Symbol('rough-cut');
+export async function renderRoughCut(path, { expectedRevision, signal, configDir, onProgress } = {}) {
+  const info = readProject(path);
+  checkRevision(info.project, { expectedRevision });
+  const state = inspect(info);
+  if (state.mode === 'legacy') throw new Error('Initialize production before rendering a rough cut.');
+  const missing = firstMissing(state, 'G3');
+  if (missing) blocked(missing);
+  const board = load(info.projectDir, 'storyboard.json');
+  const issues = await checkBuild(info, board, resolveGenre(state.genreId));
+  if (issues.length) throw new Error('Rough cut: ' + issues.join('; '));
+  const [width, height] = animaticSize(info.project);
+  const { renderVideo } = await import('./render/stage-composer.mjs');
+  const outputPath = resolveProjectAsset(info.projectDir, `exports/previews/rough_${randomUUID()}.mp4`);
+  const result = await renderVideo(info, { [roughCut]: true, signal, configDir, onProgress, outputPath,
+    width, height, fps: 30, preset: 'draft', titleCards: false, audio: true, encoder: 'libx264' });
+  const revision = info.project.revision;
+  const current = gateStatus(path, { expectedRevision: revision });
+  if (current.gates.G3.status !== 'approved') throw new Error('Recording changed during preview. Recheck G3.');
+  const target = board.shots.reduce((sum,s) => sum + s.durationMs, 0);
+  return { ...result, revision, storyboardDurationMs: target, timingDeltaMs: result.durationMs - target };
+}
+
 // Keyframes are an input to G4. An MP4 is an input to the final G8 decision.
 export function checkRender(info, kind, options = {}) {
   checkRevision(info.project, options);
@@ -452,6 +476,11 @@ export function checkRender(info, kind, options = {}) {
     return { mode: state.mode, watermark: 'UNREVIEWED' };
   }
   if (state.mode === 'legacy') return state;
+  if (kind === 'video' && options[roughCut]) {
+    const missing = firstMissing(state, 'G3');
+    if (missing) blocked(missing);
+    return { mode: state.mode, watermark: 'DRAFT' };
+  }
   const gate = firstMissing(state, kind === 'keyframes' ? 'G3' : 'G8');
   if (gate && !(gate === 'G8' && state.gates.G8.status === 'machine-passed')) blocked(gate);
   return { mode: state.mode, watermark: state.mode === 'draft' ? 'DRAFT' : null };
