@@ -1,6 +1,7 @@
 import { AUDIENCE_PROFILES, projectKey } from '../core/model.js';
 import { parseNarrationMarkup } from '../core/captions.js';
 import { auditBriefJargon } from './jargon.mjs';
+import { captureKind } from './visual-plan.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
 const text = value => typeof value === 'string' && value.trim().length > 0;
@@ -79,7 +80,10 @@ export function checkStoryboard(board, project, genre, ledger) {
   const blocks = new Map(project.script.blocks.map(b => [b.id, parseNarrationMarkup(b.text)]));
   const covered = new Set(), allowed = new Set(ledger.facts.filter(f => f.onScreenAllowed !== false).map(f => f.id));
   if (board.schema !== 'clickvideo.storyboard/1' || board.fps !== project.canvas.fps) issues.push('Expected storyboard/1 with project fps.');
-  if (sizes.some(size => !shots.some(s => s?.shotSize === size))) issues.push('Include establishing, medium and close shots.');
+  const sources = new Map(project.tracks.visual.map(s => [s.id, captureKind(s)]));
+  const continuous = shot => sources.get(shot?.captureId) === 'continuous';
+  const native = shots.length && shots.every(s => ['desktop','continuous'].includes(sources.get(s?.captureId)));
+  if (!native && sizes.some(size => !shots.some(s => s?.shotSize === size))) issues.push('Include establishing, medium and close shots.');
   for (const [i, shot] of shots.entries()) {
     const id = shot?.id, block = blocks.get(shot?.blockId);
     if (!projectKey(id) || ids.has(id) || !block || !Number.isInteger(shot.durationMs) || shot.durationMs <= 0) {
@@ -89,7 +93,7 @@ export function checkStoryboard(board, project, genre, ledger) {
     if (!text(shot.shotSize) || (i >= 2 && shots[i-1]?.shotSize === shot.shotSize && shots[i-2]?.shotSize === shot.shotSize)) issues.push(id + ': vary the shot size.');
     const camera = list(shot.camera), actions = list(shot.actions), labels = list(shot.onScreenText);
     if (camera.some(k => !genre.shotGrammar.cameraOps.includes(k?.op))) issues.push(id + ': unsupported camera op.');
-    if (!camera.some(k => k?.op && k.op !== 'hold') && !actions.some(a => /^(route\.play|move|follow|travel|pan)$/.test(a?.do))) issues.push(id + ': missing camera or subject movement.');
+    if (!continuous(shot) && !camera.some(k => k?.op && k.op !== 'hold') && !actions.some(a => /^(route\.play|move|follow|travel|pan)$/.test(a?.do))) issues.push(id + ': missing camera or subject movement.');
     if (i < shots.length - 1 && !genre.shotGrammar.transitions.includes(shot.transitionOut?.type || 'cut')) issues.push(id + ': disallowed transition.');
     const times = [0, shot.durationMs];
     for (const event of [...camera, ...actions, ...labels]) {
@@ -102,7 +106,7 @@ export function checkStoryboard(board, project, genre, ledger) {
       else times.push(at);
     }
     times.sort((a,b) => a-b);
-    if (times.some((t,j) => t - times[j-1] > 3000)) issues.push(id + ': beat gap exceeds 3000ms.');
+    if (!continuous(shot) && times.some((t,j) => t - times[j-1] > 3000)) issues.push(id + ': beat gap exceeds 3000ms.');
     for (const label of labels) {
       if (!text(label?.text) || [...label.text].length > genre.text.maxCharsPerLabel) issues.push(id + ': invalid label length.');
       if ((label?.factRef || /\d/.test(label?.text)) && !allowed.has(label?.factRef)) issues.push(id + ': missing or prohibited label factRef.');

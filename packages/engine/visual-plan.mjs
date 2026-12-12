@@ -1,6 +1,12 @@
 import { stepFrameAssets } from '../core/frame-assets.js';
 
 export const visualModes = ['capture', 'mixed', 'illustration'];
+export const captureKinds = ['desktop', 'continuous', 'browser'];
+export function captureKind(scene) {
+  if (scene?.type === 'video-clip' && text(scene.eventsSrc)) return 'continuous';
+  if (scene?.type !== 'capture-step') return null;
+  return scene.source === 'desktop' || scene.desktop ? 'desktop' : 'browser';
+}
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const isDemo = genre => ['product-demo', 'tech-explainer'].includes(genre);
 
@@ -20,29 +26,43 @@ export function planVisuals(brief, genre) {
   } else if (!capture && captureGoals.length) {
     questions.push('captureGoals: choose capture or mixed to require recorded material.');
   }
+  const kinds = capture && Array.isArray(brief.purposes) ? brief.purposes.filter(k => captureKinds.includes(k)) : [];
+  const browser = capture && (!kinds.length || kinds.includes('browser'));
   return { questions, suggestedMode: genre === 'product-demo' ? 'capture' : genre === 'tech-explainer' ? 'mixed' : 'illustration',
-    captureTools: capture ? ['record_browser_step', 'auto_record_web_flow', 'get_step_screenshot'] : [] };
+    desktopModes: capture ? kinds.filter(k => k !== 'browser').map(k => k === 'desktop' ? 'steps' : 'video') : [],
+    captureTools: browser ? ['record_browser_step', 'auto_record_web_flow', 'get_step_screenshot'] : kinds.includes('desktop') ? ['get_step_screenshot'] : [] };
 }
 
 export function captureInventory(project) {
-  return project.tracks.visual.filter(s => s.type === 'capture-step').map(s => ({
-    sceneId: s.id, durationMs: s.durationMs + (s.holdMs ?? 1400), status: s.captureStatus,
-  }));
+  return project.tracks.visual.filter(captureKind).map(s => {
+    const kind = captureKind(s);
+    const clip = kind === 'continuous';
+    return { sceneId: s.id, kind, durationMs: clip ? s.durationMs : s.durationMs + (s.holdMs ?? 1400),
+      status: clip ? (text(s.src) ? 'ready' : 'missing') : s.captureStatus,
+      ...(s.desktop?.captureMode ? { scope: s.desktop.captureMode } : {}) };
+  });
 }
 
 export function checkVisualPlan(board, brief, project) {
   const issues = [], used = new Set(), covered = new Set();
   const goals = brief.captureGoals || [];
   const captures = new Map(captureInventory(project).map(s => [s.sceneId, s]));
+  const required = (brief.purposes || []).filter(k => captureKinds.includes(k));
+  const kinds = new Set();
   let animated = 0;
   for (const shot of board.shots || []) {
     if (!shot) continue;
     if (shot.captureId == null && shot.captureGoal == null) {
+      if (captureKinds.includes(shot.kind)) issues.push(shot.id + ': missing capture binding.');
       animated++;
       if (brief.visualMode === 'capture') issues.push(shot.id + ': capture-only requires captureId and captureGoal.');
       continue;
     }
     const scene = captures.get(shot.captureId);
+    if (scene) {
+      kinds.add(scene.kind);
+      if ((shot.kind && shot.kind !== scene.kind) || (required.length && !required.includes(scene.kind))) issues.push(shot.id + ': capture source mismatch.');
+    }
     if (!goals.includes(shot.captureGoal) || !['capture','mixed'].includes(brief.visualMode)) issues.push(shot.id + ': unplanned captureGoal.');
     if (!scene || scene.status !== 'ready' || used.has(scene.sceneId)) issues.push(shot.id + ': bind a unique ready captureId from gate_status.captures.');
     else if (scene.durationMs !== shot.durationMs) issues.push(shot.id + ': expected capture durationMs ' + scene.durationMs + ' including hold.');
@@ -50,6 +70,7 @@ export function checkVisualPlan(board, brief, project) {
     covered.add(shot.captureGoal);
   }
   for (const goal of goals) if (!covered.has(goal)) issues.push('Missing capture for: ' + goal);
+  for (const kind of required) if (!kinds.has(kind)) issues.push('Missing required capture source: ' + kind);
   if (brief.visualMode === 'mixed' && !animated) issues.push('Mixed requires an explanatory code scene.');
   return issues;
 }

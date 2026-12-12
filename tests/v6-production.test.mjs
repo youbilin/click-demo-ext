@@ -120,6 +120,41 @@ test('draft skips only G4/G5; rejected work and changed scripts cannot pass via 
 });
 
 const binaries = detectMediaBinaries();
+test('native desktop recording: upgrade, plan one take, validate media and invalidate replaced evidence', { skip: !binaries.ffmpeg.available || !binaries.ffprobe.available }, async t => {
+  const dir = workspace(t);
+  const clip = { id: 'clip_01', type: 'video-clip', src: 'clips/clip_01.mp4', eventsSrc: 'clips/clip_01.events.json', durationMs: 3000, trimStartMs: 0, playbackRate: 1 };
+  const events = { fps: 30, width: 320, height: 180, durationMs: 3000, captureBackend: 'fixture', events: [] };
+  const metadata = join(dir,clip.eventsSrc);
+  atomicWrite(metadata,JSON.stringify(events));
+  await runMediaCommand(binaries.ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=s=320x180:r=30:d=3','-c:v','libx264',join(dir,clip.src)]);
+  writeProject(dir,createProject({ tracks: { visual: [clip] } }));
+  initProduction(dir,{ mode: 'draft' });
+  const goal = 'See the file arrive in the other app';
+  assert.ok((await submit(dir,'G0',{ ...brief, purposes: ['continuous'], visualMode: 'capture', captureGoals: [goal] })).ok);
+  approve(dir,'G0');
+  assert.ok((await submit(dir,'G1',{ facts: [fact] })).ok);
+  setScriptBlocks(dir,{ blocks: blocks.slice(0,1) });
+  assert.ok((await submit(dir,'G2')).ok);
+  approve(dir,'G2');
+  const args = { projectPath: dir, bindings: [{ blockId: 'b0', captureId: clip.id, captureGoal: goal }] };
+  const result = JSON.parse((await handleToolCall('plan_production',args)).content[0].text);
+  assert.deepEqual(result.review.issues, []);
+  assert.equal(result.storyboard.shots[0].kind,'continuous');
+  assert.equal(result.storyboard.shots[0].camera[0].op,'hold');
+  const fake = { shots: [{ ...result.storyboard.shots[0], kind: 'browser' }] };
+  assert.match((await submit(dir,'G3',fake)).issues.join(), /source mismatch/);
+  assert.ok((await submit(dir,'G3',result.storyboard)).ok);
+  approve(dir,'G3');
+  const build = await submit(dir,'G6');
+  assert.ok(build.ok, JSON.stringify(build.issues));
+  writeFileSync(metadata,JSON.stringify({ ...events, width: 1 }));
+  assert.equal(gateStatus(dir).next.gate,'G3');
+  assert.ok((await submit(dir,'G3',result.storyboard)).ok);
+  approve(dir,'G3');
+  assert.match((await submit(dir,'G6')).issues.join(), /metadata do not match/);
+  writeFileSync(join(dir,clip.src),'changed');
+  assert.equal(gateStatus(dir).next.gate,'G3');
+});
 test('brief preview is read-only; direct submissions enforce the same visual contract', async t => {
   const dir = workspace(t);
   const project = initProduction(dir);

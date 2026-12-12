@@ -1,8 +1,9 @@
-import { planVisuals } from './visual-plan.mjs';
+import { captureKinds, planVisuals } from './visual-plan.mjs';
 
 const routes = {
   browser: ['操作和结果需要真实界面', '确认页面和权限，用 record_browser_step 探索，auto_record_web_flow 采集，get_step_screenshot 核对脱敏帧', 'capture-step'],
-  continuous: ['连续动作不能用离散截图证明', '索取授权录屏并确认交付路径。G6 不接受 video-clip，改为步骤须先征得同意', null],
+  desktop: ['桌面交互需要原生操作前后帧', '在 ClickVideo 桌面端选择步骤模式和范围，录制后对生成的工程执行 init_production，逐帧核对脱敏结果', 'capture-step'],
+  continuous: ['连续动作需要真实时间轨迹', '在 ClickVideo 桌面端选择视频模式，确认范围和系统音频后手动录制。对生成的工程执行 init_production，保留 MP4 和事件文件，复核隐私', 'video-clip'],
   supplied: ['优先使用用户提供的原始证据', '确认文件、授权和隐私；静态素材可作为 add_code_scene 资源，不替代 captureId', 'code-scene'],
   photo: ['真实外观需要有出处的照片', '核实图片来源和使用权后作为 add_code_scene 资源', 'code-scene'],
   chart: ['差异需要同口径的数据', '先核实 G1 来源、单位和日期，再用 add_code_scene 绘图', 'code-scene'],
@@ -12,7 +13,6 @@ const routes = {
 export const sourceKinds = Object.keys(routes);
 
 const signals = [
-  ['continuous', /连续录屏|全程录制|不间断|continuous recording/i],
   ['supplied', /我提供的|上传的|附件|我的素材|provided assets/i],
   ['photo', /实物|照片|实拍|photo/i],
   ['chart', /对比|趋势|图表|统计|compare|chart/i],
@@ -23,13 +23,14 @@ const signals = [
 export function planSources(brief, purposes) {
   const { captureGoals = [], visualMode } = brief;
   const kinds = new Set(purposes);
-  if (['capture','mixed'].includes(visualMode) || captureGoals.length) kinds.add('browser');
+  if ((['capture','mixed'].includes(visualMode) || captureGoals.length) && ![...kinds].some(k => captureKinds.includes(k))) kinds.add('browser');
   if (visualMode !== 'capture' && ![...kinds].some(k => routes[k][2] === 'code-scene')) kinds.add('diagram');
   return [...kinds].flatMap(kind => {
     const [reason, next, sceneType] = routes[kind];
-    const conflict = sceneType === 'capture-step' ? visualMode === 'illustration' : visualMode === 'capture';
-    const status = !sceneType ? 'unsupported' : conflict ? 'mode-conflict' : 'needed';
-    const goals = kind === 'browser' && captureGoals.length ? captureGoals : [null];
+    const recorded = captureKinds.includes(kind);
+    const conflict = recorded ? visualMode === 'illustration' : visualMode === 'capture';
+    const status = conflict ? 'mode-conflict' : 'needed';
+    const goals = recorded && captureGoals.length && [...kinds].filter(k => captureKinds.includes(k)).length === 1 ? captureGoals : [null];
     return goals.map(goal => ({ kind, goal, reason, next, sceneType, status }));
   });
 }
@@ -38,8 +39,14 @@ export function planRequest({ request, requirements = {}, purposes }) {
   if (!request?.trim()) throw new Error('Provide a non-empty request.');
   const subject = requirements.topic || request.trim();
   const sources = purposes ?? signals.filter(([, pattern]) => pattern.test(request)).map(([kind]) => kind);
-  const real = /浏览器|实操|实际操作|真实界面|网站|演示|browser|walkthrough|demo/i.test(request);
-  const demo = real || requirements.captureGoals?.length || sources.includes('browser') || ['mixed','capture'].includes(requirements.visualMode);
+  const display = /跨应用|跨软件|切换窗口|整屏|全屏|整个电脑|整台电脑|全桌面|cross.app|full.screen/i.test(request);
+  const desktop = display || /桌面|电脑|应用窗口|本地软件|文件管理器|资源管理器|desktop|windows|macos|excel|photoshop/i.test(request);
+  const web = /浏览器|网页|网站|browser|website/i.test(request);
+  const continuous = /录屏|全程录制|不间断|拖拽|连续操作|连续录制|screen recording|continuous recording|drag and drop/i.test(request);
+  if (!purposes && (desktop || continuous)) sources.push(continuous ? 'continuous' : 'desktop');
+  if (!purposes && !desktop && !continuous && !web && /实操|演示|walkthrough|demo/i.test(request)) sources.push('desktop');
+  const real = web || /实操|实际操作|真实界面|演示|walkthrough|demo/i.test(request);
+  const demo = real || requirements.captureGoals?.length || sources.some(k => captureKinds.includes(k)) || ['mixed','capture'].includes(requirements.visualMode);
   const genreId = requirements.genreId ?? (demo ? 'product-demo' : 'tech-explainer');
   const explanation = sources.some(k => routes[k][2] === 'code-scene') || /讲解|介绍|解释|explain/i.test(request);
   const visualMode = requirements.visualMode ?? (demo || genreId === 'product-demo' ? explanation ? 'mixed' : 'capture' : 'illustration');
@@ -51,11 +58,14 @@ export function planRequest({ request, requirements = {}, purposes }) {
   if (!requirements.audience) questions.push('audience: 谁会看？他们已经知道什么？');
   if (!requirements.outcome && !requirements.keyQuestion) questions.push('outcome: 观众看完最应该能做什么或回答什么？');
   if (!requirements.mustInclude) questions.push('scope: 哪些内容必须讲，哪些可以略过？');
-  const materials = planSources(proposal, real && !purposes ? [...sources, 'browser'] : sources);
+  const materials = planSources(proposal, web && !purposes && !desktop && !continuous ? [...sources, 'browser'] : sources);
+  for (const item of materials) if (['desktop','continuous'].includes(item.kind)) {
+    item.suggestedScope = display ? 'display' : /局部|区域|region/i.test(request) ? 'region' : 'window';
+    questions.push('确认录制范围（显示器、窗口或区域），检查通知、敏感内容和系统音频。');
+  }
   proposal.purposes = [...new Set(materials.map(m => m.kind))];
   for (const m of materials) {
     if (m.status === 'mode-conflict') questions.push(`${m.kind}: 素材与 ${visualMode} 冲突，请确认范围或模式。`);
-    if (m.status === 'unsupported') questions.push(m.next);
   }
   return { schema: 'clickvideo.plan/1', explicit: { request, requirements, purposes }, proposal,
     materials, questions: [...new Set(questions)], next: 'Review proposal with user before plan_story_brief(previewOnly=true).' };

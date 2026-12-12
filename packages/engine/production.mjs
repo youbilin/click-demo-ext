@@ -6,8 +6,8 @@ import { redactMetadata } from '../core/privacy-metadata.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeProject } from './workspace.mjs';
 import { resolveGenre } from './genre-resolver.mjs';
 import { checkBrief, checkColdRead, checkFacts, checkReport, checkSceneSource, checkScript, checkStoryboard, requiredMetrics, sizes } from './production-checks.mjs';
-import { probeMedia } from './render/media.mjs';
-import { captureInventory, checkVisualPlan, frameInputs, planVisuals } from './visual-plan.mjs';
+import { defaultFfmpegBinary, probeMedia, runMediaCommand } from './render/media.mjs';
+import { captureInventory, captureKind, checkVisualPlan, frameInputs, planVisuals } from './visual-plan.mjs';
 import { planSources, sourceKinds } from './production-planner.mjs';
 
 const paths = {
@@ -70,12 +70,15 @@ function inputs({ project: p, projectDir: dir }, gate) {
       try { shots = load(dir, 'storyboard.json').shots; } catch { return null; }
       const ids = Array.isArray(shots) ? shots.filter(s => s?.captureId).map(s => s.captureId) : [];
       if (!ids.length) return p.canvas.fps;
-      const byId = new Map(p.tracks.visual.filter(s => s.type === 'capture-step').map(s => [s.id, s]));
+      const byId = new Map(p.tracks.visual.filter(captureKind).map(s => [s.id, s]));
       return [p.canvas.fps, ids.map(id => {
         const scene = byId.get(id);
         if (!scene) return null;
+        if (captureKind(scene) === 'continuous') return [id, scene.src, scene.eventsSrc, scene.durationMs,
+          scene.trimStartMs, scene.playbackRate, trackMedia(dir, [scene, { src: scene.eventsSrc }])];
         const frames = frameInputs(scene).map(({ src }) => !src ? null : src.startsWith('data:') ? hash(src) : digest(resolveProjectAsset(dir, src)));
-        return [id, scene.captureStatus, scene.durationMs, scene.holdMs, frames];
+        const input = [id, scene.captureStatus, scene.durationMs, scene.holdMs, frames];
+        return captureKind(scene) === 'desktop' ? [...input, 'desktop', scene.desktop?.captureMode] : input;
       })];
     }
     case 'G4': return p.canvas;
@@ -253,6 +256,15 @@ async function checkBuild(info, board, genre) {
   if (board.shots.length !== scenes.length) issues.push('Every shot needs exactly one scene.');
   for (const [i, scene] of scenes.entries()) {
     const shot = board.shots[i];
+    if (shot?.captureId && captureKind(scene) === 'continuous') {
+      if (scene.id !== shot.captureId || scene.durationMs !== shot.durationMs) {
+        issues.push(shot.id + ': recording order, id or duration mismatch.');
+      } else {
+        try { await checkRecording(info.projectDir, scene); }
+        catch (err) { issues.push(shot.id + ': invalid desktop recording: ' + err.message); }
+      }
+      continue;
+    }
     if (shot?.captureId) {
       if (scene.type !== 'capture-step' || scene.id !== shot.captureId || scene.captureStatus !== 'ready' ||
           scene.durationMs + (scene.holdMs ?? 1400) !== shot.durationMs) {
@@ -280,6 +292,22 @@ async function checkBuild(info, board, genre) {
     issues.push(...checkSceneSource(source, genre).map(msg => scene.id + ': ' + msg));
   }
   return issues;
+}
+
+async function checkRecording(dir, scene) {
+  const path = resolveProjectAsset(dir, scene.src);
+  const events = JSON.parse(readFileSync(resolveProjectAsset(dir, scene.eventsSrc), 'utf8'));
+  const media = await probeMedia(path);
+  const video = media.streams.find(s => s.codec_type === 'video');
+  const length = Number(video?.duration) * 1000;
+  if (!video || video.codec_name !== 'h264' || !Number.isFinite(length) || !Array.isArray(events?.events) ||
+      !events.captureBackend || events.width !== video.width || events.height !== video.height ||
+      !Number.isFinite(events.durationMs) || Math.abs(length - events.durationMs) > 50) throw new Error('Video and recorder metadata do not match.');
+  const start = scene.trimStartMs ?? 0, rate = scene.playbackRate ?? 1;
+  const span = scene.durationMs * rate;
+  if (!Number.isFinite(start) || start < 0 || !Number.isFinite(rate) || rate <= 0 || start + span > length + 1) throw new Error('Recording trim is out of bounds.');
+  await runMediaCommand(defaultFfmpegBinary(), ['-v','error','-xerror','-ss',String(start / 1000),'-i',path,
+    '-map','0:v:0','-an','-t',String(span / 1000),'-f','null','-'], { timeoutMs: Math.max(120000, span) });
 }
 
 async function checkFrames(info) {

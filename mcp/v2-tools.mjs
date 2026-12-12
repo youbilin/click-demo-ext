@@ -46,7 +46,7 @@ export const V2_TOOLS = [
       visualMode: enumeration(visualModes), captureGoals: phrases, mustInclude: phrases, mustAvoid: phrases } },
   }, [], true),
   tool('init_production', 'Create or upgrade a workspace to a v6 production. Default: strict. Draft skips G4/G5 and watermarks renders.', { ...production, title: string, canvas: object }, ['projectPath','genreId']),
-  tool('gate_status', 'Check gates and available captures (sceneId, durationMs including hold, status). G3 shots for real UI require captureId=sceneId and captureGoal from G0. Review pixels with get_step_screenshot.', {}, ['projectPath'], true),
+  tool('gate_status', 'Check gates and captures by kind: desktop or browser steps (including hold), continuous native recordings (timeline duration). Bind captureId=sceneId and G0 captureGoal. Review steps via get_step_screenshot and recordings in Studio.', {}, ['projectPath'], true),
   tool('submit_gate_artifact', 'Submit v6 gate JSON. G2 reads script blocks, G4/G5 read production media, G6 checks actual scenes. Submit {} for these gates.', { gate: enumeration(GATES), artifact: object }, ['projectPath','gate','artifact']),
   tool('approve_gate', 'Only after explicit user review: approve or reject a gate with a note. For G8 release supply renderHash from render_video.production.renderHash.', { gate: enumeration(GATES), confirmed: boolean, reject: boolean, note: string, renderHash: string }, ['projectPath','gate','confirmed','note','expectedRevision']),
   tool('get_user_presets', 'Read public AI/style/brand defaults and credential availability. Secrets and secretRef are excluded.', {}, [], true),

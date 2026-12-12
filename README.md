@@ -1,6 +1,6 @@
 # ClickVideo
 
-把一次真实操作做成别人能跟着完成的演示。用浏览器采集操作前后的画面，在本地 Studio 安排镜头、讲解和字幕，再导出视频或交互教程。
+把电脑上的真实操作做成别人能跟着完成的演示。用 ClickVideo 桌面端录制显示器、应用窗口或选定区域，也可在浏览器中采集网页步骤。在本地 Studio 安排镜头、讲解和字幕，再导出视频或交互教程。
 
 ![ClickVideo 演示预览](docs/assets/demo.gif)
 
@@ -17,7 +17,7 @@
 | 实操穿插原理说明 | `mixed` | 哪些结论必须看到真实操作，哪些只需图解 |
 | 讲解抽象概念 | `tech-explainer` + `illustration` | 关键问题、依据和图示边界 |
 
-浏览器采集的是点击、输入、滚动和结果等离散步骤，不能代替连续录屏。需要展示拖拽手感或视频播放时，使用 Studio 的视频轨。当前 v6 制片验收支持 `capture-step` 和 `code-scene`，不接收 `video-clip`。
+跨应用操作选显示器，单应用优先窗口，局部内容选区域。桌面端可选步骤模式（`desktop`）或视频模式（`continuous`，适合拖拽、播放和连续操作）。网页步骤用 `browser`。录制前检查通知和系统音频，录完复核画面。对原生录制生成的工程执行 `init_production`，保留 `clips/` 下视频和事件文件。MCP 规划不会自动启动桌面录制。
 
 ## 在本地运行
 
@@ -52,7 +52,7 @@ node packages/engine/bridge/serve.mjs
 
 ### 先预览需求
 
-新需求先调用只读的 `plan_production`，例如 `{"request":"用浏览器介绍网站免费功能","requirements":{"audience":"general-public"}}`。它根据关键词和显式约束提出建议，不会自动打开浏览器、写入项目或批准方案。核对 `proposal` 和 `materials`，确认受众、结果、素材权限和范围。连续录屏不能直接通过当前 G6，不能默默换成模拟界面。
+新需求先调用只读的 `plan_production`，例如 `{"request":"跨应用拖拽文件并录屏"}`。它根据关键词和显式约束提出建议，不会写入项目或批准方案。核对 `proposal` 和 `materials`，确认受众、结果、素材权限和范围。G6 对连续实录检查原生事件文件、视频尺寸、时长、裁剪和解码；普通 MP4 或动画不能直接当作原生录屏。文件匹配不等于内容真实，仍须在 Studio 复核。
 
 新项目用 `init_production` 指定目录和题材。已有项目用 `plan_production` 传 `projectPath` 查询下一关。G2 批准后按真实帧填写 `bindings`，例如 `[{"blockId":"b1","captureId":"实际步骤ID","captureGoal":"G0目标原文"}]`。编辑返回的 `storyboard` 后单独传回同一工具复核，检查 `review.issues`、`warnings`、`manual`，再把分镜交给 G3。未绑定的真实目标不会生成替代动画。详见[实施计划](docs/v6/DIRECTOR_IMPLEMENTATION_PLAN.md)。
 

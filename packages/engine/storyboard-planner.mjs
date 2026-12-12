@@ -1,7 +1,7 @@
 import { parseNarrationMarkup } from '../core/captions.js';
 import { checkFacts, checkScript, checkStoryboard, sizes } from './production-checks.mjs';
 import { planSources } from './production-planner.mjs';
-import { checkVisualPlan } from './visual-plan.mjs';
+import { captureKinds, checkVisualPlan } from './visual-plan.mjs';
 
 function draft(inputs, bindings, materials, issues) {
   const { project, status, brief } = inputs;
@@ -12,9 +12,10 @@ function draft(inputs, bindings, materials, issues) {
   for (const b of bindings) {
     const capture = captures.get(b.captureId);
     if (!blocks.some(block => block.id === b.blockId) || assignments.has(b.blockId)) issues.push(`Unknown or repeated block: ${b.blockId}`);
-    if (b.kind && b.kind !== 'browser') {
+    if (b.kind && !captureKinds.includes(b.kind)) {
       if (!illustrations.includes(b.kind) || b.captureId || b.captureGoal) issues.push(`${b.blockId}: incompatible source.`);
     } else {
+      if (b.kind && b.kind !== capture?.kind) issues.push(`${b.blockId}: capture source mismatch.`);
       if (capture?.status !== 'ready' || used.has(b.captureId)) issues.push(`${b.blockId}: bind a unique ready captureId.`);
       if (!brief.captureGoals?.includes(b.captureGoal)) issues.push(`${b.blockId}: unknown captureGoal.`);
       used.add(b.captureId);
@@ -46,11 +47,11 @@ function draft(inputs, bindings, materials, issues) {
       allocated = end;
     }
     const shotSize = sizes[index % sizes.length];
-    const op = capture ? 'follow' : shotSize === 'close' ? 'pushIn' : 'pan';
+    const op = capture?.kind === 'continuous' ? 'hold' : capture ? 'follow' : shotSize === 'close' ? 'pushIn' : 'pan';
     const camera = cues.map(c => ({ cue: c.id, at: Math.round(durationMs * c.charOffset / Math.max(1, plainText.length)), op }));
     const purpose = binding?.purpose || binding?.captureGoal || plainText.slice(0, 120);
     return { id: `s${index}`, blockId: block.id, purpose, shotSize, durationMs, camera,
-      kind: capture ? 'browser' : binding?.kind ?? illustrations[0],
+      kind: capture?.kind ?? binding?.kind ?? illustrations[0],
       ...(capture ? { captureId: capture.sceneId, captureGoal: binding.captureGoal } : {}) };
   });
   return { schema: 'clickvideo.storyboard/1', fps: project.canvas.fps, shots };
@@ -73,7 +74,6 @@ function review(inputs, board, materials, issues) {
       if (seen.has(signature)) warnings.push(`${s.id}: repeated shot.`);
       seen.add(signature);
       if (s.durationMs < 500) warnings.push(`${s.id}: check reading time.`);
-      if (s.captureId && s.kind && s.kind !== 'browser') issues.push(`${s.id}: capture source mismatch.`);
       if (!s.captureId && s.kind && !materials.some(m => m.kind === s.kind && m.sceneType === 'code-scene')) issues.push(`${s.id}: unplanned source.`);
     }
   }
@@ -89,7 +89,9 @@ function review(inputs, board, materials, issues) {
     manual.push(`确认未涉及：${phrase}`);
   }
   for (const m of materials) {
-    const matches = shots.filter(s => m.kind === 'browser' ? s.captureId && s.captureGoal === m.goal : !s.captureId && s.kind === m.kind);
+    const matches = shots.filter(s => captureKinds.includes(m.kind)
+      ? status.captures.some(c => c.sceneId === s.captureId && c.kind === m.kind) && (!m.goal || s.captureGoal === m.goal)
+      : !s.captureId && s.kind === m.kind);
     m.shotIds = matches.map(s => s.id);
     if (!matches.length && board && brief.purposes?.includes(m.kind)) issues.push(`Missing planned source: ${m.kind}`);
     if (matches.length) m.status = 'planned-not-verified';
@@ -102,7 +104,7 @@ export function planStoryboard(inputs, { bindings, storyboard }) {
   const { status, project, brief, ledger, gazetteer } = inputs;
   const result = { schema: 'clickvideo.plan/1', revision: status.revision, next: status.next, captures: status.captures };
   if (!brief) return { ...result, questions: ['Review and approve G0 first.'] };
-  const materials = planSources(brief, brief.purposes || []), issues = [];
+  const materials = planSources(brief, brief.purposes ?? status.captures.map(c => c.kind)), issues = [];
   if (!ledger) issues.push('Complete G1 first.');
   else issues.push(...checkFacts(ledger, gazetteer, brief), ...checkScript(project, ledger, gazetteer, brief));
   if (status.gates.G2.status !== 'approved') issues.push('Review and approve G2 before drafting.');
