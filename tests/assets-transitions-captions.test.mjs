@@ -36,7 +36,7 @@ test('dual-layer Visual Skills library merges builtin + user skills, prevents ID
   writeProject(projectDir, createProject({ projectId: 'm2skills', canvas: { width: 640, height: 360, fps: 30 } }));
 
   const base = listVisualSkills({ configDir });
-  assert.equal(base.length, 15);
+  assert.equal(base.length, 20);
   assert.ok(base.every((s) => s.source === 'builtin'));
 
   // Reject unsafe user skill
@@ -61,7 +61,7 @@ test('dual-layer Visual Skills library merges builtin + user skills, prevents ID
   assert.equal(shadowed.id, 'user:hero-title');
 
   const merged = listVisualSkills({ configDir });
-  assert.equal(merged.length, 17);
+  assert.equal(merged.length, 22);
   assert.ok(merged.some((s) => s.id === 'my-custom-card' && s.source === 'user'));
   assert.ok(merged.some((s) => s.id === 'user:hero-title' && s.source === 'user'));
 
@@ -126,7 +126,10 @@ test('dual-layer BGM library lists builtin + user tracks, validates audio with f
 });
 
 test('scene transition schema, global transition SFX, and Skia/DOM renders work deterministically', { skip: !hasFfmpeg }, async (t) => {
-  assert.deepEqual(TRANSITION_TYPES, ['cut', 'crossfade', 'zoom-push', 'slide-wipe', 'glow-dissolve']);
+  for (const legacy of ['cut', 'crossfade', 'zoom-push', 'slide-wipe', 'glow-dissolve']) {
+    assert.ok(TRANSITION_TYPES.includes(legacy), `Missing legacy transition ${legacy}`);
+  }
+  assert.ok(TRANSITION_TYPES.length >= 11);
   const tr = normalizeTransition({ type: 'glow-dissolve', durationMs: 360, easing: 'smooth', sfx: 'subtle-pop' });
   assert.equal(tr.type, 'glow-dissolve');
   assert.equal(tr.durationMs, 360);

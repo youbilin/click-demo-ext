@@ -24,21 +24,121 @@ export function scriptWords(text) {
   return words;
 }
 
-/** Parses Markdown-style **emphasized** spans into plain text and emphasized word sets. */
-export function parseEmphasisMarkup(text) {
+export const CUE_TAG_RE = /\[cue:\s*([a-zA-Z0-9_-]{1,64})\]/gi;
+const PAUSE_TAG_RE = /\[pause(?::\s*\d+(?:\.\d+)?(?:ms|s)?)?\]/gi;
+
+/** Removes [cue:id] semantic markers without corrupting spacing. */
+export function stripCueMarkup(text) {
+  return String(text ?? '')
+    .replace(CUE_TAG_RE, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Parses **emphasis**, [pause:...], and [cue:id] markup in a single pass.
+ * Records every cue's wordIndex relative to the clean spoken word sequence so
+ * TTS or human ADR word timings map each [cue:id] to exact milliseconds.
+ */
+export function parseNarrationMarkup(text) {
   const raw = String(text ?? '');
-  const emphasized = [];
-  const plainText = raw.replace(/\*\*([^*\n]+?)\*\*/g, (_, inner) => {
-    const clean = inner.trim();
-    if (clean) {
-      for (const token of scriptWords(clean)) {
-        const key = token.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
-        if (key) emphasized.push(key);
+  const cues = [];
+  const emphasizedWords = [];
+  let plainForWords = '';
+  let lastIndex = 0;
+
+  // Walk [cue:id] tags in order
+  CUE_TAG_RE.lastIndex = 0;
+  let match;
+  while ((match = CUE_TAG_RE.exec(raw)) !== null) {
+    const chunk = raw.slice(lastIndex, match.index);
+    plainForWords += chunk;
+    const cleanBefore = plainForWords
+      .replace(PAUSE_TAG_RE, ' ')
+      .replace(/\*\*([^*\n]+?)\*\*/g, '$1');
+    const precedingWords = scriptWords(cleanBefore);
+    cues.push({
+      id: match[1].trim(),
+      wordIndex: precedingWords.length,
+      charOffset: cleanBefore.trim().length,
+      cleanCharOffset: cleanBefore.replace(/[\s\p{P}]/gu, '').length,
+    });
+    lastIndex = match.index + match[0].length;
+  }
+  plainForWords += raw.slice(lastIndex);
+
+  const withoutCues = plainForWords.replace(/\s{2,}/g, ' ').trim();
+  const plainText = withoutCues
+    .replace(PAUSE_TAG_RE, ' ')
+    .replace(/\*\*([^*\n]+?)\*\*/g, (_, inner) => {
+      const clean = inner.trim();
+      if (clean) {
+        for (const token of scriptWords(clean)) {
+          const key = token.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+          if (key) emphasizedWords.push(key);
+        }
+      }
+      return inner;
+    })
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return {
+    plainText,
+    withoutCues,
+    emphasizedWords,
+    cues,
+  };
+}
+
+/** Maps parsed [cue:id] character offsets (fallback wordIndex) onto aligned word timings (ms). */
+export function resolveCuesFromWords(cues, words, durationMs = 0) {
+  if (!Array.isArray(cues) || !cues.length) return [];
+  const list = Array.isArray(words) ? words : [];
+  const stripLen = (s) => String(s || '').replace(/[\s\p{P}]/gu, '').length;
+  // Precompute cumulative non-space/non-punct char counts per spoken word token
+  const cumChars = [];
+  let running = 0;
+  for (const w of list) {
+    cumChars.push(running);
+    running += Math.max(1, stripLen(w.word));
+  }
+  return cues.map((cue) => {
+    const idx = Math.max(0, Math.trunc(Number(cue.wordIndex) || 0));
+    if (!list.length) {
+      return { id: cue.id, atMs: 0, wordIndex: idx, word: '' };
+    }
+    // Prefer tokenization-invariant charCount matching when cue.cleanCharOffset is available
+    let targetIdx = idx;
+    if (Number.isFinite(Number(cue.cleanCharOffset)) && running > 0) {
+      const targetChar = Math.max(0, Number(cue.cleanCharOffset));
+      targetIdx = list.length;
+      for (let i = 0; i < list.length; i += 1) {
+        if (cumChars[i] >= targetChar) { targetIdx = i; break; }
       }
     }
-    return inner;
+    if (targetIdx < list.length) {
+      return {
+        id: cue.id,
+        atMs: Math.max(0, Math.round(Number(list[targetIdx].startMs) || 0)),
+        wordIndex: targetIdx,
+        word: String(list[targetIdx].word || ''),
+      };
+    }
+    const tail = list[list.length - 1];
+    return {
+      id: cue.id,
+      atMs: Math.max(0, Math.round(Number(tail?.endMs ?? durationMs) || 0)),
+      wordIndex: list.length,
+      word: String(tail?.word || ''),
+    };
   });
-  return { plainText, emphasizedWords: emphasized };
+}
+
+/** Parses Markdown-style **emphasized** spans into plain text and emphasized word sets (stripping [cue:id]). */
+export function parseEmphasisMarkup(text) {
+  const { plainText, emphasizedWords } = parseNarrationMarkup(text);
+  return { plainText, emphasizedWords };
 }
 
 export function stripEmphasisMarkup(text) {
@@ -126,26 +226,180 @@ export function alignKnownScript(text, samples, sampleRate = 48000, options = {}
   return { words, regions, alignment: detected.length ? 'vad-estimated' : 'duration-estimated', durationMs: Math.round(durationMs) };
 }
 
-const flushWidth = (group) => group.reduce((sum, item) => sum + (/\p{Script=Han}/u.test(item.word) ? Array.from(item.word).length : Math.max(1.8, item.word.length * 0.55)), 0);
+/**
+ * Rejoins split ASCII/Latin/digit subword tokens (e.g. "sc"+"ulta" -> "sculta", "R"+"ust" -> "Rust",
+ * "M"+"C"+"P" -> "MCP", "rust"+"-"+"anything" -> "rust-anything") against the clean source narration
+ * so English identifiers and acronyms NEVER render with ugly internal spaces.
+ */
+export function rejoinSubwordsWithScript(words, sourceText = '') {
+  if (!Array.isArray(words) || !words.length) return words || [];
+  const clean = parseNarrationMarkup(sourceText).plainText;
+  const cleanLower = clean.toLowerCase();
+  const isLatinOrDigit = (s) => /^[a-z0-9._-]+$/i.test(String(s || ''));
+  const hasHan = (s) => /\p{Script=Han}/u.test(String(s || ''));
 
-export function captionsForVoiceover(voiceover, words, { maxWords = 18, maxUnits = 16, maxDurationMs = 4200, alignment = 'provider' } = {}) {
-  const captions = []; let group = [];
-  const flush = () => {
-    if (!group.length) return;
-    const absolute = group.map((word) => ({ ...word, startMs: word.startMs + voiceover.startMs, endMs: word.endMs + voiceover.startMs }));
-    const text = group.map((item, index) => index && !/\p{Script=Han}/u.test(item.word + group[index - 1].word) ? ` ${item.word}` : item.word).join('');
-    captions.push({ id: `cap_${voiceover.id}_${captions.length}`, voiceoverId: voiceover.id, sceneId: voiceover.sceneId,
-      startMs: absolute[0].startMs, endMs: absolute.at(-1).endMs, text, words: absolute, alignment });
-    group = [];
-  };
-  for (const word of words) {
-    const nextWidth = flushWidth(group) + (/\p{Script=Han}/u.test(word.word) ? Array.from(word.word).length : Math.max(1.8, word.word.length * 0.55));
-    if (group.length && (group.length >= maxWords || nextWidth > maxUnits || word.endMs - group[0].startMs > maxDurationMs)) flush();
-    group.push(word);
-    const width = flushWidth(group);
-    if (/[.!?。！？]$/u.test(word.word) || (/[，、；：,;]$/.test(word.word) && width >= 8)) flush();
+  // Build exact dictionary of contiguous non-Han tokens from clean script (preserving original casing)
+  const scriptTokens = (clean.match(/[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*/g) || []);
+  const byLower = new Map();
+  for (const tok of scriptTokens) {
+    if (!byLower.has(tok.toLowerCase())) byLower.set(tok.toLowerCase(), tok);
   }
-  flush(); return captions;
+
+  const out = [];
+  let i = 0;
+  while (i < words.length) {
+    const cur = { ...words[i] };
+    // Try greedy multi-token merge (up to 6 pieces) if contiguous in clean script
+    if (!hasHan(cur.word)) {
+      let bestEnd = i;
+      let bestWord = cur.word;
+      let acc = String(cur.word || '').trim();
+      for (let j = i + 1; j < Math.min(words.length, i + 7); j += 1) {
+        const nextRaw = String(words[j]?.word || '').trim();
+        if (!nextRaw || hasHan(nextRaw)) break;
+        const nextPunct = /^([a-z0-9._-]+)([，。！？、；：,.!?;:]*)$/i.exec(nextRaw);
+        const body = nextPunct ? nextPunct[1] : nextRaw;
+        const tailPunct = nextPunct ? nextPunct[2] : '';
+        const candidate = acc + body;
+        const candLower = candidate.toLowerCase();
+        // Check exact token match or substring without whitespace in cleanLower
+        if (byLower.has(candLower)) {
+          bestEnd = j;
+          bestWord = byLower.get(candLower) + tailPunct;
+          acc = candidate;
+          if (tailPunct) break;
+          continue;
+        }
+        if (isLatinOrDigit(body) && cleanLower.includes(candLower)) {
+          bestEnd = j;
+          bestWord = candidate + tailPunct;
+          acc = candidate;
+          if (tailPunct) break;
+          continue;
+        }
+        break;
+      }
+      if (bestEnd > i) {
+        const mergedEnd = Math.max(cur.endMs, Number(words[bestEnd]?.endMs) || cur.endMs);
+        const anyEmphasis = words.slice(i, bestEnd + 1).some((w) => w.emphasis);
+        out.push({ ...cur, word: bestWord, endMs: mergedEnd, emphasis: anyEmphasis });
+        i = bestEnd + 1;
+        continue;
+      }
+      // Restore exact casing for single Latin token if present in clean script
+      const m = /^([a-z0-9._-]+)([，。！？、；：,.!?;:]*)$/i.exec(cur.word.trim());
+      if (m && byLower.has(m[1].toLowerCase())) {
+        cur.word = byLower.get(m[1].toLowerCase()) + m[2];
+      }
+    }
+    out.push(cur);
+    i += 1;
+  }
+  return out;
+}
+
+const flushWidth = (group) => group.reduce((sum, item) => sum + (/\p{Script=Han}/u.test(item.word) ? Array.from(item.word).length : Math.max(1.4, item.word.length * 0.52)), 0);
+
+function joinCaptionText(group) {
+  let out = '';
+  for (let i = 0; i < group.length; i += 1) {
+    const w = String(group[i]?.word || '');
+    if (!i) { out += w; continue; }
+    const prev = String(group[i - 1]?.word || '');
+    const needSpace = !/\p{Script=Han}/u.test(w + prev)
+      && !/[-/(\[「『【]$/.test(prev)
+      && !/^[-/)\]」』】，。！？、；：,.!?;:]/.test(w);
+    out += (needSpace ? ' ' : '') + w;
+  }
+  return out;
+}
+
+/**
+ * Splits a single long natural clause into balanced sub-segments without leaving tiny 1-3 char orphan tails.
+ */
+function splitLongClause(clause, maxUnits, maxWords, maxDurationMs) {
+  const totalU = flushWidth(clause);
+  const totalDur = clause.length ? (clause.at(-1).endMs - clause[0].startMs) : 0;
+  if (clause.length <= 3 || (totalU <= maxUnits && clause.length <= maxWords && totalDur <= maxDurationMs)) {
+    return [clause];
+  }
+  // Determine optimal balanced chunk count (2, 3, ...) so every piece has harmonious length
+  const parts = Math.max(2, Math.ceil(Math.max(totalU / maxUnits, clause.length / maxWords, totalDur / maxDurationMs)));
+  const targetU = totalU / parts;
+  const chunks = [];
+  let start = 0;
+  for (let p = 0; p < parts - 1; p += 1) {
+    let acc = 0;
+    let bestIdx = Math.min(clause.length - 2, start + 1);
+    let bestDiff = Infinity;
+    const minEnd = start + 2;
+    const maxEnd = clause.length - Math.max(2, (parts - 1 - p) * 2);
+    for (let i = start; i < maxEnd; i += 1) {
+      acc += flushWidth([clause[i]]);
+      if (i + 1 < minEnd) continue;
+      const punctBonus = /[，、；：,;:.!?。！？]$/.test(String(clause[i].word || '')) ? -4 : 0;
+      const diff = Math.abs(acc - targetU) + punctBonus;
+      if (diff < bestDiff) { bestDiff = diff; bestIdx = i + 1; }
+    }
+    chunks.push(clause.slice(start, bestIdx));
+    start = bestIdx;
+  }
+  if (start < clause.length) chunks.push(clause.slice(start));
+  return chunks.filter((c) => c.length > 0);
+}
+
+export function captionsForVoiceover(voiceover, words, { maxWords = 26, maxUnits = 24, maxDurationMs = 5200, alignment = 'provider' } = {}) {
+  if (!Array.isArray(words) || !words.length) return [];
+  // Step 1: Segment strictly along natural sentence & clause punctuation first (never chop mid-phrase!)
+  const clauses = [];
+  let cur = [];
+  for (const word of words) {
+    cur.push(word);
+    const w = String(word.word || '');
+    const curW = flushWidth(cur);
+    if (/[.!?。！？]$/u.test(w)) {
+      clauses.push(cur);
+      cur = [];
+    } else if (/[，；：,;:]$/u.test(w) && curW >= 7) {
+      clauses.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) clauses.push(cur);
+
+  // Merge any tiny orphan clause (<= 3 units) with its neighbor so we never flash a 1-2 word stub
+  const mergedClauses = [];
+  for (const clause of clauses) {
+    if (mergedClauses.length && flushWidth(clause) <= 3.5 && flushWidth(mergedClauses.at(-1)) + flushWidth(clause) <= maxUnits + 4) {
+      mergedClauses[mergedClauses.length - 1] = [...mergedClauses.at(-1), ...clause];
+    } else {
+      mergedClauses.push(clause);
+    }
+  }
+
+  // Step 2: Balance any over-long clause evenly and build absolute-timed cues
+  const captions = [];
+  for (const clause of mergedClauses) {
+    for (const group of splitLongClause(clause, maxUnits, maxWords, maxDurationMs)) {
+      const absolute = group.map((word) => ({
+        ...word,
+        startMs: word.startMs + voiceover.startMs,
+        endMs: word.endMs + voiceover.startMs,
+      }));
+      const text = joinCaptionText(group);
+      captions.push({
+        id: `cap_${voiceover.id}_${captions.length}`,
+        voiceoverId: voiceover.id,
+        sceneId: voiceover.sceneId,
+        startMs: absolute[0].startMs,
+        endMs: absolute.at(-1).endMs,
+        text,
+        words: absolute,
+        alignment,
+      });
+    }
+  }
+  return captions;
 }
 
 export function parseSubtitles(text) {

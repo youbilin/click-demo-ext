@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { createProject } from '../../core/model.js';
 import { buildTimeline } from '../../core/motion-engine.js';
-import { alignKnownScript, applyEmphasisToWords, captionsForVoiceover, parseSubtitles, stripEmphasisMarkup } from '../../core/captions.js';
+import { alignKnownScript, applyEmphasisToWords, captionsForVoiceover, parseNarrationMarkup, parseSubtitles, rejoinSubwordsWithScript, resolveCuesFromWords, stripCueMarkup, stripEmphasisMarkup } from '../../core/captions.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject } from '../workspace.mjs';
 import { createSecretStore, readUserConfig, resolveDashScopeProfile, validateProviderUrl } from '../config/index.mjs';
 import { decodeAudio, pcmToWav, probeMedia, runMediaCommand } from '../render/media.mjs';
@@ -100,7 +100,10 @@ export async function synthesizeText(projectDir, text, options = {}) {
   const config = options.config || readUserConfig(options.configDir), profile = settings(config, options);
   if (!Number.isFinite(profile.speed) || profile.speed < 0.5 || profile.speed > 2) throw new Error('TTS speed must be between 0.5 and 2.');
   const normalized = normalizedNarration(text); if (!normalized) throw new Error('Narration text is empty.');
-  const cacheKey = hash(JSON.stringify(canonical({ ...profile, secretRef: undefined, text: normalized, cacheVersion: 2 })));
+  const parsedCues = parseNarrationMarkup(stripSpeechControlTags(normalized)).cues;
+  const normalizedWithoutCues = stripCueMarkup(normalized);
+  if (!normalizedWithoutCues) throw new Error('Narration text is empty.');
+  const cacheKey = hash(JSON.stringify(canonical({ ...profile, secretRef: undefined, text: normalized, cacheVersion: 4 })));
   const manifestSrc = `audio/voice/cache_${cacheKey}.json`, manifestFile = resolveProjectAsset(projectDir, manifestSrc);
   if (existsSync(manifestFile)) {
     try {
@@ -112,13 +115,13 @@ export async function synthesizeText(projectDir, text, options = {}) {
   const pendingKey = `${projectDir}:${cacheKey}`;
   if (pending.has(pendingKey)) return pending.get(pendingKey);
   const job = (async () => {
-    const parts = narrationParts(normalized), rendered = [];
+    const parts = narrationParts(normalizedWithoutCues), rendered = [];
     const secretStore = options.secretStore || createSecretStore(options.configDir);
     for (const part of parts) {
       if (part.pauseMs !== undefined) { rendered.push({ ...part, samples: new Float32Array(Math.round(part.pauseMs * 48)) }); continue; }
       const isDashScope = profile.provider === 'dashscope-tts' || (profile.provider === 'openai-compatible' && isDashScopeUrl(profile.baseUrl));
-      const cleanForSubtitles = stripSpeechControlTags(part.text);
-      const speakText = isDashScope ? stripEmphasisMarkup(part.text) : stripSpeechControlTags(stripEmphasisMarkup(part.text));
+      const cleanForSubtitles = stripSpeechControlTags(stripCueMarkup(part.text));
+      const speakText = isDashScope ? stripEmphasisMarkup(stripCueMarkup(part.text)) : stripSpeechControlTags(stripEmphasisMarkup(stripCueMarkup(part.text)));
       if (!speakText.trim()) continue;
       const result = await providerRequest(speakText, profile, { ...options, secretStore, projectDir });
       const temporary = resolveProjectAsset(projectDir, `audio/voice/.tts_${randomUUID()}.${result.extension}`);
@@ -128,11 +131,11 @@ export async function synthesizeText(projectDir, text, options = {}) {
         if (!measured.streams.some((stream) => stream.codec_type === 'audio')) throw new Error('TTS response has no audio track.');
         const decoded = await decodeAudio(temporary, options);
         const validWords = (result.words || [])
-          .map((word) => ({ ...word, word: stripSpeechControlTags(word.word) }))
+          .map((word) => ({ ...word, word: stripSpeechControlTags(stripCueMarkup(word.word)) }))
           .filter((word) => word.word && Number.isFinite(word.startMs) && word.endMs > word.startMs && word.startMs < measured.durationMs)
           .map((word) => ({ ...word, endMs: Math.min(measured.durationMs, word.endMs) }));
         const timing = validWords.length
-          ? { words: applyEmphasisToWords(validWords, cleanForSubtitles), alignment: result.alignment || 'provider' }
+          ? { words: applyEmphasisToWords(rejoinSubwordsWithScript(validWords, cleanForSubtitles), cleanForSubtitles), alignment: result.alignment || 'provider' }
           : alignKnownScript(cleanForSubtitles, decoded.samples, decoded.sampleRate);
         rendered.push({ ...result, ...timing, samples: decoded.samples, durationMs: decoded.durationMs });
       } finally { if (existsSync(temporary)) unlinkSync(temporary); }
@@ -150,11 +153,12 @@ export async function synthesizeText(projectDir, text, options = {}) {
     const measured = await probeMedia(resolveProjectAsset(projectDir, src), options);
     const labels = [...new Set(rendered.filter((part) => part.pauseMs === undefined).map((part) => part.alignment))];
     const alignment = labels.length === 1 ? labels[0] : 'mixed-estimated';
-    const wordBytes = Buffer.from(JSON.stringify({ words, alignment }));
+    const cues = resolveCuesFromWords(parsedCues, words, measured.durationMs);
+    const wordBytes = Buffer.from(JSON.stringify({ words, cues, alignment }));
     const wordsSrc = writeAsset(projectDir, 'audio/voice', wordBytes, 'json', `words_${cacheKey.slice(0, 16)}`);
     const manifest = { src, wordsSrc, durationMs: measured.durationMs, provider: profile.provider, cacheKey: `sha256:${cacheKey}`, audioHash: hash(audio), wordsHash: hash(wordBytes) };
     atomicWrite(manifestFile, JSON.stringify(manifest));
-    return { ...manifest, words, alignment, cacheHit: false };
+    return { ...manifest, words, cues, alignment, cacheHit: false };
   })();
   pending.set(pendingKey, job);
   try { return await job; } finally { pending.delete(pendingKey); }
@@ -181,9 +185,31 @@ export function alignProjectVoiceovers(input, wordMap = new Map()) {
   project.tracks.captions = project.tracks.captions.filter((cue) => !voiceIds.has(cue.voiceoverId));
   for (const voice of project.tracks.audio.voiceovers) {
     const scene = timeline.scenes.find((item) => item.id === voice.sceneId);
-    if (scene) voice.startMs = scene.startMs + (voice.offsetMs ?? 120);
+    if (scene) {
+      const leadMs = Math.max(0, Math.min(600, Number(scene.audioLeadMs) || 0));
+      voice.startMs = Math.max(0, scene.startMs + (voice.offsetMs ?? 120) - leadMs);
+    }
     const data = wordMap.get(voice.id);
-    if (data) project.tracks.captions.push(...captionsForVoiceover(voice, data.words, { alignment: data.alignment }));
+    if (data) {
+      project.tracks.captions.push(...captionsForVoiceover(voice, data.words, { alignment: data.alignment }));
+      const block = project.script.blocks.find((item) => item.voiceoverId === voice.id || (voice.blockId && item.id === voice.blockId));
+      const clipCues = Array.isArray(data.cues)
+        ? data.cues
+        : (block ? resolveCuesFromWords(parseNarrationMarkup(stripSpeechControlTags(block.text)).cues, data.words, voice.durationMs) : []);
+      if (clipCues.length) {
+        const sceneOffset = scene ? Math.max(0, voice.startMs - scene.startMs) : (voice.offsetMs ?? 120);
+        voice.cues = clipCues.map((c) => ({ ...c, sceneAtMs: Math.round(sceneOffset + c.atMs) }));
+        if (block) {
+          block.resolvedCues = clipCues.map((c) => ({
+            id: c.id,
+            atMs: Math.round(sceneOffset + c.atMs),
+            clipAtMs: c.atMs,
+            wordIndex: c.wordIndex,
+            word: c.word,
+          }));
+        }
+      }
+    }
   }
   return createProject(project);
 }
@@ -202,7 +228,8 @@ export async function synthesizeVoiceover(projectPath, options = {}) {
     block.voiceoverId = id;
     project.tracks.audio.voiceovers = project.tracks.audio.voiceovers.filter((clip) => clip.id !== id);
     project.tracks.audio.voiceovers.push({ id, origin: 'tts', sceneId: block.sceneId, blockId: block.id, volume: 1,
-      src: result.src, wordsSrc: result.wordsSrc, durationMs: result.durationMs, cacheKey: result.cacheKey, provider: result.provider });
+      src: result.src, wordsSrc: result.wordsSrc, durationMs: result.durationMs, cacheKey: result.cacheKey, provider: result.provider,
+      ...(result.cues?.length ? { cues: result.cues } : {}) });
     wordMap.set(id, result);
   }
   for (const clip of project.tracks.audio.voiceovers) if (!wordMap.has(clip.id) && clip.wordsSrc) {

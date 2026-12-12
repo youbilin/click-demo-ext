@@ -1,0 +1,71 @@
+{
+  "id": "kinetic-punch",
+  "name": "高能排版快剪 · Kinetic Punch",
+  "tagline": "黑/米白/酸橙/钴蓝高对比底色轮转、压缩粗黑大字、HUD 进度条与强节拍卡点",
+  "contractVersion": 2,
+  "bestFor": ["产品宣传片", "Fireship 式科技快剪", "Showreel", "功能爆发盘点"],
+  "grounds": {
+    "primary":  { "bg": "#0E0F0E", "surface": "#171917", "ink": "#F1EEE6", "muted": "#9AA098", "accent": "#DDF53D", "line": "#2B2E2A", "danger": "#E8412F", "mark": "#DDF53D" },
+    "contrast": { "bg": "#F1EEE6", "surface": "#FFFFFF", "ink": "#0E0F0E", "muted": "#5E625D", "accent": "#2F3CFF", "line": "#D6D1C4", "danger": "#E8412F", "mark": "#DDF53D" },
+    "accent":   { "bg": "#DDF53D", "surface": "#0E0F0E", "ink": "#0E0F0E", "muted": "#2F3412", "accent": "#0E0F0E", "line": "#B8CE29", "danger": "#C81E1E", "mark": "#0E0F0E" },
+    "alt":      { "bg": "#2F3CFF", "surface": "#1E28C8", "ink": "#F1EEE6", "muted": "#C2CBFF", "accent": "#DDF53D", "line": "#5762FF", "danger": "#FF6B5B", "mark": "#DDF53D" }
+  },
+  "groundRotation": ["primary", "accent", "primary", "contrast", "alt"],
+  "typography": {
+    "display": "'Anton', 'Noto Sans SC', sans-serif",
+    "slam": "'Archivo Black', 'Noto Sans SC', sans-serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'JetBrains Mono', 'IBM Plex Mono', monospace",
+    "headlineWeight": 900,
+    "letterSpacing": "-0.02em"
+  },
+  "surface": {
+    "radiusPx": 8,
+    "borderWidthPx": 2,
+    "glassBlurPx": 0,
+    "grainOpacity": 0.035,
+    "vignetteOpacity": 0.16
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": true,
+    "traceBar": "bottom-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "punch-slam",
+    "entranceStyle": "drop-slam",
+    "staggerMs": 55,
+    "beatLock": true,
+    "hardCutGlitchMs": 110
+  },
+  "transitions": {
+    "default": "zoom-through",
+    "family": ["cut", "zoom-through", "iris", "slats", "grid", "whip-pan", "glitch-cut"],
+    "defaultDurationMs": 420
+  },
+  "music": {
+    "scorePreset": "kinetic-punch",
+    "key": "Am",
+    "bpm": 120,
+    "mood": "upbeat"
+  },
+  "caption": {
+    "template": "kinetic-pop",
+    "accentColor": "#DDF53D",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": false,
+    "backdropStops": ["#0E0F0E", "#191C18", "#0B0D0C"],
+    "backdropGrid": "micro-cross",
+    "windowChrome": "flat-minimal",
+    "windowFrameColor": "#171917",
+    "windowBorderColor": "#2B2E2A",
+    "highlightColor": "#DDF53D",
+    "highlightStyle": "brackets",
+    "calloutTheme": "dark-glass",
+    "cursorPreset": "macos-light"
+  }
+}

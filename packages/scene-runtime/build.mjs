@@ -1,12 +1,127 @@
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync } from 'node:fs';
-const root = dirname(fileURLToPath(import.meta.url)), engineRoot = resolve(root, '../engine');
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const engineRoot = resolve(root, '../engine');
 const require = createRequire(join(engineRoot, 'package.json'));
 const { build } = require('esbuild');
+
 mkdirSync(join(root, 'dist'), { recursive: true });
-await build({ entryPoints: { three: join(root, 'vendor/three.js'), shiki: join(root, 'vendor/shiki.js'), 'd3-shape': join(root, 'vendor/d3-shape.js'), fonts: join(root, 'fonts.css') },
-  bundle: true, format: 'esm', platform: 'browser', target: 'es2022', outdir: join(root, 'dist'), nodePaths: [join(engineRoot, 'node_modules')],
-  minify: true, splitting: true, legalComments: 'eof', loader: { '.woff2': 'file', '.woff': 'file' }, assetNames: 'fonts/[name]-[hash]' });
-console.log('Built offline scene libraries and fonts.');
+
+/* Curated 200+ high-frequency Lucide icons (ISC license) for offline scene rendering. */
+const CURATED_ICONS = [
+  'activity', 'airplay', 'alarm-clock', 'alert-circle', 'alert-triangle', 'align-left', 'anchor',
+  'aperture', 'app-window', 'archive', 'arrow-down', 'arrow-down-right', 'arrow-left', 'arrow-right',
+  'arrow-up', 'arrow-up-right', 'at-sign', 'audio-lines', 'audio-waveform', 'award',
+  'badge-check', 'ban', 'bar-chart-2', 'bar-chart-3', 'battery-charging', 'bell', 'binary',
+  'blocks', 'bluetooth', 'bolt', 'book', 'book-open', 'bookmark', 'bot', 'box', 'boxes',
+  'braces', 'brackets', 'brain', 'brain-circuit', 'briefcase', 'brush', 'bug', 'building-2',
+  'calendar', 'camera', 'cast', 'chart-area', 'chart-bar', 'chart-column', 'chart-line', 'chart-pie',
+  'check', 'check-circle', 'check-circle-2', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up',
+  'circle', 'circle-alert', 'circle-check', 'circle-dot', 'circle-play', 'circle-x', 'clapperboard',
+  'clipboard', 'clipboard-check', 'clock', 'cloud', 'cloud-download', 'cloud-lightning', 'cloud-upload',
+  'code', 'code-2', 'cog', 'coins', 'columns-2', 'command', 'compass', 'component', 'copy',
+  'cpu', 'credit-card', 'crop', 'crosshair', 'crown', 'database', 'diff', 'disc', 'dollar-sign',
+  'download', 'edit', 'edit-3', 'external-link', 'eye', 'eye-off',
+  'fast-forward', 'feather', 'file', 'file-code', 'file-code-2', 'file-json', 'file-text',
+  'film', 'filter', 'fingerprint', 'flag', 'flame', 'flask-conical', 'folder', 'folder-git-2',
+  'folder-open', 'frame', 'gauge', 'gem', 'git-branch', 'git-commit-horizontal', 'git-compare',
+  'git-fork', 'git-merge', 'git-pull-request', 'globe', 'globe-2', 'grid-2x2', 'grid-3x3',
+  'hammer', 'hard-drive', 'hash', 'headphones', 'heart', 'help-circle', 'hexagon', 'history',
+  'home', 'hourglass', 'image', 'inbox', 'infinity', 'info', 'key', 'key-round', 'keyboard',
+  'laptop', 'layers', 'layout-dashboard', 'layout-grid', 'layout-list', 'lightbulb', 'line-chart',
+  'link', 'link-2', 'list', 'list-checks', 'loader', 'lock', 'log-in', 'log-out',
+  'magnet', 'mail', 'map', 'map-pin', 'maximize-2', 'megaphone', 'menu', 'message-circle',
+  'message-square', 'mic', 'microchip', 'minimize-2', 'minus', 'monitor', 'moon', 'more-horizontal',
+  'mouse-pointer', 'mouse-pointer-click', 'move', 'music', 'navigation', 'network', 'newspaper',
+  'orbit', 'package', 'package-check', 'palette', 'panel-left', 'paperclip', 'pause', 'pen-tool',
+  'percent', 'phone', 'pie-chart', 'pin', 'play', 'plug', 'plus', 'podcast', 'pointer', 'power',
+  'presentation', 'printer', 'puzzle', 'qr-code', 'quote',
+  'radar', 'radio', 'refresh-cw', 'repeat', 'rocket', 'rotate-ccw', 'route', 'rss', 'ruler',
+  'save', 'scale', 'scan', 'scan-line', 'scissors', 'screen-share', 'scroll-text', 'search',
+  'send', 'server', 'settings', 'settings-2', 'share-2', 'shield', 'shield-alert', 'shield-check',
+  'shopping-bag', 'shopping-cart', 'shuffle', 'sidebar', 'signal', 'sliders', 'smartphone',
+  'sparkles', 'speaker', 'split', 'square', 'square-check', 'square-terminal', 'star', 'sun',
+  'table', 'tablet', 'tag', 'target', 'terminal', 'text', 'thumbs-up', 'timer', 'toggle-right',
+  'trending-down', 'trending-up', 'triangle', 'trophy', 'truck', 'tv', 'type',
+  'umbrella', 'underline', 'undo-2', 'unlock', 'upload', 'user', 'user-check', 'users',
+  'video', 'volume-2', 'wallet', 'wand-2', 'watch', 'waves', 'webhook', 'wifi', 'wind',
+  'workflow', 'wrench', 'x', 'x-circle', 'zap', 'zoom-in', 'zoom-out',
+];
+
+function buildLucideBundle() {
+  const nodesPath = join(engineRoot, 'node_modules/lucide-static/icon-nodes.json');
+  const allNodes = JSON.parse(readFileSync(nodesPath, 'utf8'));
+  const subset = {};
+  for (const name of CURATED_ICONS) {
+    if (allNodes[name]) subset[name] = allNodes[name];
+  }
+  const code = `/* Offline Lucide Icons subset (ISC License). Generated by packages/scene-runtime/build.mjs. */
+export const LUCIDE_ICONS = ${JSON.stringify(subset)};
+const ALIASES = {
+  'check-circle': 'circle-check',
+  'alert-circle': 'circle-alert',
+  'x-circle': 'circle-x',
+  'bar-chart-2': 'chart-bar',
+  'bar-chart-3': 'chart-column',
+  'line-chart': 'chart-line',
+  'pie-chart': 'chart-pie',
+  'git-fork': 'git-branch',
+  'edit': 'pencil',
+};
+function escapeAttr(val) {
+  return String(val ?? '').replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+export function resolveIconName(name) {
+  const key = String(name || '').trim().toLowerCase().replace(/[\\s_]+/g, '-');
+  if (LUCIDE_ICONS[key]) return key;
+  if (ALIASES[key] && LUCIDE_ICONS[ALIASES[key]]) return ALIASES[key];
+  return LUCIDE_ICONS.sparkles ? 'sparkles' : Object.keys(LUCIDE_ICONS)[0];
+}
+export function hasIcon(name) {
+  const key = String(name || '').trim().toLowerCase().replace(/[\\s_]+/g, '-');
+  return Boolean(LUCIDE_ICONS[key] || (ALIASES[key] && LUCIDE_ICONS[ALIASES[key]]));
+}
+export function listIcons() {
+  return Object.keys(LUCIDE_ICONS);
+}
+export function iconSvg(name, { size = 24, strokeWidth = 1.9, color = 'currentColor', fill = 'none', className = '' } = {}) {
+  const resolved = resolveIconName(name);
+  const nodes = LUCIDE_ICONS[resolved] || [];
+  const inner = nodes.map(([tag, attrs]) => {
+    const attrStr = Object.entries(attrs || {}).map(([k, v]) => \`\${k}="\${escapeAttr(v)}"\`).join(' ');
+    return \`<\${tag} \${attrStr}/>\`;
+  }).join('');
+  const cls = className ? \` class="\${escapeAttr(className)}"\` : '';
+  return \`<svg xmlns="http://www.w3.org/2000/svg" width="\${Number(size) || 24}" height="\${Number(size) || 24}" viewBox="0 0 24 24" fill="\${escapeAttr(fill)}" stroke="\${escapeAttr(color)}" stroke-width="\${Number(strokeWidth) || 1.9}" stroke-linecap="round" stroke-linejoin="round"\${cls}>\${inner}</svg>\`;
+}
+`;
+  writeFileSync(join(root, 'dist/lucide-icons.js'), code, 'utf8');
+  return Object.keys(subset).length;
+}
+
+await build({
+  entryPoints: {
+    three: join(root, 'vendor/three.js'),
+    'three-extras': join(root, 'vendor/three-extras.js'),
+    shiki: join(root, 'vendor/shiki.js'),
+    'd3-shape': join(root, 'vendor/d3-shape.js'),
+    fonts: join(root, 'fonts.css'),
+  },
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2022',
+  outdir: join(root, 'dist'),
+  nodePaths: [join(engineRoot, 'node_modules')],
+  minify: true,
+  splitting: true,
+  legalComments: 'eof',
+  loader: { '.woff2': 'file', '.woff': 'file' },
+  assetNames: 'fonts/[name]-[hash]',
+});
+
+const iconCount = buildLucideBundle();
+console.log(`Built offline scene libraries, fonts, and ${iconCount} Lucide icons.`);

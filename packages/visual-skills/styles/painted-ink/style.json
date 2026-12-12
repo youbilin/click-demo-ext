@@ -1,0 +1,71 @@
+{
+  "id": "painted-ink",
+  "name": "手绘水墨 · Painted Ink",
+  "tagline": "纸纹水彩晕染与 8fps 确定性沸腾墨线，温润科普叙事与手绘微符号演出",
+  "contractVersion": 2,
+  "bestFor": ["概念隐喻与科普故事", "历史脉络与演进", "轻松产品故事", "手工感创意演示"],
+  "grounds": {
+    "primary":  { "bg": "#F6F1E4", "surface": "#FCF9F0", "ink": "#1E242B", "muted": "#5E646B", "accent": "#C84B31", "line": "#C8BEA8", "danger": "#B91C1C", "mark": "#E9B949" },
+    "alt":      { "bg": "#ECE6D4", "surface": "#F8F4E8", "ink": "#1C242B", "muted": "#56606A", "accent": "#2B6CB0", "line": "#BFB49C", "danger": "#C53030", "mark": "#E9B949" },
+    "contrast": { "bg": "#1B263B", "surface": "#243450", "ink": "#F6F1E4", "muted": "#A9BCD6", "accent": "#F4B942", "line": "#3D557D", "danger": "#F87171", "mark": "#F4B942" },
+    "accent":   { "bg": "#F5E4B8", "surface": "#FCF6E6", "ink": "#221E18", "muted": "#665842", "accent": "#9E2A2B", "line": "#D4BC82", "danger": "#9E2A2B", "mark": "#C84B31" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'Instrument Serif', 'Noto Serif SC', Georgia, serif",
+    "slam": "'Instrument Serif', 'Noto Serif SC', Georgia, serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', Georgia, serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'IBM Plex Mono', monospace",
+    "headlineWeight": 700,
+    "letterSpacing": "-0.01em"
+  },
+  "surface": {
+    "radiusPx": 12,
+    "borderWidthPx": 2,
+    "glassBlurPx": 0,
+    "grainOpacity": 0.045,
+    "vignetteOpacity": 0.08
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": false,
+    "traceBar": "bottom-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "hand-bounce",
+    "entranceStyle": "ink-draw",
+    "staggerMs": 90,
+    "beatLock": false,
+    "hardCutGlitchMs": 0
+  },
+  "transitions": {
+    "default": "ink-wipe",
+    "family": ["ink-wipe", "iris", "whip-pan", "cut"],
+    "defaultDurationMs": 500
+  },
+  "music": {
+    "scorePreset": "painted-ink",
+    "key": "D",
+    "bpm": 94,
+    "mood": "story"
+  },
+  "caption": {
+    "template": "minimal-outline",
+    "accentColor": "#F4B942",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": true,
+    "backdropStops": ["#F6F1E4", "#EDE5D2", "#E2D7BE"],
+    "backdropGrid": "paper",
+    "windowChrome": "editorial",
+    "windowFrameColor": "#FCF9F0",
+    "windowBorderColor": "#C8BEA8",
+    "highlightColor": "#C84B31",
+    "highlightStyle": "outline",
+    "calloutTheme": "light-frosted",
+    "cursorPreset": "macos-dark"
+  }
+}

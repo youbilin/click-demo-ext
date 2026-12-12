@@ -1,0 +1,71 @@
+{
+  "id": "warm-studio",
+  "name": "暖调工坊 · Warm Studio",
+  "tagline": "Notion / Arc 暖调人文品牌美学，奶油米/暖陶土漫射光晕、温厚圆角与松弛 Lo-Fi 节奏",
+  "contractVersion": 2,
+  "bestFor": ["效率工具演示", "创作者产品", "温和教学教程", "生活方式与消费品牌"],
+  "grounds": {
+    "primary":  { "bg": "#FAF5EE", "surface": "#FFFFFF", "ink": "#241D18", "muted": "#6F6258", "accent": "#C95D3A", "line": "#E6DACB", "danger": "#DC2626", "mark": "#FDE68A" },
+    "alt":      { "bg": "#F2E9DC", "surface": "#FCF8F2", "ink": "#241D18", "muted": "#6B5E54", "accent": "#2E6F5E", "line": "#DFD1BE", "danger": "#C81E1E", "mark": "#FDBA74" },
+    "contrast": { "bg": "#2B211B", "surface": "#3A2D25", "ink": "#FAF5EE", "muted": "#C9B8AA", "accent": "#F3A36B", "line": "#524136", "danger": "#FCA5A5", "mark": "#FDE68A" },
+    "accent":   { "bg": "#FCECE2", "surface": "#FFFFFF", "ink": "#2B1B14", "muted": "#7A5848", "accent": "#B84725", "line": "#F0CFC0", "danger": "#DC2626", "mark": "#FDBA74" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'Inter', 'Noto Sans SC', sans-serif",
+    "slam": "'Inter', 'Noto Sans SC', sans-serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'IBM Plex Mono', 'JetBrains Mono', monospace",
+    "headlineWeight": 800,
+    "letterSpacing": "-0.025em"
+  },
+  "surface": {
+    "radiusPx": 22,
+    "borderWidthPx": 1,
+    "glassBlurPx": 12,
+    "grainOpacity": 0.025,
+    "vignetteOpacity": 0.06
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": false,
+    "traceBar": "bottom-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "apple-smooth",
+    "entranceStyle": "mask-reveal",
+    "staggerMs": 85,
+    "beatLock": false,
+    "hardCutGlitchMs": 0
+  },
+  "transitions": {
+    "default": "crossfade",
+    "family": ["crossfade", "push", "iris", "slide-wipe", "cut"],
+    "defaultDurationMs": 420
+  },
+  "music": {
+    "scorePreset": "warm-studio",
+    "key": "F",
+    "bpm": 92,
+    "mood": "lofi"
+  },
+  "caption": {
+    "template": "apple-glass",
+    "accentColor": "#F3A36B",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": true,
+    "backdropStops": ["#FAF5EE", "#F3E6D6", "#EAD5BE"],
+    "backdropGrid": "none",
+    "windowChrome": "macos",
+    "windowFrameColor": "#FFFDF9",
+    "windowBorderColor": "#E6DACB",
+    "highlightColor": "#C95D3A",
+    "highlightStyle": "halo",
+    "calloutTheme": "light-frosted",
+    "cursorPreset": "macos-dark"
+  }
+}

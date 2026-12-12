@@ -3,20 +3,63 @@
   "name": "动能金句排版",
   "description": "大字动能排布、关键词扫光下划线与声浪背景呼吸",
   "category": "editorial",
-  "tags": ["quote", "chapter", "highlight", "kinetic"],
+  "tags": [
+    "quote",
+    "chapter",
+    "highlight",
+    "kinetic"
+  ],
   "durationMs": 4500,
   "propsSchema": {
     "type": "object",
     "properties": {
-      "quote": { "type": "string", "maxLength": 360 },
-      "highlight": { "type": "string", "maxLength": 120 },
-      "author": { "type": "string", "maxLength": 120 },
-      "kicker": { "type": "string", "maxLength": 100 }
+      "quote": {
+        "type": "string",
+        "maxLength": 360
+      },
+      "highlight": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "author": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "kicker": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "variant": {
+        "type": "string",
+        "enum": [
+          "centered-statement",
+          "editorial-italic",
+          "slam-echo"
+        ]
+      },
+      "schematic": {
+        "type": "boolean"
+      }
     },
-    "required": ["quote"],
+    "required": [
+      "quote"
+    ],
     "additionalProperties": false
   },
   "entry": "index.html",
-  "contractVersion": 1,
-  "themes": ["obsidian-glass", "apple-ceramic", "editorial-paper", "cyber-terminal"]
+  "contractVersion": 2,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal",
+    "blueprint-chalk",
+    "kinetic-punch",
+    "warm-studio",
+    "broadcast-data",
+    "painted-ink"
+  ],
+  "cuesHint": [
+    "highlight"
+  ]
 }

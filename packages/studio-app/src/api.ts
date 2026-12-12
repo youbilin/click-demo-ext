@@ -1,4 +1,4 @@
-import type { Runtime, Project, ProjectRow, VisualSkill, BgmTrack, BridgeEvent, RenderJob } from './types';
+import type { Runtime, Project, ProjectRow, VisualSkill, StyleSkill, BgmTrack, BridgeEvent, RenderJob } from './types';
 export class BridgeApi {
   runtime: Runtime | null = null;
   get baseUrl() { if (!this.runtime) throw new Error('请先连接本机工作台。'); return `http://127.0.0.1:${this.runtime.port}`; }
@@ -32,6 +32,9 @@ export class BridgeApi {
   patch(project: Project, expectedRevision: number) { return this.request<{ project: Project }>(`/v1/projects/${project.projectId}`, { method: 'PATCH', body: JSON.stringify({ expectedRevision, project, updatedBy: 'studio' }) }); }
   action(id: string, revision: number, tool: string, args: any) { return this.request(`/v1/projects/${id}/actions`, { method: 'POST', body: JSON.stringify({ expectedRevision: revision, tool, args }) }); }
   skills() { return this.request<{ skills: VisualSkill[] }>('/v1/skills'); }
+  styles() { return this.request<{ styles: StyleSkill[] }>('/v1/assets/styles'); }
+  auditScene(projectId: string, sceneId: string) { return this.request<{ ok: boolean; issues: any[]; metrics: any; contactSheetDataUrl: string | null }>(`/v1/projects/${projectId}/audit-scene?sceneId=${encodeURIComponent(sceneId)}`); }
+  auditAudio(projectId: string) { return this.request<{ ok: boolean; integratedLufs: number; truePeakDbtp: number; voiceToBgmSnrDb: number | null; warnings: any[]; errors: any[]; spectrogramDataUrl: string | null }>(`/v1/projects/${projectId}/audit-audio`); }
   bgmTracks() { return this.request<{ tracks: BgmTrack[] }>('/v1/bgm'); }
   bgmAudioPath(id: string) { return `/v1/bgm/${encodeURIComponent(id)}/audio`; }
   async importBgmToLibrary(file: File) {

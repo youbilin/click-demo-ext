@@ -1,0 +1,27 @@
+{
+  "id": "chapter-divider",
+  "name": "章节转场标题 · Chapter Divider",
+  "description": "超大章节号视差压底、标题遮罩揭露、章节目录索引与可选斜向标语带",
+  "category": "intro",
+  "tags": ["chapter", "divider", "section", "transition"],
+  "durationMs": 3200,
+  "cuesHint": ["title"],
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "number": { "type": "string", "maxLength": 12 },
+      "title": { "type": "string", "maxLength": 160 },
+      "subtitle": { "type": "string", "maxLength": 300 },
+      "icon": { "type": "string", "maxLength": 48 },
+      "chapters": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 60 } },
+      "activeChapter": { "type": "number", "minimum": 0, "maximum": 7 },
+      "variant": { "type": "string", "enum": ["monolith-num", "index-highlight", "tape-slam"] },
+      "schematic": { "type": "boolean" }
+    },
+    "required": ["title"],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 2,
+  "themes": ["obsidian-glass", "apple-ceramic", "editorial-paper", "cyber-terminal", "blueprint-chalk", "kinetic-punch", "warm-studio", "broadcast-data", "painted-ink"]
+}

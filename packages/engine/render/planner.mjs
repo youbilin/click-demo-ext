@@ -35,6 +35,8 @@ export function resolveRenderConfig(project, options = {}) {
   return { preset, pipeline, width, height, fps, maxWorkers: requestedWorkers };
 }
 
+const SKIA_NATIVE_TRANSITIONS = new Set(['cut', 'crossfade', 'zoom-push', 'slide-wipe', 'glow-dissolve']);
+
 export function isSkiaScene(scene) {
   if (!scene) return false;
   return scene.type === 'capture-step' || scene.type === 'video-clip';
@@ -61,7 +63,8 @@ export function planRenderSegments(project, timeline, { fps, frameCount, pipelin
     const prevVisual = state.sceneTransition?.active && state.sceneTransition.prevSceneIndex >= 0
       ? project.tracks.visual[state.sceneTransition.prevSceneIndex]
       : null;
-    const track = isSkiaScene(visual) && (!prevVisual || isSkiaScene(prevVisual)) ? 'skia' : 'dom';
+    const advancedTransition = Boolean(state.sceneTransition?.active && !SKIA_NATIVE_TRANSITIONS.has(state.sceneTransition.type));
+    const track = !advancedTransition && isSkiaScene(visual) && (!prevVisual || isSkiaScene(prevVisual)) ? 'skia' : 'dom';
     const last = rawSegments.at(-1);
     if (last && last.track === track) {
       last.endFrame = frame + 1;

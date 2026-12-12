@@ -12,7 +12,9 @@ import { mixProjectAudio } from '../render/audio-mixer.mjs';
 import { audioWaveform } from '../render/waveform.mjs';
 import { probeMedia, runMediaCommand } from '../render/media.mjs';
 import { listVisualSkills, addPresetSceneChecked, addCodeSceneChecked } from '../scenes.mjs';
-import { importUserBgm, importUserSkill, listBgmTracks, resolveBgmFile } from '../assets-library.mjs';
+import { importUserBgm, importUserSkill, importUserStyleSkill, listAllStyleSkills, listBgmTracks, resolveBgmFile } from '../assets-library.mjs';
+import { applyStylePresetToProject } from '../style-resolver.mjs';
+import { createProject, ENERGY_LEVELS, normalizeScoreConfig } from '../../core/model.js';
 import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInputStep, setWebcamLayout, setBgmAndSfx } from '../editing.mjs';
 import { selectBestCoverFrames } from '../cover-engine/index.mjs';
 import { mattePortrait } from '../cover-engine/matting.mjs';
@@ -23,11 +25,37 @@ import { articlePackage } from '../render/deliverables.mjs';
 import { synthesizeText } from '../ai-router/tts.mjs';
 import { attachDubbingTake } from '../dubbing.mjs';
 import { exportInteractiveHtml } from '../../core/html-exporter.js';
-import { openStage } from '../render/stage-composer.mjs';
+import { auditSceneMotion, openStage } from '../render/stage-composer.mjs';
+import { auditProjectAudio } from '../render/audio-audit.mjs';
+import { listArtAssets } from '../art-pipeline.mjs';
+import { list3dAssets } from '../models-3d-library.mjs';
+import { detectBlender } from '../render/blender-runner.mjs';
+import { planStoryBrief } from '../story-brief.mjs';
+import { writeProject } from '../workspace.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
+function applyStyleAction(dir, options = {}) {
+  const { project, projectDir } = readProject(dir);
+  const { project: next, style } = applyStylePresetToProject(project, options);
+  const saved = writeProject(projectDir, next, { expectedRevision: options.expectedRevision, updatedBy: options.updatedBy || 'studio' });
+  return { project: saved, style };
+}
+function configureScoreAction(dir, options = {}) {
+  const { project, projectDir } = readProject(dir);
+  const merged = normalizeScoreConfig({ ...(project.tracks.audio.score || {}), ...options });
+  project.tracks.audio.score = merged;
+  if (options.sceneEnergyLevels && typeof options.sceneEnergyLevels === 'object') {
+    for (const s of project.tracks.visual) {
+      const lvl = options.sceneEnergyLevels[s.id];
+      if (ENERGY_LEVELS.includes(lvl)) s.energyLevel = lvl;
+    }
+  }
+  const saved = writeProject(projectDir, createProject(project), { expectedRevision: options.expectedRevision, updatedBy: options.updatedBy || 'studio' });
+  return { project: saved, score: saved.tracks.audio.score };
+}
 const ACTIONS = { set_script_blocks: setScriptBlocks, set_teleprompter_script: setTeleprompterScript, plan_camera_clusters: planCameraClusters,
-  update_input_step: updateInputStep, set_webcam_layout: setWebcamLayout, set_bgm_and_sfx: setBgmAndSfx, add_preset_scene: addPresetSceneChecked, add_code_scene: addCodeSceneChecked };
+  update_input_step: updateInputStep, set_webcam_layout: setWebcamLayout, set_bgm_and_sfx: setBgmAndSfx, add_preset_scene: addPresetSceneChecked, add_code_scene: addCodeSceneChecked,
+  apply_style_preset: applyStyleAction, configure_score: configureScoreAction, plan_story_brief: planStoryBrief };
 export function createStudioService({ studioDir = join(ROOT, 'packages/studio-app/dist'), configDir, projectPath }) {
   const sessions = new Map(), audioCache = new Map(), htmlPreviews = new Map(), thumbnails = new Map();
   let thumbnailWork = Promise.resolve();
@@ -42,6 +70,23 @@ export function createStudioService({ studioDir = join(ROOT, 'packages/studio-ap
   async function route(req, res, url, { body, send, origin }) {
     if (url.pathname === '/v1/mcp/config' && req.method === 'GET') { send(res, 200, { mcpServers: { clickvideo: { command: process.execPath, args: [join(ROOT, 'mcp/server.mjs')], env: { CLICKVIDEO_CONFIG_DIR: configDir } } } }); return true; }
     if (url.pathname === '/v1/skills' && req.method === 'GET') { send(res, 200, { skills: listVisualSkills({ configDir }) }); return true; }
+    if ((url.pathname === '/v1/assets/styles' || url.pathname === '/v1/styles') && req.method === 'GET') {
+      send(res, 200, { styles: listAllStyleSkills({ configDir }) }); return true;
+    }
+    if ((url.pathname === '/v1/assets/styles/import' || url.pathname === '/v1/styles/import') && req.method === 'POST') {
+      const input = await body(req);
+      const style = importUserStyleSkill({ configDir, id: input.id, style: input.style || {}, tokensCss: input.tokensCss || '', backdropJs: input.backdropJs || '', styleMd: input.styleMd || '' });
+      send(res, 201, { style, styles: listAllStyleSkills({ configDir }) }); return true;
+    }
+    if (url.pathname === '/v1/assets/art' && req.method === 'GET') {
+      send(res, 200, { assets: listArtAssets({ configDir }) }); return true;
+    }
+    if (url.pathname === '/v1/assets/models-3d' && req.method === 'GET') {
+      send(res, 200, { models: list3dAssets({ configDir }) }); return true;
+    }
+    if (url.pathname === '/v1/blender/status' && req.method === 'GET') {
+      send(res, 200, detectBlender()); return true;
+    }
     if (url.pathname === '/v1/skills/import' && req.method === 'POST') {
       const input = await body(req);
       const skill = importUserSkill({ configDir, id: input.id, manifest: input.manifest || {}, source: input.source, assets: input.assets || [] });
@@ -80,7 +125,7 @@ export function createStudioService({ studioDir = join(ROOT, 'packages/studio-ap
     if (portrait && req.method === 'DELETE') { const config = readUserConfig(configDir); writeUserConfig({ stylePresets: { brandKit: { portraitLibrary: config.stylePresets.brandKit.portraitLibrary.filter((item) => item.id !== portrait[1]) } } }, { configDir, expectedRevision: config.revision }); send(res, 200, { ok: true }); return true; }
     const release = /^\/v1\/stage-sessions\/([\w-]+)$/.exec(url.pathname);
     if (release && req.method === 'DELETE') { const session = sessions.get(release[1]); if (session) { sessions.delete(release[1]); await session.host.close(); } send(res, 200, { ok: true }); return true; }
-    const match = /^\/v1\/projects\/([\w-]+)\/(stage-session|thumbnail|waveform|audio-preview|scene-source|actions|import-asset|cover-sources|article|use-portrait|dubbing-take|interactive-session)$/.exec(url.pathname);
+    const match = /^\/v1\/projects\/([\w-]+)\/(stage-session|thumbnail|waveform|audio-preview|scene-source|actions|import-asset|cover-sources|article|use-portrait|dubbing-take|interactive-session|audit-scene|audit-audio)$/.exec(url.pathname);
     if (!match) return false;
     const dir = projectPath(match[1]), resource = match[2], info = readProject(dir);
     if (resource === 'thumbnail' && req.method === 'GET') {
@@ -110,9 +155,28 @@ export function createStudioService({ studioDir = join(ROOT, 'packages/studio-ap
       const safe = await prepareExportFrames(project, readProjectFrames(info), { renderFrame: renderRedactedFrame, transformAll: true });
       const ratio = project.canvas.width / project.canvas.height;
       const width = Math.round(Math.max(240, Math.min(1920, Number(args.width) || 1280)) / 2) * 2, height = Math.round(width / ratio / 2) * 2;
-      const host = await createAssetHost({ ...info, project: safe.session, embed: { parentOrigin: req.headers.origin || origin, width, height } }, safe.frames);
+      const host = await createAssetHost({ ...info, configDir, project: safe.session, embed: { parentOrigin: req.headers.origin || origin, width, height } }, safe.frames);
       const id = `stage_${randomUUID().replaceAll('-', '')}`; sessions.set(id, { host, expires: Date.now() + 3600000 });
       send(res, 200, { id, stageUrl: host.stageUrl, origin: host.origin, revision: info.project.revision, durationMs: buildTimeline(project).totalMs }); return true;
+    }
+    if (resource === 'audit-scene' && req.method === 'GET') {
+      const sceneId = url.searchParams.get('sceneId') || undefined;
+      const report = await auditSceneMotion(dir, { sceneId, configDir });
+      const { contactSheetBytes, ...rest } = report;
+      send(res, 200, {
+        ...rest,
+        contactSheetDataUrl: contactSheetBytes ? `data:image/png;base64,${Buffer.from(contactSheetBytes).toString('base64')}` : null,
+      });
+      return true;
+    }
+    if (resource === 'audit-audio' && req.method === 'GET') {
+      const report = await auditProjectAudio(dir, { configDir });
+      const { spectrogramBytes, ...rest } = report;
+      send(res, 200, {
+        ...rest,
+        spectrogramDataUrl: spectrogramBytes ? `data:image/png;base64,${Buffer.from(spectrogramBytes).toString('base64')}` : null,
+      });
+      return true;
     }
     if (resource === 'waveform' && req.method === 'GET') {
       const src = url.searchParams.get('src'); if (!/^(?:audio|camera|clips)\//.test(src || '')) throw new Error('Choose a local audio/video asset.');

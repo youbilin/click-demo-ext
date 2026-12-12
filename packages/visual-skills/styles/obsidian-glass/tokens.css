@@ -1,0 +1,25 @@
+:root[data-theme='obsidian-glass'] {
+  --cv-bg: #090D16;
+  --cv-surface: #121A29;
+  --cv-ink: #F6F8FC;
+  --cv-muted: #94A3B8;
+  --cv-accent: #69D8EF;
+  --cv-line: #243248;
+  --cv-mark: #FDE047;
+  --cv-danger: #F87171;
+  --cv-radius: 20px;
+  --cv-font-display: 'Inter', 'Noto Sans SC', sans-serif;
+  --cv-font-body: 'Inter', 'Noto Sans SC', sans-serif;
+  --cv-font-mono: 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  --cv-card-shadow: 0 24px 64px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+:root[data-theme='obsidian-glass'][data-ground-variant='alt'] {
+  --cv-bg: #0D1326; --cv-surface: #16203B; --cv-accent: #818CF8; --cv-line: #2A3A64;
+}
+:root[data-theme='obsidian-glass'][data-ground-variant='contrast'] {
+  --cv-bg: #EEF3FA; --cv-surface: #FFFFFF; --cv-ink: #0B1220; --cv-muted: #475569; --cv-accent: #0284C7; --cv-line: #CBD5E1;
+  --cv-card-shadow: 0 20px 50px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+:root[data-theme='obsidian-glass'][data-ground-variant='accent'] {
+  --cv-bg: #0B2438; --cv-surface: #11334E; --cv-accent: #38BDF8; --cv-line: #1E4E75;
+}

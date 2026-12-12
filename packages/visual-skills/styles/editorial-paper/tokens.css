@@ -1,0 +1,24 @@
+:root[data-theme='editorial-paper'] {
+  --cv-bg: #F4F0E6;
+  --cv-surface: #FBF9F2;
+  --cv-ink: #1C211D;
+  --cv-muted: #5C635A;
+  --cv-accent: #1E5649;
+  --cv-line: #CFCAB8;
+  --cv-mark: #EFE375;
+  --cv-danger: #C53A2B;
+  --cv-radius: 4px;
+  --cv-font-display: 'Instrument Serif', 'Noto Serif SC', Georgia, serif;
+  --cv-font-body: 'Inter', 'Noto Sans SC', sans-serif;
+  --cv-font-mono: 'IBM Plex Mono', 'JetBrains Mono', monospace;
+  --cv-card-shadow: 0 12px 32px rgba(28, 33, 29, 0.07);
+}
+:root[data-theme='editorial-paper'][data-ground-variant='alt'] {
+  --cv-bg: #E9E4D6; --cv-surface: #F7F4EA; --cv-accent: #B44728; --cv-line: #C4BEAA;
+}
+:root[data-theme='editorial-paper'][data-ground-variant='contrast'] {
+  --cv-bg: #1B2A25; --cv-surface: #233630; --cv-ink: #F4F0E6; --cv-muted: #A9BDB4; --cv-accent: #E8C568; --cv-line: #365047;
+}
+:root[data-theme='editorial-paper'][data-ground-variant='accent'] {
+  --cv-bg: #1E5649; --cv-surface: #164238; --cv-ink: #F8F6EE; --cv-muted: #B6D6CC; --cv-accent: #F3D97E; --cv-line: #2F6E5F;
+}

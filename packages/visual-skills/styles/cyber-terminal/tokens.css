@@ -1,0 +1,24 @@
+:root[data-theme='cyber-terminal'] {
+  --cv-bg: #030906;
+  --cv-surface: #091710;
+  --cv-ink: #E5FCEB;
+  --cv-muted: #7CA48C;
+  --cv-accent: #4ADE80;
+  --cv-line: #1D442F;
+  --cv-mark: #F59E0B;
+  --cv-danger: #F87171;
+  --cv-radius: 6px;
+  --cv-font-display: 'JetBrains Mono', 'IBM Plex Mono', 'Noto Sans SC', monospace;
+  --cv-font-body: 'JetBrains Mono', 'Inter', 'Noto Sans SC', monospace;
+  --cv-font-mono: 'JetBrains Mono', 'IBM Plex Mono', monospace;
+  --cv-card-shadow: 0 0 0 1px rgba(74, 222, 128, 0.16), 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+:root[data-theme='cyber-terminal'][data-ground-variant='alt'] {
+  --cv-bg: #06110D; --cv-surface: #0E231B; --cv-accent: #22D3EE; --cv-line: #1F5040;
+}
+:root[data-theme='cyber-terminal'][data-ground-variant='contrast'] {
+  --cv-bg: #15120A; --cv-surface: #241E0F; --cv-ink: #FEF3C7; --cv-muted: #C8A96B; --cv-accent: #F59E0B; --cv-line: #4B3B18;
+}
+:root[data-theme='cyber-terminal'][data-ground-variant='accent'] {
+  --cv-bg: #092114; --cv-surface: #0E321F; --cv-accent: #86EFAC; --cv-line: #22543D;
+}

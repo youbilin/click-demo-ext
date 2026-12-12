@@ -1,0 +1,71 @@
+{
+  "id": "apple-ceramic",
+  "name": "白瓷发布 · Apple Ceramic",
+  "tagline": "Apple Keynote 温润极简发布质感，柔光棚漫反射、大留白与丝滑阻尼运镜",
+  "contractVersion": 2,
+  "bestFor": ["消费级产品首秀", "SaaS 品牌发布", "设计工具演示", "高端商务路演"],
+  "grounds": {
+    "primary":  { "bg": "#F5F5F7", "surface": "#FFFFFF", "ink": "#16171B", "muted": "#6E6E73", "accent": "#0066CC", "line": "#DCDCE2", "danger": "#D93025", "mark": "#BFDBFE" },
+    "alt":      { "bg": "#FFFFFF", "surface": "#F7F8FA", "ink": "#111216", "muted": "#636670", "accent": "#0A84FF", "line": "#E5E7EB", "danger": "#E11D48", "mark": "#DBEAFE" },
+    "contrast": { "bg": "#111216", "surface": "#1C1D24", "ink": "#F5F5F7", "muted": "#A1A1AA", "accent": "#38BDF8", "line": "#2E303A", "danger": "#F87171", "mark": "#0EA5E9" },
+    "accent":   { "bg": "#EBF3FF", "surface": "#FFFFFF", "ink": "#0E1726", "muted": "#4B5B73", "accent": "#0055B3", "line": "#C7DCFA", "danger": "#DC2626", "mark": "#93C5FD" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'Inter', 'Noto Sans SC', sans-serif",
+    "slam": "'Inter', 'Noto Sans SC', sans-serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'JetBrains Mono', 'IBM Plex Mono', monospace",
+    "headlineWeight": 800,
+    "letterSpacing": "-0.04em"
+  },
+  "surface": {
+    "radiusPx": 28,
+    "borderWidthPx": 1,
+    "glassBlurPx": 18,
+    "grainOpacity": 0.012,
+    "vignetteOpacity": 0.05
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": false,
+    "traceBar": "bottom-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "apple-smooth",
+    "entranceStyle": "mask-reveal",
+    "staggerMs": 80,
+    "beatLock": false,
+    "hardCutGlitchMs": 0
+  },
+  "transitions": {
+    "default": "crossfade",
+    "family": ["crossfade", "zoom-through", "push", "iris", "cut"],
+    "defaultDurationMs": 440
+  },
+  "music": {
+    "scorePreset": "apple-ceramic",
+    "key": "C",
+    "bpm": 96,
+    "mood": "calm"
+  },
+  "caption": {
+    "template": "apple-glass",
+    "accentColor": "#0066CC",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": true,
+    "backdropStops": ["#FFFFFF", "#F2F4F8", "#E6EAF2"],
+    "backdropGrid": "none",
+    "windowChrome": "macos",
+    "windowFrameColor": "#F8FAFC",
+    "windowBorderColor": "#DCDCE2",
+    "highlightColor": "#0066CC",
+    "highlightStyle": "halo",
+    "calloutTheme": "light-frosted",
+    "cursorPreset": "macos-dark"
+  }
+}

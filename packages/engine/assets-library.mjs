@@ -6,6 +6,7 @@ import { projectKey, SCENE_THEMES } from '../core/model.js';
 import { DEFAULT_CONFIG_DIR } from './config/index.mjs';
 import { atomicWrite } from './workspace.mjs';
 import { pcmToWav, probeMedia } from './render/media.mjs';
+import { analyzeBgmBeatGrid } from './render/beat-grid.mjs';
 
 export const BUILTIN_SKILLS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../visual-skills');
 const ALLOWED_BGM_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac']);
@@ -37,6 +38,9 @@ export function assetsPaths(configDir = DEFAULT_CONFIG_DIR) {
   return {
     base,
     skillsDir: join(base, 'skills'),
+    stylesDir: join(base, 'styles'),
+    artDir: join(base, 'art'),
+    models3dDir: join(base, 'models-3d'),
     bgmDir: join(base, 'bgm'),
     builtinBgmCacheDir: join(base, 'bgm', '.builtin-cache'),
   };
@@ -299,12 +303,15 @@ export async function listBgmTracks({ configDir = DEFAULT_CONFIG_DIR, ffprobe } 
         if (!meta || meta.stamp !== stamp) {
           const probed = await probeMedia(fullPath, { ffprobe });
           if (!probed.streams.some((s) => s.codec_type === 'audio')) continue;
+          let beat = null;
+          try { beat = await analyzeBgmBeatGrid(fullPath); } catch {}
           meta = {
             stamp,
             durationMs: probed.durationMs,
             name: meta?.name || basename(fileName, ext),
             mood: meta?.mood || 'custom',
-            bpm: meta?.bpm || null,
+            bpm: meta?.bpm || beat?.bpm || null,
+            beatOffsetMs: beat?.offsetMs ?? meta?.beatOffsetMs ?? 0,
           };
           cache[fileName] = meta;
           cacheDirty = true;
@@ -318,6 +325,7 @@ export async function listBgmTracks({ configDir = DEFAULT_CONFIG_DIR, ffprobe } 
           durationMs: meta.durationMs,
           mood: meta.mood || 'custom',
           bpm: meta.bpm || null,
+          beatOffsetMs: meta.beatOffsetMs || 0,
         });
       } catch {
         /* Skip unreadable or non-audio files cleanly. */
@@ -362,12 +370,16 @@ export async function importUserBgm({ configDir = DEFAULT_CONFIG_DIR, name, byte
     if (!probed.streams.some((s) => s.codec_type === 'audio')) throw new Error('File does not contain a valid audio stream.');
     const stat = statSync(dest);
     const cache = readBgmCache(bgmDir);
+    let beat = null;
+    try { beat = await analyzeBgmBeatGrid(dest); } catch {}
+    const resolvedBpm = Number.isFinite(Number(bpm)) ? Math.round(Number(bpm)) : (beat?.bpm || null);
     cache[safeBase] = {
       stamp: `${Math.round(stat.mtimeMs)}:${stat.size}`,
       durationMs: probed.durationMs,
       name: basename(safeBase, ext),
       mood: String(mood || 'custom').slice(0, 32),
-      bpm: Number.isFinite(Number(bpm)) ? Math.round(Number(bpm)) : null,
+      bpm: resolvedBpm,
+      beatOffsetMs: beat?.offsetMs ?? 0,
     };
     atomicWrite(join(bgmDir, 'manifest.json'), JSON.stringify(cache, null, 2));
     return {
@@ -379,6 +391,7 @@ export async function importUserBgm({ configDir = DEFAULT_CONFIG_DIR, name, byte
       durationMs: probed.durationMs,
       mood: cache[safeBase].mood,
       bpm: cache[safeBase].bpm,
+      beatOffsetMs: cache[safeBase].beatOffsetMs,
     };
   } catch (error) {
     try { if (existsSync(dest)) unlinkSync(dest); } catch {}
@@ -386,12 +399,182 @@ export async function importUserBgm({ configDir = DEFAULT_CONFIG_DIR, name, byte
   }
 }
 
+const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+export function validateStyleTokensCss(css) {
+  if (typeof css !== 'string' || Buffer.byteLength(css) > 256 * 1024) throw new Error('Style tokens.css must be under 256KB.');
+  if (/@import\s*(?:url\()?\s*["']?(?:https?:)?\/\//i.test(css) || /url\(\s*["']?(?:https?:)?\/\//i.test(css)) {
+    throw new Error('Style tokens.css must not load external remote URLs.');
+  }
+  return true;
+}
+
+export function validateStyleBackdropJs(code) {
+  if (typeof code !== 'string' || Buffer.byteLength(code) > 512 * 1024) throw new Error('Style backdrop.js must be under 512KB.');
+  if (!/export\s+(?:async\s+)?function\s+drawBackdrop\b|export\s+const\s+drawBackdrop\b/.test(code)) {
+    throw new Error('Style backdrop.js must export drawBackdrop.');
+  }
+  if (/\b(?:setInterval|setTimeout|fetch|XMLHttpRequest|WebSocket)\s*\(/.test(code)) {
+    throw new Error('Style backdrop.js must be deterministic and offline (no timers or network calls).');
+  }
+  if (/while\s*\(\s*true\s*\)|for\s*\(\s*;\s*;/.test(code)) {
+    throw new Error('Unbounded loops are unsupported in style backdrop.js.');
+  }
+  return true;
+}
+
+function normalizeStyleManifest(raw, { source, fallbackId }) {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid style.json.');
+  const baseId = projectKey(raw.id) || projectKey(fallbackId);
+  if (!baseId) throw new Error('Invalid style ID.');
+  const primary = raw.grounds?.primary;
+  if (!primary || !HEX_RE.test(primary.bg || '') || !HEX_RE.test(primary.ink || '') || !HEX_RE.test(primary.accent || '')) {
+    throw new Error(`Style "${baseId}" requires valid hex grounds.primary.{bg,ink,accent}.`);
+  }
+  const grounds = {};
+  for (const key of ['primary', 'alt', 'contrast', 'accent']) {
+    const g = raw.grounds?.[key] || primary;
+    grounds[key] = {
+      bg: HEX_RE.test(g.bg || '') ? g.bg : primary.bg,
+      surface: HEX_RE.test(g.surface || '') ? g.surface : primary.surface || primary.bg,
+      ink: HEX_RE.test(g.ink || '') ? g.ink : primary.ink,
+      muted: HEX_RE.test(g.muted || '') ? g.muted : primary.muted || primary.ink,
+      accent: HEX_RE.test(g.accent || '') ? g.accent : primary.accent,
+      line: HEX_RE.test(g.line || '') ? g.line : primary.line || primary.muted || primary.ink,
+      danger: HEX_RE.test(g.danger || '') ? g.danger : '#EF4444',
+      mark: HEX_RE.test(g.mark || '') ? g.mark : primary.accent,
+    };
+  }
+  return {
+    ...raw,
+    id: baseId,
+    name: String(raw.name || baseId).slice(0, 120),
+    tagline: String(raw.tagline || '').slice(0, 280),
+    contractVersion: Number(raw.contractVersion) || 2,
+    bestFor: Array.isArray(raw.bestFor) ? raw.bestFor.slice(0, 8).map((s) => String(s).slice(0, 60)) : [],
+    grounds,
+    groundRotation: Array.isArray(raw.groundRotation) && raw.groundRotation.length
+      ? raw.groundRotation.filter((k) => ['primary', 'alt', 'contrast', 'accent'].includes(k))
+      : ['primary', 'alt', 'primary', 'contrast'],
+    source,
+  };
+}
+
+function dirSizeBytes(dir) {
+  let total = 0;
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    const st = statSync(full);
+    if (st.isDirectory()) total += dirSizeBytes(full);
+    else total += st.size;
+    if (total > MAX_SKILL_BYTES) return total;
+  }
+  return total;
+}
+
+/** Lists 9 built-in Style Skills merged with validated ~/.clickvideo/styles/ user styles. */
+export function listAllStyleSkills({ configDir = DEFAULT_CONFIG_DIR } = {}) {
+  const builtinRoot = join(BUILTIN_SKILLS_ROOT, 'styles');
+  const builtins = [];
+  const builtinIds = new Set();
+
+  if (existsSync(builtinRoot)) {
+    for (const folder of readdirSync(builtinRoot).sort()) {
+      const styleJson = join(builtinRoot, folder, 'style.json');
+      if (!existsSync(styleJson)) continue;
+      const raw = JSON.parse(readFileSync(styleJson, 'utf8'));
+      const normalized = normalizeStyleManifest(raw, { source: 'builtin', fallbackId: folder });
+      builtinIds.add(normalized.id);
+      builtins.push(normalized);
+    }
+  }
+
+  const { stylesDir } = assetsPaths(configDir);
+  const users = [];
+  if (existsSync(stylesDir)) {
+    for (const folder of readdirSync(stylesDir).sort()) {
+      if (folder.startsWith('.')) continue;
+      const dir = join(stylesDir, folder);
+      try {
+        if (!statSync(dir).isDirectory() || !insideRoot(stylesDir, dir)) continue;
+        if (dirSizeBytes(dir) > MAX_SKILL_BYTES) continue;
+        const styleJson = join(dir, 'style.json');
+        if (!existsSync(styleJson)) continue;
+        const raw = JSON.parse(readFileSync(styleJson, 'utf8'));
+        const normalized = normalizeStyleManifest(raw, { source: 'user', fallbackId: folder });
+        const tokensFile = join(dir, 'tokens.css');
+        if (existsSync(tokensFile)) validateStyleTokensCss(readFileSync(tokensFile, 'utf8'));
+        const backdropFile = join(dir, 'backdrop.js');
+        if (existsSync(backdropFile)) validateStyleBackdropJs(readFileSync(backdropFile, 'utf8'));
+        if (builtinIds.has(normalized.id)) normalized.id = `user:${normalized.id}`;
+        normalized.folder = folder;
+        users.push(normalized);
+      } catch {
+        /* Skip malformed or unsafe user styles without breaking the catalog. */
+      }
+    }
+  }
+
+  return [...builtins, ...users];
+}
+
+export function resolveStyleSkill(styleId, { configDir = DEFAULT_CONFIG_DIR } = {}) {
+  const builtinRoot = join(BUILTIN_SKILLS_ROOT, 'styles');
+  const id = typeof styleId === 'string' && styleId ? styleId : 'obsidian-glass';
+  if (!id.startsWith('user:')) {
+    const dir = join(builtinRoot, id);
+    if (existsSync(join(dir, 'style.json')) && insideRoot(builtinRoot, dir)) {
+      const manifest = normalizeStyleManifest(JSON.parse(readFileSync(join(dir, 'style.json'), 'utf8')), { source: 'builtin', fallbackId: id });
+      return {
+        manifest,
+        dir,
+        source: 'builtin',
+        tokensFile: existsSync(join(dir, 'tokens.css')) ? join(dir, 'tokens.css') : null,
+        backdropFile: existsSync(join(dir, 'backdrop.js')) ? join(dir, 'backdrop.js') : null,
+        guideFile: existsSync(join(dir, 'STYLE.md')) ? join(dir, 'STYLE.md') : null,
+      };
+    }
+  }
+  const { stylesDir } = assetsPaths(configDir);
+  const all = listAllStyleSkills({ configDir });
+  const found = all.find((item) => item.id === id);
+  if (!found) throw new Error(`Unknown style skill: ${id}`);
+  const dir = found.source === 'builtin' ? join(builtinRoot, found.id) : join(stylesDir, found.folder || found.id.replace(/^user:/, ''));
+  if (!insideRoot(found.source === 'builtin' ? builtinRoot : stylesDir, dir)) throw new Error('Style path is outside permitted directory.');
+  return {
+    manifest: found,
+    dir,
+    source: found.source,
+    tokensFile: existsSync(join(dir, 'tokens.css')) ? join(dir, 'tokens.css') : null,
+    backdropFile: existsSync(join(dir, 'backdrop.js')) ? join(dir, 'backdrop.js') : null,
+    guideFile: existsSync(join(dir, 'STYLE.md')) ? join(dir, 'STYLE.md') : null,
+  };
+}
+
+export function importUserStyleSkill({ configDir = DEFAULT_CONFIG_DIR, id, style, tokensCss = '', backdropJs = '', styleMd = '' }) {
+  const safeId = projectKey(String(id || style?.id || '').replace(/^user:/, ''));
+  if (!safeId) throw new Error('Invalid user style ID.');
+  const normalized = normalizeStyleManifest({ ...style, id: safeId }, { source: 'user', fallbackId: safeId });
+  if (tokensCss) validateStyleTokensCss(tokensCss);
+  if (backdropJs) validateStyleBackdropJs(backdropJs);
+  const { stylesDir } = assetsPaths(configDir);
+  const targetDir = join(stylesDir, safeId);
+  mkdirSync(targetDir, { recursive: true });
+  const { source, folder, ...serializable } = normalized;
+  atomicWrite(join(targetDir, 'style.json'), JSON.stringify(serializable, null, 2));
+  if (tokensCss) atomicWrite(join(targetDir, 'tokens.css'), tokensCss);
+  if (backdropJs) atomicWrite(join(targetDir, 'backdrop.js'), backdropJs);
+  if (styleMd) atomicWrite(join(targetDir, 'STYLE.md'), String(styleMd).slice(0, 64000));
+  return listAllStyleSkills({ configDir }).find((s) => s.folder === safeId) || normalized;
+}
+
 /**
- * Watches ~/.clickvideo/skills and ~/.clickvideo/bgm with debounce for hot discovery.
+ * Watches ~/.clickvideo/skills, ~/.clickvideo/styles and ~/.clickvideo/bgm with debounce for hot discovery.
  */
 export function watchAssetsLibrary(configDir = DEFAULT_CONFIG_DIR, onChange = () => {}) {
-  const { skillsDir, bgmDir } = assetsPaths(configDir);
+  const { skillsDir, stylesDir, bgmDir } = assetsPaths(configDir);
   mkdirSync(skillsDir, { recursive: true });
+  mkdirSync(stylesDir, { recursive: true });
   mkdirSync(bgmDir, { recursive: true });
   const watchers = [];
   let timer = null;
@@ -405,7 +588,7 @@ export function watchAssetsLibrary(configDir = DEFAULT_CONFIG_DIR, onChange = ()
       onChange({ kind: k });
     }, 120);
   };
-  for (const [dir, kind] of [[skillsDir, 'skills'], [bgmDir, 'bgm']]) {
+  for (const [dir, kind] of [[skillsDir, 'skills'], [stylesDir, 'styles'], [bgmDir, 'bgm']]) {
     try {
       const w = watch(dir, { persistent: false }, (_event, fileName) => {
         if (fileName && String(fileName).startsWith('.')) return;

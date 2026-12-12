@@ -42,6 +42,7 @@
     "desktop:bundle": "node scripts/desktop.mjs bundle",
     "release:signing": "node scripts/setup-signing.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
+    "install:skills": "node scripts/install-skills.mjs",
     "package": "node scripts/package.mjs"
   },
   "dependencies": {},

@@ -54,6 +54,12 @@ export const BACKDROP_PRESETS = {
     stops: ['#ffffff', '#eef2f6', '#dce2ec'],
     light: true,
   },
+  'style-auto': {
+    id: 'style-auto',
+    css: 'linear-gradient(135deg, #090d16 0%, #141d2b 55%, #090d16 100%)',
+    stops: ['#090d16', '#141d2b', '#090d16'],
+    light: false,
+  },
   none: {
     id: 'none',
     css: 'transparent',
@@ -342,6 +348,41 @@ export function resolveHighlightStyle(director) {
   };
 }
 
+export const CAPTION_FONT_PRESETS = Object.freeze({
+  'modern-sans': "'Inter', 'Noto Sans SC', sans-serif",
+  'editorial-song': "'Noto Serif SC', 'STSong', 'SimSun', Georgia, serif",
+  'editorial-kai': "'KaiTi', 'STKaiti', 'Kaiti SC', 'Noto Serif SC', serif",
+});
+
+export function normalizeStyleSkin(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const stops = (Array.isArray(raw.backdropStops) ? raw.backdropStops : [])
+    .map((c) => cleanColor(c, ''))
+    .filter(Boolean)
+    .slice(0, 4);
+  if (!stops.length) return null;
+  const backdropGrid = ['none', 'micro-cross', 'dots', 'grid', 'paper', 'scanlines'].includes(raw.backdropGrid)
+    ? raw.backdropGrid
+    : 'none';
+  const windowChrome = ['macos', 'flat-minimal', 'editorial', 'terminal'].includes(raw.windowChrome)
+    ? raw.windowChrome
+    : 'macos';
+  return {
+    styleId: cleanText(raw.styleId || '', 64),
+    light: Boolean(raw.light),
+    backdropStops: stops.length >= 2 ? stops : [stops[0], stops[0]],
+    backdropGrid,
+    windowChrome,
+    windowFrameColor: cleanColor(raw.windowFrameColor, raw.light ? '#f1f5f9' : '#0f172a'),
+    windowBorderColor: cleanColor(raw.windowBorderColor, raw.light ? '#d6d9e0' : '#263246'),
+    highlightColor: cleanColor(raw.highlightColor, '#38bdf8'),
+    highlightStyle: HIGHLIGHT_STYLES.includes(raw.highlightStyle) ? raw.highlightStyle : 'halo',
+    calloutTheme: CALLOUT_THEMES.includes(raw.calloutTheme) ? raw.calloutTheme : (raw.light ? 'light-frosted' : 'dark-glass'),
+    cursorPreset: CURSOR_PRESETS[raw.cursorPreset] ? raw.cursorPreset : (raw.light ? 'macos-dark' : 'macos-light'),
+    captionAccent: cleanColor(raw.captionAccent, cleanColor(raw.highlightColor, '#38bdf8')),
+  };
+}
+
 export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const b = src.backdrop && typeof src.backdrop === 'object' ? src.backdrop : {};
@@ -391,12 +432,16 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
     version: DIRECTOR_SCHEMA_VERSION,
     cameraPolicy: normalizeCameraPolicy(src.cameraPolicy),
     captionStyle: {
-      template: ['kinetic-pop', 'apple-glass', 'dual-lang', 'minimal-outline', 'sidebar-script'].includes(src.captionStyle?.template) ? src.captionStyle.template : 'kinetic-pop',
+      template: ['kinetic-pop', 'apple-glass', 'dual-lang', 'minimal-outline', 'sidebar-script', 'editorial-serif', 'editorial-kai'].includes(src.captionStyle?.template) ? src.captionStyle.template : 'apple-glass',
       autoAvoidTarget: src.captionStyle?.autoAvoidTarget !== false,
       fontSize: Math.round(clamp(src.captionStyle?.fontSize ?? 42, 16, 120)),
       accentColor: cleanColor(src.captionStyle?.accentColor, '#38bdf8'),
       position: CAPTION_POSITIONS.includes(src.captionStyle?.position) ? src.captionStyle.position : 'bottom-center',
-      fontFamily: /^[\w\s,"'\-\u4e00-\u9fff]{1,160}$/.test(src.captionStyle?.fontFamily || '') ? src.captionStyle.fontFamily : 'ClickVideo Sans, sans-serif',
+      fontFamily: /^[\w\s,"'\-\u4e00-\u9fff]{1,200}$/.test(src.captionStyle?.fontFamily || '') ? src.captionStyle.fontFamily : (
+        src.captionStyle?.template === 'editorial-kai' ? CAPTION_FONT_PRESETS['editorial-kai']
+          : src.captionStyle?.template === 'editorial-serif' ? CAPTION_FONT_PRESETS['editorial-song']
+          : CAPTION_FONT_PRESETS['modern-sans']
+      ),
     },
     sfx: {
       enabled: src.sfx?.enabled !== false,
@@ -485,13 +530,28 @@ export function normalizeDirector(raw = null, { stageStyle = 'framed' } = {}) {
     zoomSegments,
     speedSegments,
     timelineCuts: normalizeTimeCuts(src.timelineCuts),
+    ...(normalizeStyleSkin(src.styleSkin) ? { styleSkin: normalizeStyleSkin(src.styleSkin) } : {}),
   };
 }
 
 export function resolveBackdrop(director, stageStyle = 'framed') {
   const dir = normalizeDirector(director, { stageStyle });
   const presetKey = stageStyle === 'bleed' ? 'none' : dir.backdrop.preset;
-  const preset = BACKDROP_PRESETS[presetKey] || BACKDROP_PRESETS.midnight;
+  let preset = BACKDROP_PRESETS[presetKey] || BACKDROP_PRESETS.midnight;
+  if (presetKey === 'style-auto' && dir.styleSkin) {
+    const skin = dir.styleSkin;
+    const stops = skin.backdropStops;
+    preset = {
+      id: 'style-auto',
+      stops,
+      light: skin.light,
+      grid: skin.backdropGrid,
+      windowChromeStyle: skin.windowChrome,
+      windowFrameColor: skin.windowFrameColor,
+      windowBorderColor: skin.windowBorderColor,
+      css: `linear-gradient(135deg, ${stops.map((c, idx) => `${c} ${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`).join(', ')})`,
+    };
+  }
   return {
     ...dir.backdrop,
     presetKey,

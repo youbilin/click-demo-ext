@@ -765,13 +765,49 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
+    // Optional Style Skill procedural backdrop pattern (pure Canvas2D / Skia Fast Track compatible)
+    if (bd.preset.grid && bd.preset.grid !== 'none') {
+      ctx.save();
+      const strokeCol = bd.preset.light ? 'rgba(15,23,42,0.07)' : 'rgba(226,232,240,0.07)';
+      ctx.strokeStyle = strokeCol;
+      ctx.fillStyle = strokeCol;
+      const step = Math.max(28, Math.round(width / 32));
+      if (bd.preset.grid === 'grid') {
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let gx = step; gx < width; gx += step) { ctx.moveTo(gx, 0); ctx.lineTo(gx, height); }
+        for (let gy = step; gy < height; gy += step) { ctx.moveTo(0, gy); ctx.lineTo(width, gy); }
+        ctx.stroke();
+      } else if (bd.preset.grid === 'dots') {
+        for (let gx = step / 2; gx < width; gx += step) {
+          for (let gy = step / 2; gy < height; gy += step) {
+            ctx.fillRect(gx, gy, 2, 2);
+          }
+        }
+      } else if (bd.preset.grid === 'micro-cross') {
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let gx = step / 2; gx < width; gx += step) {
+          for (let gy = step / 2; gy < height; gy += step) {
+            ctx.moveTo(gx - 3, gy); ctx.lineTo(gx + 3, gy);
+            ctx.moveTo(gx, gy - 3); ctx.lineTo(gx, gy + 3);
+          }
+        }
+        ctx.stroke();
+      } else if (bd.preset.grid === 'scanlines') {
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        for (let gy = 0; gy < height; gy += 4) ctx.fillRect(0, gy, width, 1);
+      }
+      ctx.restore();
+    }
+
     // Subtle elevation shadow beneath the framed window card.
     if (bd.shadow !== false) {
       ctx.save();
       ctx.shadowColor = bd.preset.light ? 'rgba(15,23,42,0.28)' : 'rgba(2,6,23,0.72)';
       ctx.shadowBlur = Math.max(18, Math.round(width * 0.036));
       ctx.shadowOffsetY = Math.max(7, Math.round(height * 0.016));
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = bd.preset.windowFrameColor || '#0f172a';
       drawRoundedRect(ctx, winX, winY, winW, winH, radius);
       ctx.fill();
       ctx.restore();
@@ -781,15 +817,18 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
     drawRoundedRect(ctx, winX, winY, winW, winH, radius);
     ctx.clip();
 
-    // Optional macOS window chrome titlebar.
+    // Optional window chrome titlebar (inherits Style Skill windowFrameColor / windowBorderColor).
     if (hasChrome) {
-      ctx.fillStyle = bd.preset.light ? '#f1f5f9' : '#0f172a';
+      ctx.fillStyle = bd.preset.windowFrameColor || (bd.preset.light ? '#f1f5f9' : '#0f172a');
       ctx.fillRect(winX, winY, winW, chromeH);
       const dotR = Math.max(3, Math.round(chromeH * 0.19));
       const dotY = winY + chromeH / 2;
       const dotStart = winX + Math.round(chromeH * 0.55);
       const dotGap = Math.round(dotR * 3.1);
-      ['#ff5f57', '#febc2e', '#28c840'].forEach((col, idx) => {
+      const dots = bd.preset.windowChromeStyle === 'flat-minimal' || bd.preset.windowChromeStyle === 'editorial'
+        ? [bd.preset.windowBorderColor || '#64748b', bd.preset.windowBorderColor || '#64748b', bd.preset.windowBorderColor || '#64748b']
+        : ['#ff5f57', '#febc2e', '#28c840'];
+      dots.forEach((col, idx) => {
         ctx.beginPath();
         ctx.arc(dotStart + idx * dotGap, dotY, dotR, 0, Math.PI * 2);
         ctx.fillStyle = col;
@@ -803,7 +842,7 @@ export function drawTimelineFrame(ctx, timeline, frames, timeMs, width, height, 
         ctx.textBaseline = 'middle';
         ctx.fillText(winTitle, winX + winW / 2, dotY);
       }
-      ctx.fillStyle = bd.preset.light ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.16)';
+      ctx.fillStyle = bd.preset.windowBorderColor || (bd.preset.light ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.16)');
       ctx.fillRect(winX, winY + chromeH - 1, winW, 1);
     }
 

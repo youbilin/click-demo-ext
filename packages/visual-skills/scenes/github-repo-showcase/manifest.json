@@ -66,6 +66,16 @@
           "additionalProperties": false
         },
         "maxItems": 8
+      },
+      "variant": {
+        "type": "string",
+        "enum": [
+          "classic-split",
+          "metrics-hero"
+        ]
+      },
+      "schematic": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -74,11 +84,20 @@
     "additionalProperties": false
   },
   "entry": "index.html",
-  "contractVersion": 1,
+  "contractVersion": 2,
   "themes": [
     "obsidian-glass",
     "apple-ceramic",
     "editorial-paper",
-    "cyber-terminal"
+    "cyber-terminal",
+    "blueprint-chalk",
+    "kinetic-punch",
+    "warm-studio",
+    "broadcast-data",
+    "painted-ink"
+  ],
+  "cuesHint": [
+    "growth",
+    "highlights"
   ]
 }

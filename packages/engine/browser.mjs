@@ -56,14 +56,20 @@ const GPU_RENDER_ARGS = [
   '--ignore-gpu-blocklist',
 ];
 
+export function isGpuRenderEnabled(options = {}) {
+  if (options.gpu === false || process.env.CLICKVIDEO_RENDER_GPU === '0') return false;
+  if (options.gpu === true || process.env.CLICKVIDEO_RENDER_GPU === '1') return true;
+  // Default to hardware GPU WebGL2 on Windows/macOS desktop workstations (auto-falls back to SwiftShader if unavailable)
+  return process.platform === 'win32' || process.platform === 'darwin';
+}
+
 export async function launchBrowser(options = {}) {
   const executablePath = chromiumPath(options.executablePath);
   const headless = options.headless !== false;
   if (!options.render) {
     return chromium.launch({ executablePath, headless, args: [] });
   }
-  const wantGpu = options.gpu === true || (options.gpu !== false && process.env.CLICKVIDEO_RENDER_GPU === '1');
-  if (wantGpu) {
+  if (isGpuRenderEnabled(options)) {
     try {
       return await chromium.launch({ executablePath, headless, args: GPU_RENDER_ARGS });
     } catch {

@@ -1,0 +1,71 @@
+{
+  "id": "obsidian-glass",
+  "name": "暗曜玻璃 · Obsidian Glass",
+  "tagline": "Linear / Vercel 精密暗黑科技美学，顶部射灯、1px 玻璃内高光与冷静蓝青脉冲",
+  "contractVersion": 2,
+  "bestFor": ["产品发布会", "AI 工程与系统架构", "开发者工具", "SaaS 技术演示"],
+  "grounds": {
+    "primary":  { "bg": "#090D16", "surface": "#121A29", "ink": "#F6F8FC", "muted": "#94A3B8", "accent": "#69D8EF", "line": "#243248", "danger": "#F87171", "mark": "#FDE047" },
+    "alt":      { "bg": "#0D1326", "surface": "#16203B", "ink": "#F8FAFC", "muted": "#94A3C8", "accent": "#818CF8", "line": "#2A3A64", "danger": "#FB7185", "mark": "#38BDF8" },
+    "contrast": { "bg": "#EEF3FA", "surface": "#FFFFFF", "ink": "#0B1220", "muted": "#475569", "accent": "#0284C7", "line": "#CBD5E1", "danger": "#DC2626", "mark": "#0EA5E9" },
+    "accent":   { "bg": "#0B2438", "surface": "#11334E", "ink": "#F0F9FF", "muted": "#93C5FD", "accent": "#38BDF8", "line": "#1E4E75", "danger": "#FB7185", "mark": "#FDE047" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'Inter', 'Noto Sans SC', sans-serif",
+    "slam": "'Inter', 'Noto Sans SC', sans-serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'JetBrains Mono', 'IBM Plex Mono', monospace",
+    "headlineWeight": 800,
+    "letterSpacing": "-0.035em"
+  },
+  "surface": {
+    "radiusPx": 20,
+    "borderWidthPx": 1,
+    "glassBlurPx": 16,
+    "grainOpacity": 0.028,
+    "vignetteOpacity": 0.22
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": false,
+    "traceBar": "bottom-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "apple-smooth",
+    "entranceStyle": "mask-reveal",
+    "staggerMs": 70,
+    "beatLock": false,
+    "hardCutGlitchMs": 0
+  },
+  "transitions": {
+    "default": "zoom-through",
+    "family": ["cut", "zoom-through", "iris", "push", "crossfade"],
+    "defaultDurationMs": 460
+  },
+  "music": {
+    "scorePreset": "obsidian-glass",
+    "key": "Dm",
+    "bpm": 104,
+    "mood": "cinematic"
+  },
+  "caption": {
+    "template": "apple-glass",
+    "accentColor": "#69D8EF",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": false,
+    "backdropStops": ["#090D16", "#111B30", "#070B12"],
+    "backdropGrid": "dots",
+    "windowChrome": "macos",
+    "windowFrameColor": "#111827",
+    "windowBorderColor": "#243248",
+    "highlightColor": "#69D8EF",
+    "highlightStyle": "halo",
+    "calloutTheme": "dark-glass",
+    "cursorPreset": "macos-light"
+  }
+}

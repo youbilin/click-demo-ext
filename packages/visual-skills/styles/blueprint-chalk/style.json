@@ -1,0 +1,71 @@
+{
+  "id": "blueprint-chalk",
+  "name": "工程蓝图 · Blueprint Chalk",
+  "tagline": "3Blue1Brown / 精密工程蓝图科普，普鲁士蓝网格、十字准星与路径逐步推演",
+  "contractVersion": 2,
+  "bestFor": ["算法与数学原理", "系统架构拆解", "硬核科普教程", "协议与状态机讲解"],
+  "grounds": {
+    "primary":  { "bg": "#0B2038", "surface": "#122C4A", "ink": "#F0F6FC", "muted": "#93B4D4", "accent": "#60D4FA", "line": "#22476E", "danger": "#FB7185", "mark": "#FCD34D" },
+    "alt":      { "bg": "#151921", "surface": "#1F2633", "ink": "#F1F5F9", "muted": "#94A3B8", "accent": "#FCD34D", "line": "#323D50", "danger": "#F87171", "mark": "#60D4FA" },
+    "contrast": { "bg": "#F5EFE0", "surface": "#FBF8F0", "ink": "#182433", "muted": "#536478", "accent": "#1D4ED8", "line": "#C8BEA8", "danger": "#DC2626", "mark": "#F59E0B" },
+    "accent":   { "bg": "#0E2E4A", "surface": "#163F63", "ink": "#F0F9FF", "muted": "#9CC8EB", "accent": "#FCD34D", "line": "#285D8A", "danger": "#FDA4AF", "mark": "#60D4FA" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'Inter', 'Noto Sans SC', sans-serif",
+    "slam": "'Inter', 'Noto Sans SC', sans-serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'JetBrains Mono', 'IBM Plex Mono', monospace",
+    "headlineWeight": 700,
+    "letterSpacing": "-0.02em"
+  },
+  "surface": {
+    "radiusPx": 8,
+    "borderWidthPx": 1.5,
+    "glassBlurPx": 4,
+    "grainOpacity": 0.035,
+    "vignetteOpacity": 0.16
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": true,
+    "traceBar": "bottom-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "editorial-calm",
+    "entranceStyle": "stroke-draw",
+    "staggerMs": 85,
+    "beatLock": false,
+    "hardCutGlitchMs": 0
+  },
+  "transitions": {
+    "default": "iris",
+    "family": ["iris", "ink-wipe", "push", "cut"],
+    "defaultDurationMs": 460
+  },
+  "music": {
+    "scorePreset": "blueprint-chalk",
+    "key": "F#m",
+    "bpm": 88,
+    "mood": "focus"
+  },
+  "caption": {
+    "template": "minimal-outline",
+    "accentColor": "#FCD34D",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": false,
+    "backdropStops": ["#0B2038", "#102B48", "#071628"],
+    "backdropGrid": "grid",
+    "windowChrome": "flat-minimal",
+    "windowFrameColor": "#122C4A",
+    "windowBorderColor": "#2A5480",
+    "highlightColor": "#FCD34D",
+    "highlightStyle": "brackets",
+    "calloutTheme": "dark-glass",
+    "cursorPreset": "macos-light"
+  }
+}

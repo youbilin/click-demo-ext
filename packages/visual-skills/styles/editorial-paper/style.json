@@ -1,0 +1,71 @@
+{
+  "id": "editorial-paper",
+  "name": "社论纸感 · Editorial Paper",
+  "tagline": "Vox / 杂志社论深度解读美学，棉纸肌理、衬线大标、报刊分栏线与荧光马克笔",
+  "contractVersion": 2,
+  "bestFor": ["行业观察与新闻评论", "深度技术复盘", "人物与产品故事", "研报解读"],
+  "grounds": {
+    "primary":  { "bg": "#F4F0E6", "surface": "#FBF9F2", "ink": "#1C211D", "muted": "#5C635A", "accent": "#1E5649", "line": "#CFCAB8", "danger": "#C53A2B", "mark": "#EFE375" },
+    "alt":      { "bg": "#E9E4D6", "surface": "#F7F4EA", "ink": "#1A1E1B", "muted": "#565B53", "accent": "#B44728", "line": "#C4BEAA", "danger": "#B91C1C", "mark": "#F3D37E" },
+    "contrast": { "bg": "#1B2A25", "surface": "#233630", "ink": "#F4F0E6", "muted": "#A9BDB4", "accent": "#E8C568", "line": "#365047", "danger": "#F87171", "mark": "#E8C568" },
+    "accent":   { "bg": "#1E5649", "surface": "#164238", "ink": "#F8F6EE", "muted": "#B6D6CC", "accent": "#F3D97E", "line": "#2F6E5F", "danger": "#FCA5A5", "mark": "#F3D97E" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'Instrument Serif', 'Noto Serif SC', Georgia, serif",
+    "slam": "'Instrument Serif', 'Noto Serif SC', Georgia, serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', Georgia, serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'IBM Plex Mono', 'JetBrains Mono', monospace",
+    "headlineWeight": 700,
+    "letterSpacing": "-0.015em"
+  },
+  "surface": {
+    "radiusPx": 4,
+    "borderWidthPx": 1,
+    "glassBlurPx": 0,
+    "grainOpacity": 0.04,
+    "vignetteOpacity": 0.08
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": false,
+    "traceBar": "top-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "editorial-calm",
+    "entranceStyle": "highlight-sweep",
+    "staggerMs": 95,
+    "beatLock": false,
+    "hardCutGlitchMs": 0
+  },
+  "transitions": {
+    "default": "ink-wipe",
+    "family": ["ink-wipe", "slide-wipe", "push", "cut"],
+    "defaultDurationMs": 480
+  },
+  "music": {
+    "scorePreset": "editorial-paper",
+    "key": "G",
+    "bpm": 90,
+    "mood": "editorial"
+  },
+  "caption": {
+    "template": "minimal-outline",
+    "accentColor": "#EFE375",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": true,
+    "backdropStops": ["#F4F0E6", "#EAE4D5", "#E2DAC7"],
+    "backdropGrid": "dots",
+    "windowChrome": "editorial",
+    "windowFrameColor": "#FBF9F2",
+    "windowBorderColor": "#CFCAB8",
+    "highlightColor": "#1E5649",
+    "highlightStyle": "outline",
+    "calloutTheme": "light-frosted",
+    "cursorPreset": "macos-dark"
+  }
+}

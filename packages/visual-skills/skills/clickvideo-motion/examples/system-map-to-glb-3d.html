@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- Worked Example B: Real `.glb` High-Poly 3D Hardware Model on Calibrated PBR + Bloom Stage -->
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body, #root { width: 100%; height: 100%; overflow: hidden; background: #0B0D10; }
+</style></head><body><div id="root"></div>
+<script type="module">
+  import { clamp01, lerp, smoothstep, createCinemaStage3D, createCameraDirector, loadModel3D } from 'cv/kit';
+  let stage, director, rackModel;
+
+  window.__CLICKVIDEO_SCENE__ = {
+    async init(props, context) {
+      stage = createCinemaStage3D(document.getElementById('root'), context, {
+        theme: 'studio-dark',
+        bloom: true,
+        bloomThreshold: 1.08,
+        bloomStrength: 0.30,
+        shadows: true,
+        fov: 34,
+      });
+      rackModel = await loadModel3D(props.modelSrc || 'models-3d/monolith-rack', {
+        context,
+        targetHeight: 4.0,
+        restOnFloor: true,
+      });
+      stage.scene.add(rackModel.group);
+
+      director = createCameraDirector(stage.camera, [
+        {
+          atMs: 0,
+          pos: (u) => [lerp(-3.5, 3.2, smoothstep(u)), lerp(3.6, 2.8, smoothstep(u)), lerp(9.2, 7.6, smoothstep(u))],
+          lookAt: [0, 2.0, 0],
+          fov: 34,
+          transitionMs: 0,
+        },
+      ]);
+      await document.fonts.ready;
+    },
+    seek(timeMs, state) {
+      const p = clamp01(state.progress ?? 0);
+      director.seek(timeMs);
+      stage.render();
+      stage.labels.render([
+        { worldPos: [0, 4.2, 0], title: '云端机柜', sub: 'GLB PBR Asset', offset: [120, -20], alpha: clamp01(p * 4), accent: '#07C160' },
+      ]);
+    },
+    destroy() { stage?.dispose(); },
+  };
+</script></body></html>

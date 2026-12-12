@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- Worked Example A: Continuous 2.5D Panoramic Illustrated Story (Zero PPT Headers, 4-Layer Parallax) -->
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body, #root { width: 100%; height: 100%; overflow: hidden; background: #F4EFE6; }
+</style></head><body><div id="root"></div>
+<script type="module">
+  import { clamp01, createChoreographer, easeOutBack, lerp, smoothstep, createStage25D } from 'cv/kit';
+  let stage, ch;
+
+  // Spline path across a continuous 3840px-wide illustrated world (camera follows smoothly — zero PPT cuts!)
+  const ROUTE = [
+    { x: 460,  y: 560 },
+    { x: 1180, y: 420 },
+    { x: 1920, y: 540 },
+    { x: 2680, y: 410 },
+    { x: 3360, y: 550 },
+  ];
+
+  window.__CLICKVIDEO_SCENE__ = {
+    async init(props, context) {
+      ch = createChoreographer(context);
+      stage = createStage25D(document.getElementById('root'), context, {
+        worldWidth: 3840,
+        worldHeight: 1080,
+        bgColor: '#F4EFE6',
+        dustColor: 'rgba(200, 75, 49, 0.25)',
+      });
+      if (props.backdropSrc) await stage.addLayer('bg', { src: props.backdropSrc, parallax: 0.28, opacity: 0.95 });
+      if (props.safeSrc) await stage.addSprite('safe', { src: props.safeSrc, x: 1180, y: 460, width: 280 });
+      if (props.hubSrc) await stage.addSprite('hub', { src: props.hubSrc, x: 1920, y: 520, width: 320 });
+      if (props.parcelSrc) await stage.addSprite('parcel', { src: props.parcelSrc, x: 460, y: 560, width: 150, z: 5 });
+      await document.fonts.ready;
+    },
+    seek(timeMs, state) {
+      const p = clamp01(state.progress ?? 0);
+      const travel = smoothstep(clamp01((p - 0.06) / 0.84));
+      const pt = stage.moveSpriteOnPath('parcel', ROUTE, travel, { alignRotation: true, squashStretch: true, trailColor: '#07C160' });
+
+      // Smooth panoramic follow camera across the 3840px world
+      const camX = Math.max(960, Math.min(2880, pt ? pt.x : lerp(960, 2880, travel)));
+      const camZoom = lerp(1.06, 1.14, Math.sin(p * Math.PI));
+      stage.setCamera({ x: camX, y: 540, zoom: camZoom });
+
+      // Tactile bounce when parcel passes through Safe Box
+      const lockHit = clamp01(1 - Math.abs(travel - 0.26) * 8);
+      stage.animateSprite('safe', { scale: 1 + easeOutBack(lockHit) * 0.10, glowColor: lockHit > 0.2 ? '#07C160' : '', glowRadius: 28 });
+
+      stage.drawVectorPath(ROUTE, { progress: travel, color: '#07C160', width: 5, glow: true });
+      if (travel > 0.18 && travel < 0.48) stage.addPinLabel({ x: 1180, y: 310, text: '密码箱', accent: '#07C160', alpha: 1 });
+      if (travel > 0.42 && travel < 0.78) stage.addPinLabel({ x: 1920, y: 340, text: '云端驿站', accent: '#1E5649', alpha: 1 });
+      stage.render(timeMs);
+    },
+    destroy() { stage?.dispose(); },
+  };
+</script></body></html>

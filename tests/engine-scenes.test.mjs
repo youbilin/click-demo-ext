@@ -36,7 +36,7 @@ const props = {
   'product-spotlight-card': { title: '局部聚焦演示', badge: 'Spotlight', windowTitle: 'ClickVideo Studio', callout: '一键导出 MP4', focusX: 0.55, focusY: 0.45, focusW: 0.32, focusH: 0.24 },
 };
 test('fifteen visual skills have bounded parameter schemas and reject unsupported props or executable links', (t) => {
-  const root = workspace(t); assert.equal(listVisualSkills().length, 15);
+  const root = workspace(t); assert.equal(listVisualSkills().length, 20);
   assert.throws(() => addPresetScene(root, { skillId: 'ranking-board', props: { items: [{ stars: 4 }] } }), /name/);
   assert.throws(() => addPresetScene(root, { skillId: 'hero-title', props: { title: 'Hello', unknown: true } }), /not supported/);
   assert.throws(() => addCodeScene(root, { source: '<script src="https://example.test/remote.js"></script><script>window.__CLICKVIDEO_SCENE__={}</script>' }), /local/);

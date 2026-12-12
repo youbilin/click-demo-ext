@@ -1,0 +1,71 @@
+{
+  "id": "broadcast-data",
+  "name": "数据播报 · Broadcast Data",
+  "tagline": "Bloomberg / 商业数据播报美学，深海军蓝刻度轴、等宽巨幅指标与精准数据落地",
+  "contractVersion": 2,
+  "bestFor": ["榜单与周报盘点", "性能评测基准", "商业洞察与财报解读", "趋势可视化"],
+  "grounds": {
+    "primary":  { "bg": "#081224", "surface": "#101E38", "ink": "#F8FAFC", "muted": "#93A7C6", "accent": "#F5B841", "line": "#223659", "danger": "#F43F5E", "mark": "#F5B841" },
+    "alt":      { "bg": "#0C1930", "surface": "#15284A", "ink": "#F8FAFC", "muted": "#9BB2D4", "accent": "#38BDF8", "line": "#28416B", "danger": "#FB7185", "mark": "#38BDF8" },
+    "contrast": { "bg": "#ECEFF4", "surface": "#FFFFFF", "ink": "#0A1526", "muted": "#4B5B73", "accent": "#0F4C81", "line": "#CBD5E1", "danger": "#DC2626", "mark": "#F59E0B" },
+    "accent":   { "bg": "#152542", "surface": "#1D3359", "ink": "#FFFBEB", "muted": "#CBD5E1", "accent": "#FBBF24", "line": "#324D7D", "danger": "#FB7185", "mark": "#FBBF24" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'Inter', 'Noto Sans SC', sans-serif",
+    "slam": "'Archivo Black', 'Noto Sans SC', sans-serif",
+    "serifVoice": "'Instrument Serif', 'Noto Serif SC', serif",
+    "body": "'Inter', 'Noto Sans SC', sans-serif",
+    "mono": "'JetBrains Mono', 'IBM Plex Mono', monospace",
+    "headlineWeight": 800,
+    "letterSpacing": "-0.025em"
+  },
+  "surface": {
+    "radiusPx": 10,
+    "borderWidthPx": 1,
+    "glassBlurPx": 8,
+    "grainOpacity": 0.02,
+    "vignetteOpacity": 0.20
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": true,
+    "traceBar": "top-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "snappy-pop",
+    "entranceStyle": "odometer-snap",
+    "staggerMs": 60,
+    "beatLock": true,
+    "hardCutGlitchMs": 0
+  },
+  "transitions": {
+    "default": "slats",
+    "family": ["slats", "slide-wipe", "grid", "push", "cut"],
+    "defaultDurationMs": 420
+  },
+  "music": {
+    "scorePreset": "broadcast-data",
+    "key": "Cm",
+    "bpm": 108,
+    "mood": "urgent"
+  },
+  "caption": {
+    "template": "kinetic-pop",
+    "accentColor": "#F5B841",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": false,
+    "backdropStops": ["#081224", "#112240", "#060D1A"],
+    "backdropGrid": "grid",
+    "windowChrome": "flat-minimal",
+    "windowFrameColor": "#101E38",
+    "windowBorderColor": "#223659",
+    "highlightColor": "#F5B841",
+    "highlightStyle": "outline",
+    "calloutTheme": "dark-glass",
+    "cursorPreset": "macos-light"
+  }
+}

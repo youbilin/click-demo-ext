@@ -1,0 +1,18 @@
+{
+  "models": [
+    {
+      "id": "monolith-rack",
+      "name": "Architectural Monolith Rack",
+      "file": "monolith-rack.glb",
+      "category": "datacenter",
+      "license": "MIT"
+    },
+    {
+      "id": "studio-plinth",
+      "name": "Studio Display Plinth",
+      "file": "studio-plinth.glb",
+      "category": "stage",
+      "license": "MIT"
+    }
+  ]
+}

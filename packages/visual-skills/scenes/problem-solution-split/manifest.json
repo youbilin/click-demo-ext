@@ -3,22 +3,82 @@
   "name": "痛点方案对比",
   "description": "左痛点划除、右方案勾选与结论弹跳对比分屏",
   "category": "comparison",
-  "tags": ["problem", "solution", "comparison", "pitch"],
+  "tags": [
+    "problem",
+    "solution",
+    "comparison",
+    "pitch"
+  ],
   "durationMs": 5200,
   "propsSchema": {
     "type": "object",
     "properties": {
-      "title": { "type": "string", "maxLength": 240 },
-      "problemTitle": { "type": "string", "maxLength": 120 },
-      "solutionTitle": { "type": "string", "maxLength": 120 },
-      "problems": { "type": "array", "maxItems": 5, "items": { "type": "string", "maxLength": 200 } },
-      "solutions": { "type": "array", "maxItems": 5, "items": { "type": "string", "maxLength": 200 } },
-      "takeaway": { "type": "string", "maxLength": 200 }
+      "title": {
+        "type": "string",
+        "maxLength": 240
+      },
+      "problemTitle": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "solutionTitle": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "problems": {
+        "type": "array",
+        "maxItems": 5,
+        "items": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "solutions": {
+        "type": "array",
+        "maxItems": 5,
+        "items": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "takeaway": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "variant": {
+        "type": "string",
+        "enum": [
+          "dual-column",
+          "before-after-flip"
+        ]
+      },
+      "schematic": {
+        "type": "boolean"
+      }
     },
-    "required": ["title", "problems", "solutions"],
+    "required": [
+      "title",
+      "problems",
+      "solutions"
+    ],
     "additionalProperties": false
   },
   "entry": "index.html",
-  "contractVersion": 1,
-  "themes": ["obsidian-glass", "apple-ceramic", "editorial-paper", "cyber-terminal"]
+  "contractVersion": 2,
+  "themes": [
+    "obsidian-glass",
+    "apple-ceramic",
+    "editorial-paper",
+    "cyber-terminal",
+    "blueprint-chalk",
+    "kinetic-punch",
+    "warm-studio",
+    "broadcast-data",
+    "painted-ink"
+  ],
+  "cuesHint": [
+    "strike",
+    "solve",
+    "takeaway"
+  ]
 }

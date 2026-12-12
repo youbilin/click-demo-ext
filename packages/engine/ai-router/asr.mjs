@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import WebSocket from 'ws';
-import { alignKnownScript, captionsForVoiceover, parseSubtitles, silenceCuts, speechRegions } from '../../core/captions.js';
+import { alignKnownScript, captionsForVoiceover, parseNarrationMarkup, parseSubtitles, resolveCuesFromWords, silenceCuts, speechRegions } from '../../core/captions.js';
 import { createProject } from '../../core/model.js';
 import { normalizeTimeCuts, cutContains } from '../../core/time-edits.js';
 import { redactMetadata } from '../../core/privacy-metadata.js';
@@ -278,11 +278,12 @@ export async function transcribeAudioTrack(projectPath, options = {}) {
     const text = options.script ?? project.script.blocks.find((block) => block.voiceoverId === voice.id || block.sceneId === voice.sceneId)?.text ?? '';
     const provider = options.subtitlePath || options.subtitles ? 'import' : options.provider || (text && options.preferScript !== false ? 'script-vad' : config.providers.asr.activeProvider === 'script-vad' ? 'sensevoice-onnx' : config.providers.asr.activeProvider);
     let result;
-    const cleanText = stripSpeechControlTags(text.replace(/\[pause[^\]]*\]/gi, ''));
+    const parsedScript = parseNarrationMarkup(stripSpeechControlTags(text));
+    const cleanText = parsedScript.plainText;
     if (provider === 'import') {
       const cues = parseSubtitles(options.subtitles || readFileSync(options.subtitlePath, 'utf8'));
       result = { words: cues.flatMap((cue) => cue.words), text: cues.map((cue) => cue.text).join(' '), alignment: 'subtitle-estimated' };
-    } else if (provider === 'script-vad') { if (!cleanText.trim()) throw new Error('Known-script alignment needs a narration block.'); result = { ...alignKnownScript(cleanText, samples, 16000), text: cleanText }; }
+    } else if (provider === 'script-vad') { if (!cleanText.trim()) throw new Error('Known-script alignment needs a narration block.'); result = { ...alignKnownScript(text, samples, 16000), text: cleanText }; }
     else if (provider === 'sensevoice-onnx') result = await transcribeSenseVoice(samples, 16000, { ...config.providers.asr.sensevoiceOnnx, ...options });
     else if (provider === 'dashscope-asr') {
       const profile = resolveDashScopeProfile(config, config.providers.asr.dashscopeAsr);
@@ -300,9 +301,11 @@ export async function transcribeAudioTrack(projectPath, options = {}) {
       ? correctScriptWords(cleanText, result.words) : { words: result.words, corrections: [], confidence: provider === 'script-vad' ? null : 1 };
     const cuts = normalizeTimeCuts([...(options.removeSilence ? silenceCuts(samples, 16000) : []), ...(options.removeRetakes ? retakes : [])], limit);
     const words = correction.words.filter((word) => !cutContains((word.startMs + word.endMs) / 2, cuts));
-    const wordsSrc = writeAsset(projectDir, 'audio/voice', Buffer.from(JSON.stringify(redactMetadata({ words, alignment: result.alignment, retakes, corrections: correction.corrections, confidence: correction.confidence }))), 'json', 'transcript');
+    const cues = resolveCuesFromWords(parsedScript.cues, words, limit);
+    const wordsSrc = writeAsset(projectDir, 'audio/voice', Buffer.from(JSON.stringify(redactMetadata({ words, cues, alignment: result.alignment, retakes, corrections: correction.corrections, confidence: correction.confidence }))), 'json', 'transcript');
     voice.wordsSrc = wordsSrc; voice.durationMs = Math.round(limit); voice.startMs ||= 0;
-    const wordMap = new Map([[voice.id, { words, alignment: result.alignment }]]);
+    if (cues.length) voice.cues = cues;
+    const wordMap = new Map([[voice.id, { words, cues, alignment: result.alignment }]]);
     let next = options.alignTimeline === false || !voice.sceneId ? createProject(project) : alignProjectVoiceovers(project, wordMap);
     if (options.alignTimeline === false || !voice.sceneId) {
       next.tracks.captions = next.tracks.captions.filter((cue) => cue.voiceoverId !== voice.id);

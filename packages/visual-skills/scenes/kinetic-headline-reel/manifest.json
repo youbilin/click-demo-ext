@@ -1,0 +1,36 @@
+{
+  "id": "kinetic-headline-reel",
+  "name": "高能短句连击 · Kinetic Headline Reel",
+  "description": "单镜内按 [cue:beat-N] 连续打出 3-6 拍重击大字、斜向标语带与卡拍节拍爆点",
+  "category": "intro",
+  "tags": ["kinetic", "slam", "reel", "fireship", "promo"],
+  "durationMs": 4200,
+  "cuesHint": ["beat-0", "beat-1", "beat-2", "beat-3"],
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "kicker": { "type": "string", "maxLength": 80 },
+      "variant": { "type": "string", "enum": ["slam-sequence", "ticker-burst"] },
+      "schematic": { "type": "boolean" },
+      "beats": {
+        "type": "array",
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "headline": { "type": "string", "maxLength": 64 },
+            "sub": { "type": "string", "maxLength": 140 },
+            "accent": { "type": "boolean" }
+          },
+          "required": ["headline"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["beats"],
+    "additionalProperties": false
+  },
+  "entry": "index.html",
+  "contractVersion": 2,
+  "themes": ["obsidian-glass", "apple-ceramic", "editorial-paper", "cyber-terminal", "blueprint-chalk", "kinetic-punch", "warm-studio", "broadcast-data", "painted-ink"]
+}

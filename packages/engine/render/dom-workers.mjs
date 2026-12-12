@@ -35,6 +35,7 @@ export async function renderDomSegment({
   ffmpeg = 'ffmpeg',
   segment = false,
   energy = [],
+  runtimeMeta = {},
   frameTimeoutMs = 2000,
   browserOptions = {},
   signal,
@@ -67,7 +68,7 @@ export async function renderDomSegment({
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(host.stageUrl, { waitUntil: 'load', timeout: 15000 });
     await bounded(
-      page.evaluate((input) => window.__CV_STAGE__.init(input), { project, frames: safeFrames, baseUrl: host.baseUrl, width, height }),
+      page.evaluate((input) => window.__CV_STAGE__.init(input), { project, frames: safeFrames, baseUrl: host.baseUrl, width, height, runtimeMeta }),
       15000,
       'Stage initialization',
     );

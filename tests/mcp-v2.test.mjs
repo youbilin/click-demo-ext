@@ -34,7 +34,7 @@ function captured(root) {
 }
 test('v2 catalog keeps 18 legacy tools, validates parameters, hides private settings and negotiates both MCP generations', async (t) => {
   const { call } = setup(t);
-  assert.equal(TOOLS.length, 44); assert.equal(new Set(TOOLS.map((tool) => tool.name)).size, 44);
+  assert.equal(TOOLS.length, 58); assert.equal(new Set(TOOLS.map((tool) => tool.name)).size, 58);
   assert.ok(!(await call('get_user_presets')).content[0].text.includes('secretRef'));
   await assert.rejects(call('render_video', { projectPath: 'missing', fps: '60' }), /must be one/);
   await assert.rejects(call('create_project', { canvas: JSON.parse('{"__proto__":{"x":1}}') }), /invalid property/);
@@ -43,7 +43,7 @@ test('v2 catalog keeps 18 legacy tools, validates parameters, hides private sett
   assert.equal(legacy.result.protocolVersion, '2025-11-25'); assert.equal(legacy.result.serverInfo.version, '2.0.0');
   const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' };
   assert.equal((await handleMessage({ id: 2, method: 'server/discover', params: { _meta: meta } })).result.resultType, 'complete');
-  assert.equal((await handleMessage({ id: 3, method: 'tools/list', params: { _meta: meta } })).result.tools.length, 44);
+  assert.equal((await handleMessage({ id: 3, method: 'tools/list', params: { _meta: meta } })).result.tools.length, 58);
   assert.equal((await handleMessage({ id: 4, method: 'tools/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '1900-01-01' } } })).error.code, -32022);
 });
 test('v4 and legacy tool edits preserve mixed tracks and checkpoints, protect input and reject stale revisions', async (t) => {

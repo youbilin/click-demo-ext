@@ -1,12 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createProject, SCENE_THEMES } from '../packages/core/model.js';
+import { ART_DIRECTIONS, AUDIENCE_PROFILES, createProject, ENERGY_LEVELS, GROUND_VARIANTS, normalizeScoreConfig, SCENE_THEMES, TRANSITION_SFX, TRANSITION_TYPES } from '../packages/core/model.js';
 import { readProject, writeProject, createCheckpoint, restoreCheckpoint } from '../packages/engine/workspace.mjs';
 import { readUserConfig, getUserPresets } from '../packages/engine/config/index.mjs';
 import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInputStep, setWebcamLayout, setBgmAndSfx, dubbingStatus } from '../packages/engine/editing.mjs';
 import { listVisualSkills, addCodeSceneChecked, addPresetSceneChecked } from '../packages/engine/scenes.mjs';
-import { listBgmTracks } from '../packages/engine/assets-library.mjs';
+import { listAllStyleSkills, listBgmTracks, resolveStyleSkill } from '../packages/engine/assets-library.mjs';
+import { applyStylePresetToProject } from '../packages/engine/style-resolver.mjs';
+import { planStoryBrief } from '../packages/engine/story-brief.mjs';
+import { generateSceneArt, listArtAssets } from '../packages/engine/art-pipeline.mjs';
+import { import3dAsset, list3dAssets } from '../packages/engine/models-3d-library.mjs';
+import { renderBlenderShot } from '../packages/engine/render/blender-runner.mjs';
 import { bridgeRequest, readRuntime } from '../packages/engine/bridge/client.mjs';
 
 const string = { type: 'string' }, boolean = { type: 'boolean' }, object = { type: 'object' };
@@ -42,13 +47,17 @@ export const V2_TOOLS = [
   tool('update_input_step', 'Correct recorded typing, its speed or style/micro-frame replay. Protected fields remain masked.', { stepId: string, stepIndex: { type: 'integer', minimum: 1 },
     typedText: { ...string, maxLength: 16000 }, charDelayMs: number(12, 500), renderMode: enumeration(['style-typewriter', 'micro-clip']), input: object }),
   tool('set_webcam_layout', 'Set camera mask, corner, size, target avoidance and timed half/full-screen layout overrides.', { trackId: string, mask: enumeration(['circle', 'rounded-rect', 'none', 'portrait']), layout: object }),
-  tool('list_visual_skills', 'List all 15 built-in offline visual skills merged with local user (~/.clickvideo/skills/) skills, including props schemas, source, category, tags and themes.', {}, [], true),
+  tool('list_visual_skills', 'List all 20 built-in offline visual skills merged with local user (~/.clickvideo/skills/) skills, including props schemas, variants, cuesHint, source, category, tags and themes.', {}, [], true),
   tool('add_preset_scene', 'Insert or replace a visual preset after three actual Chromium keyframe checks and deterministic reverse-seek validation.', {
-    skillId: string, props: object, durationMs: number(1, 1800000), theme: enumeration(SCENE_THEMES), index: { type: 'integer', minimum: 0 }, replaceSceneId: string,
+    skillId: string, props: object, durationMs: number(1, 1800000), theme: string, index: { type: 'integer', minimum: 0 }, replaceSceneId: string,
+    transition: object, groundVariant: enumeration(GROUND_VARIANTS), energyLevel: enumeration(ENERGY_LEVELS), chapterId: string, chapterTitle: string,
+    audioLeadMs: number(0, 600), audioTailMs: number(0, 600),
   }, ['projectPath', 'skillId']),
   tool('add_code_scene', 'Inject custom HTML/CSS/Canvas/Three.js implementing init/seek/destroy. Validate three frames before changing project head; invalid or cumulative scenes leave the head unchanged.', {
-    source: { ...string, maxLength: 2097152 }, sourcePath: string, props: object, durationMs: number(1, 1800000), theme: enumeration(SCENE_THEMES),
-    index: { type: 'integer', minimum: 0 }, replaceSceneId: string, assets: { type: 'array', maxItems: 100, items: { type: 'object', required: ['name', 'dataUrl'], properties: { name: string, dataUrl: string } } },
+    source: { ...string, maxLength: 2097152 }, sourcePath: string, props: object, durationMs: number(1, 1800000), theme: string,
+    index: { type: 'integer', minimum: 0 }, replaceSceneId: string, transition: object, groundVariant: enumeration(GROUND_VARIANTS),
+    energyLevel: enumeration(ENERGY_LEVELS), chapterId: string, chapterTitle: string, audioLeadMs: number(0, 600), audioTailMs: number(0, 600),
+    assets: { type: 'array', maxItems: 100, items: { type: 'object', required: ['name', 'dataUrl'], properties: { name: string, dataUrl: string } } },
   }),
   tool('render_scene_keyframes', 'Render multimodal keyframes at 15%, 50%, 85% for a scene or the complete video; inspect overflow and target occlusion.', {
     sceneId: string, progress: { type: 'array', minItems: 1, maxItems: 12, items: number(0, 1) }, outputDir: string, width: number(2, 7680), height: number(2, 7680),
@@ -87,6 +96,47 @@ export const V2_TOOLS = [
     mode: enumeration(['scene-by-scene', 'continuous', 'teleprompter']), blockId: string,
   }),
   tool('get_dubbing_status', 'Return scene recording/retake status and take counts so an agent can continue captioning and exporting after human recording.', {}, ['projectPath'], true),
+  tool('list_style_skills', 'List all 9 built-in integrated Style Skills merged with local ~/.clickvideo/styles/ user styles (grounds, typography, transitions, music, captureSkin).', {}, [], true),
+  tool('get_style_guide', 'Read a Style Skill full STYLE.md art direction guide, style.json tokens, and cv/kit quick reference so agents always follow current visual rules.', { styleId: string }, ['styleId'], true),
+  tool('apply_style_preset', 'Apply a Style Skill and optional WCAG-safe brandOverride across the entire project (canvas, unlocked code-scenes, capture-step styleSkin, captions, and Score Engine defaults).', {
+    styleId: string, brandOverride: object, syncScenes: boolean, syncCapture: boolean, syncScore: boolean, syncCaptions: boolean,
+  }, ['projectPath', 'styleId']),
+  tool('configure_score', 'Configure shared-timeline Score Engine procedural music (preset, key, bpm, intensity, chapterArc, musical-restrained SFX) and per-scene energy levels, or switch to a local BGM track with beat-grid metadata.', {
+    enabled: boolean, preset: string, key: string, bpm: number(60, 180), intensity: number(0.1, 1), seed: { type: 'integer', minimum: 1 },
+    chapterArc: boolean, transitionSfxMode: enumeration(['musical-restrained', 'musical-full', 'legacy', 'none']), maxImpacts: { type: 'integer', minimum: 0, maximum: 16 },
+    baseVolume: number(0, 1), duckingDb: number(-30, 0), sceneEnergyLevels: object, bgmTrackId: string,
+  }),
+  tool('audit_scene_motion', 'Run deterministic 6-9 timestamp DOM/visual/motion telemetry audit (empty first frame, overflow, caption safe-zone collision, contrast, mid-section static deadness, reverse-seek determinism) and return a 3x3 Contact Sheet PNG.', {
+    sceneId: string, outputDir: string, width: number(2, 7680), height: number(2, 7680),
+  }, ['projectPath'], true),
+  tool('render_transition_strip', 'Render a 6-frame horizontal transition strip across [startMs - 60ms, startMs + durationMs + 60ms] for inspecting zoom-through, iris, slats, whip-pan, and cut continuity.', {
+    sceneId: string, frames: { type: 'integer', minimum: 4, maximum: 8 }, outputDir: string, width: number(2, 7680), height: number(2, 7680),
+  }, ['projectPath'], true),
+  tool('audit_project_audio', 'Mix and audit project audio: integrated LUFS, true peak dBTP, NaN/clipping count, voice-to-BGM SNR, section RMS contrast, transition SFX stats, and an annotated showspectrumpic spectrogram PNG.', {
+    outputDir: string, spectrogram: boolean,
+  }, ['projectPath'], true),
+  tool('plan_story_brief', 'Checkpoint 0: lock target audience (general-public / tech-curious / engineer), everyday analogy ladder, art direction, and fact ledger; audits unexplained technical jargon.', {
+    topic: string, audience: enumeration(AUDIENCE_PROFILES), tone: string, maxOnScreenChars: { type: 'integer', minimum: 6, maximum: 80 },
+    jargonPolicy: enumeration(['analogy-first', 'dual-label', 'direct-technical']), artDirection: enumeration(ART_DIRECTIONS),
+    analogyMap: { type: 'array', maxItems: 40, items: object }, facts: { type: 'array', maxItems: 60, items: object },
+  }, ['projectPath']),
+  tool('generate_scene_art', 'Generate or attach Style-Locked illustrated art (backdrop or auto-matted transparent PNG sprite) via DashScope Wanx/Qwen-Image or Agent delegation for 2.5D parallax stages.', {
+    prompt: string, name: string, kind: enumeration(['sprite', 'backdrop']), artDirection: enumeration(ART_DIRECTIONS),
+    matteSubject: boolean, saveToLibrary: boolean, sourceImagePath: string, provider: string,
+  }, ['projectPath']),
+  tool('list_art_assets', 'List reusable illustrated sprites & backdrops from ~/.clickvideo/art/ and the current project assets/art/.', {}, [], true),
+  tool('list_3d_assets', 'List built-in CC0/MIT + local ~/.clickvideo/models-3d/ + project .glb high-poly 3D model assets.', {}, [], true),
+  tool('import_3d_asset', 'Validate binary glTF 2.0 (.glb) header and import a 3D model into ~/.clickvideo/models-3d/ or the current project assets/models/.', {
+    sourcePath: string, id: string, name: string, category: string, screenMaterialName: string, scope: enumeration(['library', 'project']),
+  }, ['sourcePath']),
+  tool('render_blender_shot', 'Detect local Blender and execute a validated offline bpy script (fast previewFrames stills for Cold-Read approval or full H.264 MP4 clip attached to timeline).', {
+    script: { ...string, maxLength: 524288 }, scriptPath: string, width: number(2, 7680), height: number(2, 7680), fps: { type: 'integer', enum: [24, 25, 30, 50, 60] },
+    frames: { type: 'integer', minimum: 1, maximum: 3600 }, previewFrames: { type: 'array', maxItems: 12, items: { type: 'integer', minimum: 1 } },
+    attachToTimeline: boolean, index: { type: 'integer', minimum: 0 },
+  }, ['projectPath']),
+  tool('cold_read_audit', 'v5 Cold-Read QA Gate: runs full motion + PPT-slop + jargon telemetry audit AND returns a native 1920x1080 hero still alongside the 5-point stranger Cold-Read checklist.', {
+    sceneId: string, heroProgress: number(0.05, 0.95), outputDir: string, nativeWidth: number(320, 3840), nativeHeight: number(180, 2160),
+  }, ['projectPath'], true),
 ];
 const recorders = new Map();
 async function recorderFor(configDir) {
@@ -98,8 +148,12 @@ export async function closeBrowserSessions() { for (const recorder of recorders.
 const compact = ({ project, ...rest }) => rest;
 function mediaResult(value, textResult) {
   const images = value.images || value.candidates || [...(value.products || []), ...(value.portraits || [])];
+  const singleBytes = value.contactSheetBytes || value.stripBytes || value.spectrogramBytes || null;
   const summary = JSON.parse(JSON.stringify(value, (key, item) => key === 'bytes' || key.endsWith('Bytes') ? undefined : item));
   const result = textResult(summary);
+  if (singleBytes) {
+    result.content.push({ type: 'image', mimeType: value.mimeType || 'image/png', data: Buffer.from(singleBytes).toString('base64') });
+  }
   for (const row of images.slice(0, 12)) { const bytes = row.previewBytes || row.bytes; if (bytes) result.content.push({ type: 'image', mimeType: row.mimeType || 'image/png', data: Buffer.from(bytes).toString('base64') }); }
   return result;
 }
@@ -158,6 +212,99 @@ export async function handleV2Tool(name, args, context) {
       return textResult(await bridgeRequest('/v1/teleprompter/launch', { runtime, method: 'POST', body: { projectId: project.projectId, mode: args.mode || project.script.teleprompter.dubbingMode, blockId: args.blockId } }));
     }
     case 'get_dubbing_status': return textResult(dubbingStatus(path));
+    case 'list_style_skills': return textResult({ styles: listAllStyleSkills({ configDir }) });
+    case 'get_style_guide': {
+      const resolved = resolveStyleSkill(args.styleId, { configDir });
+      const guide = resolved.guideFile && existsSync(resolved.guideFile) ? readFileSync(resolved.guideFile, 'utf8') : '';
+      return textResult({
+        id: resolved.manifest.id,
+        source: resolved.source,
+        style: resolved.manifest,
+        guideMarkdown: guide,
+        kitImports: ['cv/kit', 'cv/icons', 'cv/motion', 'cv/style-backdrop', 'three', 'd3-shape', 'shiki'],
+        supportedTransitions: TRANSITION_TYPES,
+        supportedTransitionSfx: TRANSITION_SFX,
+      });
+    }
+    case 'apply_style_preset': {
+      const { project, projectDir } = readProject(path);
+      const { project: next, style } = applyStylePresetToProject(project, {
+        styleId: args.styleId,
+        brandOverride: args.brandOverride,
+        configDir,
+        syncScenes: args.syncScenes !== false,
+        syncCapture: args.syncCapture !== false,
+        syncScore: args.syncScore !== false,
+        syncCaptions: args.syncCaptions !== false,
+      });
+      const saved = writeProject(projectDir, next, { expectedRevision: project.revision, updatedBy: 'mcp' });
+      return textResult({
+        ok: true,
+        projectId: saved.projectId,
+        revision: saved.revision,
+        theme: saved.canvas.theme,
+        brandOverride: saved.canvas.brandOverride || null,
+        derivedColors: style.derivedColors,
+        captureSkin: saved.director?.styleSkin || null,
+        score: saved.tracks.audio.score || null,
+      });
+    }
+    case 'configure_score': {
+      if (args.bgmTrackId && args.enabled === false) {
+        const res = await setBgmAndSfx(path, { ...options, bgmTrackId: args.bgmTrackId });
+        const loaded = readProject(path);
+        if (loaded.project.tracks.audio.score) loaded.project.tracks.audio.score.enabled = false;
+        const saved = writeProject(loaded.projectDir, loaded.project, { expectedRevision: loaded.project.revision, updatedBy: 'mcp' });
+        return textResult({ ok: true, projectId: saved.projectId, revision: saved.revision, mode: 'bgm', bgm: saved.tracks.audio.bgm, score: saved.tracks.audio.score || null });
+      }
+      const { project, projectDir } = readProject(path);
+      const mergedScore = normalizeScoreConfig({ ...(project.tracks.audio.score || {}), ...args });
+      project.tracks.audio.score = mergedScore;
+      if (args.sceneEnergyLevels && typeof args.sceneEnergyLevels === 'object') {
+        for (const scene of project.tracks.visual) {
+          const lvl = args.sceneEnergyLevels[scene.id];
+          if (ENERGY_LEVELS.includes(lvl)) scene.energyLevel = lvl;
+        }
+      }
+      const saved = writeProject(projectDir, createProject(project), { expectedRevision: project.revision, updatedBy: 'mcp' });
+      return textResult({ ok: true, projectId: saved.projectId, revision: saved.revision, mode: mergedScore.enabled ? 'score-engine' : 'bgm', score: saved.tracks.audio.score });
+    }
+    case 'audit_scene_motion': {
+      const { auditSceneMotion } = await import('../packages/engine/render/stage-composer.mjs');
+      return mediaResult(await auditSceneMotion(path, {
+        ...options, ...(args.outputDir ? { outputDir: resolvePath(args.outputDir) } : {}),
+      }), textResult);
+    }
+    case 'render_transition_strip': {
+      const { renderTransitionStrip } = await import('../packages/engine/render/stage-composer.mjs');
+      return mediaResult(await renderTransitionStrip(path, {
+        ...options, ...(args.outputDir ? { outputDir: resolvePath(args.outputDir) } : {}),
+      }), textResult);
+    }
+    case 'audit_project_audio': {
+      const { auditProjectAudio } = await import('../packages/engine/render/audio-audit.mjs');
+      return mediaResult(await auditProjectAudio(path, {
+        ...options, ...(args.outputDir ? { outputDir: resolvePath(args.outputDir) } : {}),
+      }), textResult);
+    }
+    case 'plan_story_brief': return textResult(planStoryBrief(path, args, options));
+    case 'generate_scene_art': return mediaResult(await generateSceneArt(path, {
+      ...options, ...(args.sourceImagePath ? { sourceImagePath: resolvePath(args.sourceImagePath) } : {}),
+    }), textResult);
+    case 'list_art_assets': return textResult({ assets: listArtAssets({ projectDir: path || null, configDir }) });
+    case 'list_3d_assets': return textResult({ models: list3dAssets({ projectDir: path || null, configDir }) });
+    case 'import_3d_asset': return textResult(import3dAsset({
+      ...options, sourcePath: resolvePath(args.sourcePath), projectDir: path || null,
+    }));
+    case 'render_blender_shot': return mediaResult(await renderBlenderShot(path, {
+      ...options, ...(args.scriptPath ? { scriptPath: resolvePath(args.scriptPath) } : {}),
+    }), textResult);
+    case 'cold_read_audit': {
+      const { coldReadAudit } = await import('../packages/engine/render/stage-composer.mjs');
+      return mediaResult(await coldReadAudit(path, {
+        ...options, ...(args.outputDir ? { outputDir: resolvePath(args.outputDir) } : {}),
+      }), textResult);
+    }
     default: throw new Error(`Unknown v2 tool: ${name}`);
   }
 }

@@ -1,0 +1,71 @@
+{
+  "id": "cyber-terminal",
+  "name": "极客终端 · Cyber Terminal",
+  "tagline": "硬核系统工程与终端美学，CRT 微扫描线、翠绿磷光、等宽字体与脆快故障切",
+  "contractVersion": 2,
+  "bestFor": ["CLI 工具演示", "网络安全与逆向", "编译原理与系统优化", "性能基准测试"],
+  "grounds": {
+    "primary":  { "bg": "#030906", "surface": "#091710", "ink": "#E5FCEB", "muted": "#7CA48C", "accent": "#4ADE80", "line": "#1D442F", "danger": "#F87171", "mark": "#F59E0B" },
+    "alt":      { "bg": "#06110D", "surface": "#0E231B", "ink": "#ECFDF5", "muted": "#86B5A0", "accent": "#22D3EE", "line": "#1F5040", "danger": "#FB7185", "mark": "#FACC15" },
+    "contrast": { "bg": "#15120A", "surface": "#241E0F", "ink": "#FEF3C7", "muted": "#C8A96B", "accent": "#F59E0B", "line": "#4B3B18", "danger": "#EF4444", "mark": "#FDE047" },
+    "accent":   { "bg": "#092114", "surface": "#0E321F", "ink": "#ECFDF5", "muted": "#86EFAC", "accent": "#86EFAC", "line": "#22543D", "danger": "#FCA5A5", "mark": "#FDE047" }
+  },
+  "groundRotation": ["primary", "alt", "primary", "contrast", "accent"],
+  "typography": {
+    "display": "'JetBrains Mono', 'IBM Plex Mono', 'Noto Sans SC', monospace",
+    "slam": "'JetBrains Mono', 'Noto Sans SC', monospace",
+    "serifVoice": "'JetBrains Mono', 'Noto Sans SC', monospace",
+    "body": "'JetBrains Mono', 'Inter', 'Noto Sans SC', monospace",
+    "mono": "'JetBrains Mono', 'IBM Plex Mono', monospace",
+    "headlineWeight": 700,
+    "letterSpacing": "-0.02em"
+  },
+  "surface": {
+    "radiusPx": 6,
+    "borderWidthPx": 1,
+    "glassBlurPx": 6,
+    "grainOpacity": 0.032,
+    "vignetteOpacity": 0.28
+  },
+  "hud": {
+    "enabled": true,
+    "cornerBrackets": true,
+    "traceBar": "bottom-segmented",
+    "schematicBadge": true
+  },
+  "motionPersonality": {
+    "springPreset": "snappy-pop",
+    "entranceStyle": "type-snap",
+    "staggerMs": 50,
+    "beatLock": true,
+    "hardCutGlitchMs": 95
+  },
+  "transitions": {
+    "default": "glitch-cut",
+    "family": ["glitch-cut", "slats", "grid", "cut", "slide-wipe"],
+    "defaultDurationMs": 260
+  },
+  "music": {
+    "scorePreset": "cyber-terminal",
+    "key": "Em",
+    "bpm": 114,
+    "mood": "tech"
+  },
+  "caption": {
+    "template": "kinetic-pop",
+    "accentColor": "#4ADE80",
+    "position": "bottom-center"
+  },
+  "captureSkin": {
+    "light": false,
+    "backdropStops": ["#030906", "#081C11", "#020604"],
+    "backdropGrid": "scanlines",
+    "windowChrome": "terminal",
+    "windowFrameColor": "#091710",
+    "windowBorderColor": "#1D442F",
+    "highlightColor": "#4ADE80",
+    "highlightStyle": "brackets",
+    "calloutTheme": "dark-glass",
+    "cursorPreset": "neon-cyan"
+  }
+}

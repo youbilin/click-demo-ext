@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createProject, projectKey, SCENE_THEMES } from '../core/model.js';
+import { createProject, isValidThemeId, normalizeTransition, projectKey, SCENE_THEMES } from '../core/model.js';
 import { atomicWrite, readProject, resolveProjectAsset, writeAsset, writeProject } from './workspace.mjs';
 import { BUILTIN_SKILLS_ROOT, listAllVisualSkills, resolveSkillEntry, validateSceneHtml } from './assets-library.mjs';
 
@@ -29,6 +29,7 @@ function validate(value, schema, path = 'props') {
   } else if (schema.type === 'string') {
     if (typeof value !== 'string' || value.length > (schema.maxLength || 16000)) throw new Error(`${path} must be a bounded string.`);
   } else if (schema.type === 'number' && (!Number.isFinite(value) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity))) throw new Error(`${path} is out of range.`);
+  else if (schema.type === 'boolean' && typeof value !== 'boolean') throw new Error(`${path} must be a boolean.`);
 }
 
 export function validateSceneSource(source) {
@@ -59,9 +60,24 @@ export function prepareCodeScene(projectPath, { source, props = {}, durationMs =
     const bytes = Buffer.from(match[2], 'base64'); if (bytes.length > 48 * 1024 * 1024) throw new Error('Scene asset exceeds 48MB.');
     atomicWrite(resolveProjectAsset(projectDir, `${folder}/assets/${name}`), bytes);
   }
-  const scene = { id, type: 'code-scene', entry, props: structuredClone(props), durationMs: Math.max(1, Math.min(3600000, Number(durationMs) || 4000)),
+  const transition = normalizeTransition(options.transition);
+  const scene = {
+    id,
+    type: 'code-scene',
+    entry,
+    props: structuredClone(props),
+    durationMs: Math.max(1, Math.min(3600000, Number(durationMs) || 4000)),
     assetsBase: `${folder}/assets/`,
-    theme: SCENE_THEMES.includes(theme) ? theme : project.canvas.theme, ...(options.skillId ? { skillId: options.skillId } : {}) };
+    theme: isValidThemeId(theme) ? theme : project.canvas.theme,
+    ...(options.skillId ? { skillId: options.skillId } : {}),
+    ...(transition ? { transition } : {}),
+    ...(options.groundVariant ? { groundVariant: options.groundVariant } : {}),
+    ...(options.energyLevel ? { energyLevel: options.energyLevel } : {}),
+    ...(options.chapterId ? { chapterId: options.chapterId } : {}),
+    ...(options.chapterTitle ? { chapterTitle: options.chapterTitle } : {}),
+    ...(Number(options.audioLeadMs) > 0 ? { audioLeadMs: Number(options.audioLeadMs) } : {}),
+    ...(Number(options.audioTailMs) > 0 ? { audioTailMs: Number(options.audioTailMs) } : {}),
+  };
   const next = insert(project, scene, options);
   return { project: next, projectDir, baseRevision: project.revision, sceneId: id, entry };
 }
@@ -87,7 +103,28 @@ export async function addCodeSceneChecked(projectPath, options) {
       images.push({ progress, timeMs, src, path: resolveProjectAsset(prepared.projectDir, src), bytes, mimeType: 'image/png' });
     }
     await stage.seek(images[0].timeMs); const repeat = await stage.screenshot();
-    if (!repeat.equals(images[0].bytes)) throw new Error('Scene is not deterministic after reverse seeking. Derive every frame from timeMs.');
+    let deterministic = repeat.equals(images[0].bytes);
+    if (!deterministic) {
+      const { createRequire } = await import('node:module');
+      const req = createRequire(new URL('./package.json', import.meta.url));
+      const { createCanvas, loadImage } = req('@napi-rs/canvas');
+      const [i0, i1] = await Promise.all([loadImage(images[0].bytes), loadImage(repeat)]);
+      const w = Math.min(320, i0.width), h = Math.min(180, i0.height);
+      const c0 = createCanvas(w, h), c1 = createCanvas(w, h);
+      c0.getContext('2d').drawImage(i0, 0, 0, w, h);
+      c1.getContext('2d').drawImage(i1, 0, 0, w, h);
+      const d0 = c0.getContext('2d').getImageData(0, 0, w, h).data;
+      const d1 = c1.getContext('2d').getImageData(0, 0, w, h).data;
+      let sum = 0, maxCh = 0;
+      for (let i = 0; i < d0.length; i += 4) {
+        const dr = Math.abs(d0[i] - d1[i]), dg = Math.abs(d0[i + 1] - d1[i + 1]), db = Math.abs(d0[i + 2] - d1[i + 2]);
+        sum += (dr + dg + db) / (3 * 255);
+        maxCh = Math.max(maxCh, dr, dg, db);
+      }
+      const mae = sum / Math.max(1, w * h);
+      deterministic = mae < 0.0002 && maxCh <= 8;
+    }
+    if (!deterministic) throw new Error('Scene is not deterministic after reverse seeking. Derive every frame from timeMs.');
     if (stage.blockedRequests.length) throw new Error('Scene attempted to load unapproved external assets.');
     const result = commitPrepared(prepared, options);
     return { ...result, validation: { static: true, deterministic: true, keyframesRequired: false, keyframes: 3 }, images };

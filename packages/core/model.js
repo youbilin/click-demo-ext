@@ -15,20 +15,115 @@ import { detectPiiMatches } from './pii-redactor.js';
 export const SESSION_SCHEMA_VERSION = 4;
 export const VISUAL_SCENE_TYPES = ['capture-step', 'code-scene', 'video-clip'];
 export const CAMERA_MODES = ['calm', 'dynamic-pan', 'classic'];
-export const SCENE_THEMES = ['obsidian-glass', 'apple-ceramic', 'editorial-paper', 'cyber-terminal'];
-export const TRANSITION_TYPES = ['cut', 'crossfade', 'zoom-push', 'slide-wipe', 'glow-dissolve'];
-export const TRANSITION_SFX = ['auto', 'none', 'soft-whoosh', 'subtle-pop'];
+export const SCENE_THEMES = [
+  'obsidian-glass',
+  'apple-ceramic',
+  'editorial-paper',
+  'cyber-terminal',
+  'blueprint-chalk',
+  'kinetic-punch',
+  'warm-studio',
+  'broadcast-data',
+  'painted-ink',
+];
+export const TRANSITION_TYPES = [
+  'cut',
+  'crossfade',
+  'zoom-push',
+  'slide-wipe',
+  'glow-dissolve',
+  'zoom-through',
+  'iris',
+  'whip-pan',
+  'slats',
+  'grid',
+  'push',
+  'ink-wipe',
+  'glitch-cut',
+];
+export const TRANSITION_DIRECTIONS = ['left', 'right', 'up', 'down'];
+export const TRANSITION_SFX = [
+  'auto',
+  'none',
+  'soft-whoosh',
+  'subtle-pop',
+  'swell',
+  'bloom',
+  'glide',
+  'harp',
+  'hatRoll',
+  'glitch',
+  'impact',
+  'softImpact',
+];
+export const GROUND_VARIANTS = ['auto', 'primary', 'alt', 'contrast', 'accent'];
+export const ENERGY_LEVELS = ['intro', 'lead', 'deep-dive', 'climax', 'outro'];
+export const AUDIENCE_PROFILES = ['general-public', 'tech-curious', 'engineer'];
+export const ART_DIRECTIONS = ['clay-diorama', 'editorial-gouache', 'isometric-studio', 'ink-cutout'];
+
+export function normalizeBrief(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const audience = AUDIENCE_PROFILES.includes(raw.audience) ? raw.audience : 'general-public';
+  const defaultMaxChars = audience === 'general-public' ? 12 : audience === 'tech-curious' ? 20 : 35;
+  const jargonPolicy = ['analogy-first', 'dual-label', 'direct-technical'].includes(raw.jargonPolicy)
+    ? raw.jargonPolicy
+    : (audience === 'general-public' ? 'analogy-first' : audience === 'tech-curious' ? 'dual-label' : 'direct-technical');
+  const artDirection = ART_DIRECTIONS.includes(raw.artDirection) ? raw.artDirection : undefined;
+  const analogyMap = (Array.isArray(raw.analogyMap) ? raw.analogyMap : [])
+    .slice(0, 40)
+    .filter((item) => item && typeof item.term === 'string' && typeof item.analogy === 'string')
+    .map((item) => ({
+      term: item.term.trim().slice(0, 80),
+      analogy: item.analogy.trim().slice(0, 160),
+      showTermOnScreen: Boolean(item.showTermOnScreen),
+    }));
+  const facts = (Array.isArray(raw.facts) ? raw.facts : [])
+    .slice(0, 60)
+    .filter((item) => item && typeof item.claim === 'string')
+    .map((item) => ({
+      claim: item.claim.trim().slice(0, 300),
+      source: typeof item.source === 'string' ? item.source.trim().slice(0, 200) : '',
+      schematic: Boolean(item.schematic),
+    }));
+  return {
+    topic: typeof raw.topic === 'string' ? raw.topic.trim().slice(0, 200) : '',
+    audience,
+    tone: typeof raw.tone === 'string' && raw.tone.trim() ? raw.tone.trim().slice(0, 60) : 'warm-storytelling',
+    maxOnScreenChars: Math.round(clamp(raw.maxOnScreenChars ?? defaultMaxChars, 6, 80)),
+    jargonPolicy,
+    ...(artDirection ? { artDirection } : {}),
+    analogyMap,
+    facts,
+  };
+}
+
+export function isValidThemeId(value) {
+  if (typeof value !== 'string' || !value) return false;
+  if (SCENE_THEMES.includes(value)) return true;
+  if (value.startsWith('user:')) return /^[a-zA-Z0-9_-]{1,64}$/.test(value.slice(5));
+  return /^[a-zA-Z0-9_-]{1,64}$/.test(value);
+}
 
 export function normalizeTransition(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const type = TRANSITION_TYPES.includes(raw.type) ? raw.type : 'cut';
   const sfx = TRANSITION_SFX.includes(raw.sfx) ? raw.sfx : (type === 'cut' ? 'none' : 'auto');
+  const direction = TRANSITION_DIRECTIONS.includes(raw.direction) ? raw.direction : undefined;
   if (type === 'cut' && sfx === 'none') return { type: 'cut', durationMs: 0, easing: 'smooth', sfx: 'none' };
+  const defaultDuration = type === 'glitch-cut' ? 240
+    : type === 'whip-pan' ? 340
+    : type === 'zoom-through' || type === 'slats' ? 480
+    : type === 'iris' ? 460
+    : type === 'grid' ? 500
+    : type === 'ink-wipe' ? 520
+    : type === 'push' ? 420
+    : 320;
   return {
     type,
-    durationMs: type === 'cut' ? 0 : Math.round(clamp(raw.durationMs ?? 320, 80, 1500)),
+    durationMs: type === 'cut' ? 0 : Math.round(clamp(raw.durationMs ?? defaultDuration, 80, 1500)),
     easing: ['smooth', 'spring', 'linear'].includes(raw.easing) ? raw.easing : 'smooth',
     sfx,
+    ...(direction ? { direction } : {}),
   };
 }
 export const DEFAULT_CAMERA_POLICY = Object.freeze({
@@ -382,6 +477,8 @@ export function createSession(input = {}) {
   session.script = normalizeScript(input.script);
   session.tracks = normalizeTracks(steps, input.tracks);
   session.coverRef = safeAssetSource(input.coverRef);
+  const brief = normalizeBrief(input.brief);
+  if (brief) session.brief = brief;
   session.compat = { v3StepsAvailable: true };
   return session;
 }
@@ -453,14 +550,62 @@ export function normalizeInputPayload(raw) {
   };
 }
 
+export function normalizeBrandOverride(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const hex = (v) => (typeof v === 'string' && SAFE_HEX_COLOR_RE.test(v.trim()) ? v.trim() : null);
+  const accent = hex(raw.accent);
+  const secondaryAccent = hex(raw.secondaryAccent);
+  const primary = hex(raw.primary);
+  const surface = hex(raw.surface);
+  const logoSrc = safeAssetSource(raw.logoSrc);
+  const brandName = typeof raw.brandName === 'string' ? raw.brandName.trim().slice(0, 80) : '';
+  const watermarkCorner = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'none'].includes(raw.watermarkCorner)
+    ? raw.watermarkCorner
+    : 'top-right';
+  const enabled = raw.enabled !== false && Boolean(accent || secondaryAccent || primary || surface || logoSrc || brandName);
+  if (!enabled && raw.enabled === undefined) return null;
+  return {
+    enabled: Boolean(raw.enabled ?? enabled),
+    ...(accent ? { accent } : {}),
+    ...(secondaryAccent ? { secondaryAccent } : {}),
+    ...(primary ? { primary } : {}),
+    ...(surface ? { surface } : {}),
+    ...(logoSrc ? { logoSrc } : {}),
+    ...(brandName ? { brandName } : {}),
+    watermarkCorner,
+  };
+}
+
+export function normalizeScoreConfig(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    enabled: raw.enabled !== false,
+    preset: typeof raw.preset === 'string' && raw.preset.trim() ? raw.preset.trim().slice(0, 64) : 'auto',
+    ...(typeof raw.key === 'string' && /^[A-G][#b]?m?$/i.test(raw.key.trim()) ? { key: raw.key.trim() } : {}),
+    ...(Number.isFinite(Number(raw.bpm)) ? { bpm: Math.round(clamp(raw.bpm, 60, 180)) } : {}),
+    intensity: round(clamp(raw.intensity ?? 0.72, 0.1, 1.0), 3),
+    seed: Math.trunc(clamp(raw.seed ?? 2026, 1, 2147483647)),
+    chapterArc: raw.chapterArc !== false,
+    transitionSfxMode: ['musical-restrained', 'musical-full', 'legacy', 'none'].includes(raw.transitionSfxMode)
+      ? raw.transitionSfxMode
+      : 'musical-restrained',
+    maxImpacts: Math.round(clamp(raw.maxImpacts ?? 4, 0, 16)),
+    baseVolume: round(clamp(raw.baseVolume ?? 0.24, 0, 1), 3),
+    duckingDb: round(clamp(raw.duckingDb ?? -14, -30, 0), 1),
+  };
+}
+
 export function normalizeCanvas(raw = {}, viewport = {}) {
   const src = raw || {};
+  const brandOverride = normalizeBrandOverride(src.brandOverride);
+  const theme = isValidThemeId(src.theme) ? src.theme : 'obsidian-glass';
   return {
     aspectRatio: ['auto', '16:9', '9:16', '3:4', '1:1', '4:3', '1.91:1'].includes(src.aspectRatio) ? src.aspectRatio : 'auto',
     width: Math.round(clamp(src.width ?? viewport.width ?? 1920, 2, 7680)),
     height: Math.round(clamp(src.height ?? viewport.height ?? 1080, 2, 7680)),
     fps: [24, 25, 30, 50, 60].includes(Number(src.fps)) ? Number(src.fps) : 60,
-    theme: SCENE_THEMES.includes(src.theme) ? src.theme : 'obsidian-glass',
+    theme,
+    ...(brandOverride ? { brandOverride } : {}),
   };
 }
 
@@ -495,11 +640,24 @@ export function captureSceneToStep(scene) {
   };
 }
 
+function normalizeSceneV4Meta(scene) {
+  const out = {};
+  if (GROUND_VARIANTS.includes(scene?.groundVariant)) out.groundVariant = scene.groundVariant;
+  if (ENERGY_LEVELS.includes(scene?.energyLevel)) out.energyLevel = scene.energyLevel;
+  if (typeof scene?.chapterId === 'string' && scene.chapterId.trim()) out.chapterId = scene.chapterId.trim().slice(0, 64);
+  if (typeof scene?.chapterTitle === 'string' && scene.chapterTitle.trim()) out.chapterTitle = scene.chapterTitle.trim().slice(0, 120);
+  if (Number.isFinite(Number(scene?.audioLeadMs)) && Number(scene.audioLeadMs) > 0) out.audioLeadMs = Math.round(clamp(scene.audioLeadMs, 0, 600));
+  if (Number.isFinite(Number(scene?.audioTailMs)) && Number(scene.audioTailMs) > 0) out.audioTailMs = Math.round(clamp(scene.audioTailMs, 0, 600));
+  return out;
+}
+
 export function stepToCaptureScene(step, previous = {}) {
   const transition = normalizeTransition(step.transition ?? previous.transition);
+  const v4Meta = normalizeSceneV4Meta({ ...previous, ...step });
   return {
     ...structuredClone(previous), ...structuredClone(step), type: 'capture-step',
     ...(transition ? { transition } : {}),
+    ...v4Meta,
     frame: {
       before: safeAssetSource(step.frame ? step.frame.before : previous.frame?.before),
       after: safeAssetSource(step.frame ? step.frame.after : previous.frame?.after),
@@ -537,9 +695,11 @@ export function normalizeTracks(steps, raw = {}) {
       if (step) visual.push(stepToCaptureScene(step, byId.get(step.id)));
     } else if (VISUAL_SCENE_TYPES.includes(scene?.type)) {
       const transition = normalizeTransition(scene.transition);
+      const v4Meta = normalizeSceneV4Meta(scene);
       visual.push({ ...structuredClone(scene), id: projectKey(scene.id) || createId('scn'),
         ...(scene.type === 'code-scene' ? { entry: safeAssetSource(scene.entry) } : { src: safeAssetSource(scene.src) }),
         ...(transition ? { transition } : {}),
+        ...v4Meta,
         durationMs: clamp(scene.durationMs ?? 4000, 1, 3600000), holdMs: 0 });
     }
   }
@@ -559,11 +719,17 @@ export function normalizeTracks(steps, raw = {}) {
       startMs: scene.startMs, durationMs: scene.audio.durationMs, volume: 1,
     });
   }
+  const score = normalizeScoreConfig(src.audio?.score);
   return {
     visual,
     camera: (src.camera || []).map(normalizeCameraBlock),
     webcam: structuredClone(src.webcam || []), captions: structuredClone(src.captions || []),
-    audio: { voiceovers, bgm: structuredClone(src.audio?.bgm || []), sfx: structuredClone(src.audio?.sfx || []) },
+    audio: {
+      voiceovers,
+      bgm: structuredClone(src.audio?.bgm || []),
+      sfx: structuredClone(src.audio?.sfx || []),
+      ...(score ? { score } : {}),
+    },
   };
 }
 
