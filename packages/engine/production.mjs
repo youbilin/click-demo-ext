@@ -8,6 +8,7 @@ import { resolveGenre } from './genre-resolver.mjs';
 import { checkBrief, checkColdRead, checkFacts, checkReport, checkSceneSource, checkScript, checkStoryboard, requiredMetrics, sizes } from './production-checks.mjs';
 import { probeMedia } from './render/media.mjs';
 import { captureInventory, checkVisualPlan, frameInputs, planVisuals } from './visual-plan.mjs';
+import { planSources, sourceKinds } from './production-planner.mjs';
 
 const paths = {
   G0: ['brief.json'], G1: ['facts.json', 'gazetteer.json'], G2: [], G3: ['storyboard.json'],
@@ -194,7 +195,7 @@ function briefArtifact(raw, project, genre) {
     audience, durationTargetSec, aspectRatio = project.canvas.aspectRatio, tone, keyQuestion,
     mustInclude = [], mustAvoid = [], sensitivity, deliverables, visualMode, captureGoals } = raw;
   return { schema, topic, genreId, subStyle, audience, durationTargetSec, aspectRatio, tone, keyQuestion,
-    mustInclude, mustAvoid, sensitivity, deliverables, visualMode, captureGoals };
+    mustInclude, mustAvoid, sensitivity, deliverables, visualMode, captureGoals, outcome: raw.outcome, purposes: raw.purposes };
 }
 
 export function previewBrief(project, raw) {
@@ -202,6 +203,15 @@ export function previewBrief(project, raw) {
   const brief = briefArtifact(redactMetadata(raw), project, genre);
   const plan = planVisuals(brief, genre.id);
   const issues = [...checkBrief(brief, genre, project), ...plan.questions];
+  if (brief.outcome != null && (typeof brief.outcome !== 'string' || !brief.outcome.trim())) issues.push('Expected a viewer outcome.');
+  if (brief.purposes != null) {
+    if (!Array.isArray(brief.purposes) || !brief.purposes.every(k => sourceKinds.includes(k))) issues.push('Unknown material purpose.');
+    else if (!plan.questions.length) {
+      for (const item of planSources(brief, brief.purposes)) {
+        if (item.status !== 'needed') issues.push(`${item.kind}: ${item.status}. ${item.next}`);
+      }
+    }
+  }
   return { ...plan, brief, issues, ok: !issues.length, revision: project.revision, captures: captureInventory(project) };
 }
 
