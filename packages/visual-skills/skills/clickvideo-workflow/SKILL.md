@@ -1,13 +1,20 @@
 ---
 name: clickvideo-workflow
-description: ClickVideo v6 production workflow. Use for genre selection, story research, narration, storyboard, checked scenes, external QA, independent cold read and reviewed MP4 delivery.
+description: ClickVideo v6 production workflow for desktop and browser recordings, story research, narration, storyboard, shot review, rough cuts, asset provenance, external QA and reviewed MP4 delivery.
 ---
 
 # ClickVideo v6 Production Director
 
 ## Start with the read-only director
 
-For a new request call `plan_production` with `request` verbatim (omit secrets) and `requirements` only for explicit constraints. Interpret intent yourself: the local planner uses keyword hints, not semantic verification. Correct `purposes` for negation or ambiguity. Review `proposal`, `questions` and `materials` with the user before G0. Do not treat a suggestion as approval. Preserve confirmed `outcome` and `purposes` in the brief. If the client lacks the tool, reconnect the workspace MCP.
+For a new request call `plan_production` with `request` verbatim (omit secrets) and `requirements` only for explicit constraints. Interpret negation and context. Put hypotheses in `interpretation` with `audience`, `outcome`, `scope` and ordered `workflow` entries `{action,kind,result,access}` for real tasks. Mark access `available`, `unknown` or `blocked`. Use `purposes` for explicit source choices. Inspect `materials` and resolve `nextQuestion` first. Replan as needed. Carry confirmed `outcome`, `purposes`, `workflow` (omit access) and ordered `captureGoals` from `proposal` into G0. Suggestions never imply approval. If tools are missing, reconnect the workspace MCP.
+
+### Capture, review and preview
+
+- Use `desktop_recording` on updated ClickVideo Desktop. Check `status` first. When idle open `selector` for `window`, `display` or `region`. The user confirms mode, scope and audio. The user or an authorized application-control tool operates the target apps. Read `status` again and bind `pause`, `resume`, `result` or `stop` to the returned active `sessionId`. `result` queues a step only. Check status after timeouts before taking further action. Verify the saved `projectPath` after stop.
+- Inspect `list_project_assets` using `nextOffset` as the next offset. Resolve `missing` or `changed` files. Only call `document_project_asset` with a verified `source` and `license` plus the listed `src`, `digest` and current `expectedRevision`. Refresh after edits. Recorded notes cannot establish usage rights on their own.
+- After G3 and scene construction, use `review_production_shot` with `projectPath` and `shotId`. Raw recording samples require local privacy review and permission to share with this client before `privacyReviewed: true`. Inspect each frame against narration, cues and the intended result. Cite the frame or time for each issue. Check the full clip when samples are inconclusive.
+- When all scenes are ready, show the `render_rough_cut` DRAFT preview and check `timingDeltaMs` with the user. Keep the preview separate from G5 and continue the normal review sequence. A rough cut grants no approval.
 
 For an existing production pass only `projectPath` and `expectedRevision` to `plan_production` first. Follow `next`. After G2 supply `bindings` with one `{blockId,captureId,captureGoal,purpose}` per visually verified step; select `{blockId,kind,purpose}` when multiple illustration sources exist. Never guess a mapping. With no bindings an approved board is reviewed instead of regenerated. Edit the draft and pass it as `storyboard` without bindings. Resolve `review.issues`, inspect `warnings`, and verify each `manual` item against actual material. Submit only the reviewed storyboard as G3 artifact, never the whole plan. This review cannot replace G7, G8 or gate approval.
 

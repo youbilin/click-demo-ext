@@ -12,7 +12,8 @@
 
 | 制作目标 | 建议路径 | 需要确认的内容 |
 | --- | --- | --- |
-| 自己录制教程 | Chrome 扩展录制，或用 Studio 编辑 | 操作前后是否有隐私信息，目标是否清晰 |
+| 自己录制教程 | 桌面端录制，网页也可用 Chrome 扩展 | 操作前后是否有隐私信息，目标是否清晰 |
+| 让 Agent 协调跨应用实操 | `desktop_recording` 打开显示器选择器 | 由谁操作应用、录制范围、系统音频和可见结果 |
 | 让 Agent 录制网站实操 | `product-demo` + `capture` | 可访问的页面、允许执行的操作和可见结果 |
 | 实操穿插原理说明 | `mixed` | 哪些结论必须看到真实操作，哪些只需图解 |
 | 讲解抽象概念 | `tech-explainer` + `illustration` | 关键问题、依据和图示边界 |
@@ -52,7 +53,21 @@ node packages/engine/bridge/serve.mjs
 
 ### 先预览需求
 
-新需求先调用只读的 `plan_production`，例如 `{"request":"跨应用拖拽文件并录屏"}`。它根据关键词和显式约束提出建议，不会写入项目或批准方案。核对 `proposal` 和 `materials`，确认受众、结果、素材权限和范围。G6 对连续实录检查原生事件文件、视频尺寸、时长、裁剪和解码；普通 MP4 或动画不能直接当作原生录屏。文件匹配不等于内容真实，仍须在 Studio 复核。
+新需求先调用只读的 `plan_production`。把明确约束放进 `requirements`，由 Agent 结合上下文理解否定、先后顺序和成功条件，把推断放进 `interpretation`。例如，用户要展示跨应用拖放的全过程，可以这样规划。
+
+```json
+{
+  "request": "别只录网页。演示把文件从资源管理器拖进浏览器，直到出现预览。",
+  "interpretation": {
+    "scope": "display",
+    "workflow": [
+      {"kind": "continuous", "action": "将测试文件拖入网页", "result": "预览区显示该文件", "access": "unknown"}
+    ]
+  }
+}
+```
+
+优先解决 `nextQuestion`，核对 `proposal` 和 `materials`。用户确认后，G0 保留 `workflow` 中的动作、来源和结果，把结果原文按顺序写进 `captureGoals`。权限状态只用于规划。缺少结构化输入时引擎会用关键词给出初步建议。
 
 新项目用 `init_production` 指定目录和题材。已有项目用 `plan_production` 传 `projectPath` 查询下一关。G2 批准后按真实帧填写 `bindings`，例如 `[{"blockId":"b1","captureId":"实际步骤ID","captureGoal":"G0目标原文"}]`。编辑返回的 `storyboard` 后单独传回同一工具复核，检查 `review.issues`、`warnings`、`manual`，再把分镜交给 G3。未绑定的真实目标不会生成替代动画。详见[实施计划](docs/v6/DIRECTOR_IMPLEMENTATION_PLAN.md)。
 
@@ -75,10 +90,15 @@ node packages/engine/bridge/serve.mjs
 
 ### 再把画面和分镜对应起来
 
-1. 用 `record_browser_step` 探索获准访问的页面。路径明确后，使用 `auto_record_web_flow` 采集。登录交给用户完成；没有权限时请求已有素材或协商缩小范围。
+1. 桌面实操先启动更新后的 ClickVideo Desktop。调用 `desktop_recording` 并传 `{"action":"selector","scope":"display"}`，让用户在选择器中确认范围、模式和音频。用 `status` 取得当前 `sessionId` 后可暂停、继续或停止。具体应用由用户或有操作权限的 Agent 操作。单独运行的 Engine 没有桌面录制器。纯网页步骤可用 `record_browser_step` 探索，路径明确后用 `auto_record_web_flow` 采集。
 2. 用 `get_step_screenshot` 检查操作目标、结果和隐私遮挡。需要停留在结果页时，单独采集 `capture_result`。从 `gate_status.captures` 获取录制 ID 和含停留时间的时长。
 3. 在 G3 的实操镜头上填写 `captureId` 和 `captureGoal`。同一目标可由多个不同步骤展示。动画使用普通分镜，批准后通过 `props.shotId` 绑定。
-4. 展示样片，请用户检查操作是否能复现。G6 校验绑定关系、顺序、时长和图像解码。它不能判断截图里的页面是否正确，也不能替代内容审阅。
+4. G3 批准并建好对应场景后，调用 `review_production_shot` 并传 `projectPath`、`shotId`。逐帧比对旁白、操作与结果。连续录屏会返回原片画面，先本地检查隐私，确认可交给当前客户端后再传 `privacyReviewed: true`。
+5. 全部镜头就绪后可用 `render_rough_cut` 导出带 DRAFT 水印的 MP4，检查旁白节奏和实际操作能否复现。预览保存在 `exports/previews/`，独立于 G5 样片和正式交付。
+
+### 追踪项目素材
+
+用 `list_project_assets` 查项目文件、引用、摘要和缺失状态。按 `nextOffset` 翻页。核实来源和许可后，将清单的 `src`、`digest`、`revision` 分别传给 `document_project_asset` 的 `src`、`digest`、`expectedRevision`，另填 `projectPath`、`source` 和 `license`。文件内容变化时，旧记录会标为 `changed`。许可记录由填写人提供，工具不判定使用权。
 
 完整分镜字段、核验和发布流程见 [v6 制片指南](docs/v6/IMPLEMENTATION.md)。新项目默认 `strict`。`draft` 跳过样式帧和动态样片两关，有水印且不能发布。`legacy` 工程不会自动升级。
 
@@ -92,6 +112,8 @@ node packages/engine/bridge/serve.mjs
 | --- | --- |
 | [Skills](packages/visual-skills/skills) | 澄清需求、选择素材、组织制作与审阅 |
 | [MCP](mcp/v2-tools.mjs) | 工具参数与调用分发 |
+| [桌面端](apps/desktop/src-tauri/src/engine.rs) | 原生录制器和本地引擎的命令与回执 |
+| [项目素材](packages/engine/project-assets.mjs) | 文件清单、引用和来源记录 |
 | [素材规划](packages/engine/visual-plan.mjs) | 展示目标与录制步骤的对应关系 |
 | [制片引擎](packages/engine/production.mjs) | 持久化产物、追踪变更和审批状态 |
 | [浏览器采集](packages/engine/auto-recorder) | 操作前后帧和目标信息 |
