@@ -1,6 +1,6 @@
 # v6 制片门禁使用说明
 
-本页描述已实现的接口，路线图中的目标见 [ROADMAP.md](./ROADMAP.md)。主要入口是 MCP。新建工程默认 `strict`、`product-demo`；已有无制片元数据的工程为 `legacy`，可继续渲染。升级前备份工作区，使用目录而非单个 JSON 文件。已初始化的工程不能原地切换模式或题材。
+本页描述已实现的接口。主要入口是 MCP。新建工程默认 `strict`、`product-demo`；已有无制片元数据的工程为 `legacy`，可继续渲染。升级前备份工作区，使用目录而非单个 JSON 文件。已初始化的工程不能原地切换模式或题材。
 
 ## 从立项到分镜
 
@@ -56,7 +56,7 @@ G3 要覆盖全部 cue，至少包含三种景别，节拍间距不超过 3000 m
 | G5 | 准备 `production/animatic.mp4`，短边 540 px，30 fps，含音轨，音视频及时长与分镜的允许误差为 200 ms。提交 `{}`，目标时长超过 90 秒时需人工审批。 |
 | G6 | 提交 `{}`，检查分镜顺序、时长、注入内容、实际场景文件与预检指纹。使用经过反向跳转预检的代码或预设场景。当前不支持将原始录屏或外部视频直接当作已预检镜头。 |
 | G7 | 提交外部实测报告。`schema` 为 `clickvideo.qa.report/1`，含 `projectId`、`genreId`、`buildHash`（G6 的 `artifactHash`）、`passed: true`、`summary.blockers: 0`。`metrics` 数组须逐项覆盖 `gate_status.next.requiredMetrics`，每项含 `id`、`level: blocker`、`passed: true`。非必需警告项未通过时需提供 `reason`。 |
-| G8 | 提交 `qaHash`（G7 的 `artifactHash`）、独立审读人 `reviewer` 和 `scores` 十项评分，顺序见 [质检规范](./QA_GATES_AND_METRICS.md)。每项 6 至 10 分，加权总分至少 80。达标后 `canRender` 为真，但尚未发布。 |
+| G8 | 提交 `qaHash`（G7 的 `artifactHash`）、独立审读人 `reviewer` 和 `scores` 十项评分，按顺序权重为 10、15、15、15、10、10、10、5、5、5。每项 6 至 10 分，加权总分至少 80。达标后 `canRender` 为真，但尚未发布。 |
 
 使用 `render_video` 默认输出路径，或指定工程 `exports/` 直属目录下的新 MP4 文件名。用户审看并同意后，调用 `approve_gate`，在普通审批字段之外附带 `gate: G8` 和本次结果的 `production.renderHash` 作为 `renderHash`。仅最新匹配的候选文件可以发布，`gate_status.released` 标识具体文件。删除或替换该文件后再次查询会看到 G8 失效。
 
@@ -66,4 +66,10 @@ G3 要覆盖全部 cue，至少包含三种景别，节拍间距不超过 3000 m
 
 - `project.json` 中的 `production.gateStatus` 是最近制片写入时的快照。`gate_status` 与渲染入口会重新检查文件，不在只读查询时修改工程。上游变化使后续阶段失效；原样重试不重复审批。当前按整片失效，不按单镜头增量更新。
 - G7 校验报告完整性和构建关联，尚未自动测出全部像素、运动及音频指标。G8 校验评分和文件关联，不验证审读人身份。不得用测试夹具代替真实验收。
-- 题材包目前提供声明和静态检查。完整历史字体与样式、地图数据、2D 运镜运行时和逐帧自动质检仍属于后续工作。分镜中的相机指令需要场景实现。
+- 题材包目前提供声明和静态检查。完整历史字体与样式、地形和逐帧自动质检仍属于后续工作。
+
+## 离线地图
+
+场景模块从 `cv/carto` 导入 `loadGeoPack` 和 `createCartoStage`。在 `init` 使用 `const pack = await loadGeoPack('southwest-china')`，再用 `stage = createCartoStage(canvas, { pack, gazetteer: props.gazetteer })` 创建地图。`stage.rivers({ emphasize: ['Wu'] })` 按数据源名称强调河流。`stage.addRoute({ id: 'tour', waypoints: ['a','b'], durationMs: 3000 })` 使用地名库中的 ID。每帧调用 `stage.render(view, timeMs)`；`stage.resolveTarget('tour.head', timeMs)` 返回当前位置。
+
+内置包只包含 13 个现代概化水系要素，没有单独标注的赤水河，不能用作历史河道精度证明。重建方法见 [数据来源](../../packages/visual-skills/geo/southwest-china/ATTRIBUTION.md)。

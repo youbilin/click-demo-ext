@@ -1,0 +1,34 @@
+{
+  "id": "southwest-china",
+  "bbox": [
+    101.5,
+    24.5,
+    109.5,
+    30.5
+  ],
+  "worldSize": [
+    3840,
+    2880
+  ],
+  "projection": {
+    "kind": "lcc",
+    "lat1": 25,
+    "lat2": 30,
+    "lon0": 105.5
+  },
+  "layers": {
+    "rivers": {
+      "file": "rivers.geojson",
+      "sha256": "d421d876174dae0714af94b25952207ebbe9df42964d9febdb090316847a0760"
+    }
+  },
+  "attribution": [
+    "Natural Earth 5.1.2, 1:10m rivers and lake centerlines (public domain)"
+  ],
+  "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_rivers_lake_centerlines.geojson",
+  "sha256": "bb854a900ecbd3b408df46d5e16e3e0f974ba55993f9d8b5c26e855273c0905a",
+  "license": "https://www.naturalearthdata.com/about/terms-of-use/",
+  "limitations": [
+    "Generalized modern hydrography, not historical survey data. No separate Chishui River feature."
+  ]
+}

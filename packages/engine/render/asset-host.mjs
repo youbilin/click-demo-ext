@@ -29,6 +29,7 @@ export function sceneDocument(source, baseUrl, options = {}) {
       'd3-shape': `${runtime}dist/d3-shape.js`,
       shiki: `${runtime}dist/shiki.js`,
       'cv/kit': `${runtime}kit/index.js`,
+      'cv/carto': `${runtime}kit/carto.js`,
       'cv/stage-3d': `${runtime}kit/stage-3d.js`,
       'cv/prefabs-3d': `${runtime}kit/prefabs-3d.js`,
       'cv/stage-25d': `${runtime}kit/stage-25d.js`,
@@ -75,6 +76,12 @@ export async function createAssetHost(info, safeFrames = {}) {
           height: info.embed.height,
           runtimeMeta: { style: resolvedStyle, renderTier: 'preview' },
         })));
+        return;
+      }
+      if (route === 'geo/southwest-china/pack.json' || route === 'geo/southwest-china/rivers.geojson') {
+        const file = localFile(join(ROOT, 'packages/visual-skills/geo'), name);
+        res.setHeader('Content-Type', 'application/json');
+        createReadStream(file).on('error', () => res.destroy()).pipe(res);
         return;
       }
       if (route.startsWith('style/')) {
