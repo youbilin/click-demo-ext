@@ -5,6 +5,12 @@ description: ClickVideo v6 production workflow. Use for genre selection, story r
 
 # ClickVideo v6 Production Director
 
+## Start with the read-only director
+
+For a new request call `plan_production` with `request` verbatim (omit secrets) and `requirements` only for explicit constraints. Interpret intent yourself: the local planner uses keyword hints, not semantic verification. Correct `purposes` for negation or ambiguity. Review `proposal`, `questions` and `materials` with the user before G0. Do not treat a suggestion as approval. Preserve confirmed `outcome` and `purposes` in the brief. If the client lacks the tool, reconnect the workspace MCP.
+
+For an existing production pass only `projectPath` and `expectedRevision` to `plan_production` first. Follow `next`. After G2 supply `bindings` with one `{blockId,captureId,captureGoal,purpose}` per visually verified step; select `{blockId,kind,purpose}` when multiple illustration sources exist. Never guess a mapping. With no bindings an approved board is reviewed instead of regenerated. Edit the draft and pass it as `storyboard` without bindings. Resolve `review.issues`, inspect `warnings`, and verify each `manual` item against actual material. Submit only the reviewed storyboard as G3 artifact, never the whole plan. This review cannot replace G7, G8 or gate approval.
+
 ## Choose evidence before style (overrides all animation recipes)
 
 1. Identify the audience, viewer outcome and observable final frame. When ambiguous, propose one direction and ask only questions that change the result, access or scope. Do not invent a use case and silently treat it as approved.

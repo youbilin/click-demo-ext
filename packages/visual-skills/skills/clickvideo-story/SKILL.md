@@ -3,7 +3,9 @@ name: clickvideo-story
 description: ClickVideo v5 Audience Profiling (Checkpoint 0) & Plain-Language Scriptwriter — enforces decode-explainer's everyday analogy ladder so non-technical viewers effortlessly grasp abstract concepts with zero PPT text walls.
 ---
 
-# ClickVideo v5 Story & Audience Craft (`Checkpoint 0`)
+# ClickVideo v6 Story & Audience Craft (`Checkpoint 0`)
+
+Use `plan_production` before writing. Keep user statements separate from hypotheses, refine the viewer outcome and resolve access to evidence. Give each mandatory point a G1 fact with `covers`, then reference its ID in the relevant block's `factRefs`. Write a block per intended shot with timed `[cue:id]` markers; verify the final result against real pixels. Check the returned `review.coverage` after G2. A link proves traceability, not truth. The explanation recipes below never mandate an animation in place of real evidence.
 
 ## Mandatory Rule: Lock Audience Before Writing One Word of Script
 For v6 follow `clickvideo-workflow` first. Preview `plan_story_brief` with `previewOnly: true`. Establish audience, the viewer question, intended outcome and visual sources before writing. For tasks inspect the actual starting state, action and result before narrating. Never invent UI, measurements or a fictional scenario to fill missing requirements. Ask for material or revise scope with the user if a required result cannot be shown. Analogy rules below apply only to explanations.

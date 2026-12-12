@@ -23,7 +23,7 @@ const signals = [
 export function planSources(brief, purposes) {
   const { captureGoals = [], visualMode } = brief;
   const kinds = new Set(purposes);
-  if (visualMode !== 'illustration' || captureGoals.length) kinds.add('browser');
+  if (['capture','mixed'].includes(visualMode) || captureGoals.length) kinds.add('browser');
   if (visualMode !== 'capture' && ![...kinds].some(k => routes[k][2] === 'code-scene')) kinds.add('diagram');
   return [...kinds].flatMap(kind => {
     const [reason, next, sceneType] = routes[kind];

@@ -52,7 +52,11 @@ node packages/engine/bridge/serve.mjs
 
 ### 先预览需求
 
-新项目用 `init_production` 指定目录和题材。已有项目先调用 `gate_status`。下面是 `plan_story_brief` 的参数示例：
+新需求先调用只读的 `plan_production`，例如 `{"request":"用浏览器介绍网站免费功能","requirements":{"audience":"general-public"}}`。它根据关键词和显式约束提出建议，不会自动打开浏览器、写入项目或批准方案。核对 `proposal` 和 `materials`，确认受众、结果、素材权限和范围。连续录屏不能直接通过当前 G6，不能默默换成模拟界面。
+
+新项目用 `init_production` 指定目录和题材。已有项目用 `plan_production` 传 `projectPath` 查询下一关。G2 批准后按真实帧填写 `bindings`，例如 `[{"blockId":"b1","captureId":"实际步骤ID","captureGoal":"G0目标原文"}]`。编辑返回的 `storyboard` 后单独传回同一工具复核，检查 `review.issues`、`warnings`、`manual`，再把分镜交给 G3。未绑定的真实目标不会生成替代动画。详见[实施计划](docs/v6/DIRECTOR_IMPLEMENTATION_PLAN.md)。
+
+下面是 `plan_story_brief` 的参数示例：
 
 ```json
 {

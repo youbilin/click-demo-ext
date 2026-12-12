@@ -137,6 +137,18 @@ export function gateStatus(path, options = {}) {
   checkRevision(info.project, options);
   return describe(info.project, inspect(info));
 }
+export function planningInputs(path, options = {}) {
+  const info = readProject(path), { project, projectDir } = info;
+  checkRevision(project, options);
+  const state = inspect(info);
+  if (state.mode === 'legacy') throw new Error('Call init_production first.');
+  const approved = gate => state.gates[gate].status === 'approved';
+  return { project, status: describe(project, state), genre: resolveGenre(state.genreId),
+    brief: approved('G0') ? load(projectDir, 'brief.json') : null,
+    ledger: approved('G1') ? load(projectDir, 'facts.json') : null,
+    gazetteer: approved('G1') ? load(projectDir, 'gazetteer.json') : null,
+    savedBoard: approved('G3') ? load(projectDir, 'storyboard.json') : null };
+}
 function checkRevision(project, options) {
   if (options.expectedRevision !== undefined && options.expectedRevision !== project.revision) throw new Error('The project changed. Reload before editing.');
 }

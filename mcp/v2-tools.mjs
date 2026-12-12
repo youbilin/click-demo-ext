@@ -8,7 +8,8 @@ import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInput
 import { listVisualSkills, addCodeSceneChecked, addPresetSceneChecked } from '../packages/engine/scenes.mjs';
 import { listAllStyleSkills, listBgmTracks, resolveStyleSkill } from '../packages/engine/assets-library.mjs';
 import { applyStylePresetToProject } from '../packages/engine/style-resolver.mjs';
-import { initProduction, gateStatus, submitGateArtifact, approveGate, GATES } from '../packages/engine/production.mjs';
+import { initProduction, gateStatus, submitGateArtifact, approveGate, planningInputs, GATES } from '../packages/engine/production.mjs';
+import { planStoryboard } from '../packages/engine/storyboard-planner.mjs';
 import { GENRES } from '../packages/engine/genre-resolver.mjs';
 import { planStoryBrief } from '../packages/engine/story-brief.mjs';
 import { planRequest, sourceKinds } from '../packages/engine/production-planner.mjs';
@@ -35,12 +36,15 @@ const production = { genreId: enumeration(GENRES), mode: enumeration(['strict', 
 const phrases = { type: 'array', maxItems: 100, items: { ...string, minLength: 1, maxLength: 1000 } };
 const purposes = { type: 'array', items: enumeration(sourceKinds), maxItems: 7 };
 export const V2_TOOLS = [
-  tool('plan_production', 'Read-only starting point. Pass the original request, only explicit requirements, and optional source purposes. Review suggestions and missing evidence with the user. Never approves, records or writes.', {
+  tool('plan_production', 'Read-only: pass request plus explicit requirements for a proposal OR projectPath for material gaps, G3 draft and review. Bind each verified capture to a block and goal via bindings; pass storyboard to review edits. No approval or writes.', {
+    bindings: { type: 'array', maxItems: 400, items: { type: 'object', required: ['blockId'], additionalProperties: false,
+      properties: { blockId: string, kind: enumeration(sourceKinds), captureId: string, captureGoal: string, purpose: string } } },
+    storyboard: { type: 'object', required: ['shots'], properties: { shots: { type: 'array', maxItems: 400, items: object } } },
     request: { ...string, maxLength: 16000 }, purposes,
     requirements: { type: 'object', additionalProperties: false, properties: { topic: string, genreId: production.genreId,
       audience: enumeration(AUDIENCE_PROFILES), keyQuestion: string, outcome: string, durationTargetSec: number(1, 1800),
       visualMode: enumeration(visualModes), captureGoals: phrases, mustInclude: phrases, mustAvoid: phrases } },
-  }, ['request'], true),
+  }, [], true),
   tool('init_production', 'Create or upgrade a workspace to a v6 production. Default: strict. Draft skips G4/G5 and watermarks renders.', { ...production, title: string, canvas: object }, ['projectPath','genreId']),
   tool('gate_status', 'Check gates and available captures (sceneId, durationMs including hold, status). G3 shots for real UI require captureId=sceneId and captureGoal from G0. Review pixels with get_step_screenshot.', {}, ['projectPath'], true),
   tool('submit_gate_artifact', 'Submit v6 gate JSON. G2 reads script blocks, G4/G5 read production media, G6 checks actual scenes. Submit {} for these gates.', { gate: enumeration(GATES), artifact: object }, ['projectPath','gate','artifact']),
@@ -189,7 +193,11 @@ export async function handleV2Tool(name, args, context) {
       return textResult({ ...gateStatus(path), projectPath: path, revision: saved.revision });
     }
     case 'gate_status': return textResult(gateStatus(path, options));
-    case 'plan_production': return textResult(planRequest(args));
+    case 'plan_production': {
+      if (path && (args.request != null || args.requirements || args.purposes)) throw new Error('Use projectPath or request separately.');
+      if (!path && (args.bindings || args.storyboard)) throw new Error('Review requires projectPath.');
+      return textResult(path ? planStoryboard(planningInputs(path, options), args) : planRequest(args));
+    }
     case 'submit_gate_artifact': return textResult(await submitGateArtifact(path, options));
     case 'approve_gate': return textResult(approveGate(path, options));
     case 'create_project': {
