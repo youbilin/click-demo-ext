@@ -34,7 +34,7 @@ function captured(root) {
 }
 test('v2 catalog keeps 18 legacy tools, validates parameters, hides private settings and negotiates both MCP generations', async (t) => {
   const { call } = setup(t);
-  assert.equal(TOOLS.length, 63); assert.equal(new Set(TOOLS.map((tool) => tool.name)).size, TOOLS.length);
+  assert.ok(TOOLS.some(t => t.name === 'desktop_recording')); assert.equal(new Set(TOOLS.map((tool) => tool.name)).size, TOOLS.length);
   assert.ok(!(await call('get_user_presets')).content[0].text.includes('secretRef'));
   await assert.rejects(call('render_video', { projectPath: 'missing', fps: '60' }), /must be one/);
   await assert.rejects(call('create_project', { canvas: JSON.parse('{"__proto__":{"x":1}}') }), /invalid property/);

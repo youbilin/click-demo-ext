@@ -121,6 +121,19 @@ export async function startBridge(options = {}) {
         return send(res, 200, { token, port, scope: 'studio' });
       }
       authorize(req, path);
+      if (path === '/v1/desktop/recording' && req.method === 'POST') {
+        if (!options.onRecording) throw new Error('Open an updated ClickVideo Desktop, not the standalone Engine.');
+        const { action, scope = 'window', sessionId } = await jsonBody(req);
+        if (!['selector','status','pause','resume','result','stop'].includes(action) || !['window','display','region'].includes(scope)) throw new Error('Invalid recording request.');
+        if (!['selector','status'].includes(action) && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 256)) throw new Error('Read status first and supply sessionId.');
+        const reply = await options.onRecording({ action, scope, sessionId });
+        if (!reply?.ok) throw new Error(reply?.message || 'Recorder did not confirm the operation.');
+        const s = reply.snapshot;
+        return send(res, 200, s ? { status: s.status, recording: s.recording, paused: s.paused, sessionId: s.sessionId,
+          captureMode: s.captureMode, stepCount: s.stepCount, canRetry: s.canRetry,
+          ...(action === 'stop' && !s.recording && !s.canRetry && s.sessionId === sessionId && projectKey(sessionId)
+            ? { projectPath: listWorkspaceProjects(workspaceDir).find(row => row.projectId === sessionId)?.projectPath } : {}) } : { status: reply.status });
+      }
       if (await studio.route(req, res, url, { body: jsonBody, send, origin: `http://127.0.0.1:${port}` })) return;
       if (path === '/v1/events/ws-ticket' && req.method === 'POST') { const ticket = randomBytes(24).toString('base64url'); tickets.set(ticket, { projectId: '*', origin, expires: Date.now() + 10000 }); return send(res, 200, { ticket }); }
       if (path === '/v1/health') { const hw = await probeHardwareEncoders().catch(() => ({ selected: 'libx264', available: ['libx264'] })); const media = detectMediaBinaries(); return send(res, 200, { ok: true, version: '3.0.0', workspaceDir, capabilities: ['projects', 'events', 'tts', 'covers', 'render', 'dubbing'], runtime: { ...media, browser: detectBrowserInfo(), hwEncoder: hw.selected, availableEncoders: hw.available } }); }

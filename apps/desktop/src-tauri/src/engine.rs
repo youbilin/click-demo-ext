@@ -1,7 +1,7 @@
 use crossbeam_channel::bounded;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
@@ -29,6 +29,7 @@ pub struct EngineRuntime {
 pub enum EngineIpcMessage {
     Ready(EngineRuntime),
     Event(Value),
+    Recording(Value),
 }
 
 pub fn parse_ipc_line(line: &str) -> Option<EngineIpcMessage> {
@@ -39,6 +40,7 @@ pub fn parse_ipc_line(line: &str) -> Option<EngineIpcMessage> {
             Some(EngineIpcMessage::Ready(runtime))
         }
         "event" => Some(EngineIpcMessage::Event(parsed.get("event")?.clone())),
+        "recording" => Some(EngineIpcMessage::Recording(parsed)),
         _ => None,
     }
 }
@@ -256,6 +258,17 @@ impl EngineSupervisor {
                             EngineIpcMessage::Event(event) => {
                                 handle_engine_event(&app_handle, event);
                             }
+                            EngineIpcMessage::Recording(request) => {
+                                let result = recording_request(&app_handle, &request)
+                                    .unwrap_or_else(|message| json!({"ok": false, "message": message}));
+                                let reply = json!({"id": request["id"], "result": result});
+                                let state = app_handle.state::<crate::AppState>();
+                                if let Ok(mut guard) = state.engine.slot.lock() {
+                                    if let Some(stdin) = guard.as_mut().and_then(|r| r.stdin.as_mut()) {
+                                        let _ = writeln!(stdin, "{reply}");
+                                    }
+                                };
+                            }
                         }
                     }
                     line.clear();
@@ -313,6 +326,34 @@ impl Drop for EngineSupervisor {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+fn recording_request(app: &AppHandle, request: &Value) -> Result<Value, String> {
+    let state = app.state::<crate::AppState>();
+    let recorder = &state.recording;
+    let action = request["action"].as_str().unwrap_or_default();
+    let session = request["sessionId"].as_str();
+    let snapshot = match action {
+        "selector" => {
+            let scope = request["scope"].as_str().unwrap_or("window");
+            if !matches!(scope, "window" | "display" | "region") {
+                return Err("Invalid capture scope".into());
+            }
+            return Ok(tauri::async_runtime::block_on(crate::desktop_open_selector(
+                app.clone(), Some(scope.to_owned()),
+            )));
+        }
+        "status" => recorder.snapshot(),
+        _ if session.is_none() => return Err("Missing recording session".into()),
+        "pause" | "resume" => recorder.pause_session(app, action == "pause", session)?,
+        "stop" => recorder.stop_session(app, session)?,
+        "result" => {
+            recorder.capture_session_result(session)?;
+            return Ok(json!({"ok":true,"status":"queued"}));
+        }
+        _ => return Err("Unknown recording action".into()),
+    };
+    Ok(json!({"ok":true, "snapshot":snapshot}))
 }
 
 fn handle_engine_event(app: &AppHandle, event: Value) {
@@ -376,6 +417,8 @@ mod tests {
 
     #[test]
     fn parses_ready_and_event_ipc_lines() {
+        let request = json!({"type":"recording", "id":"test", "action":"status"});
+        assert_eq!(parse_ipc_line(&request.to_string()), Some(EngineIpcMessage::Recording(request)));
         let ready = parse_ipc_line(
             r#"{"type":"ready","runtime":{"port":17890,"token":"cv_loc_test","workspaceDir":"C:\\ws","instanceId":"abc","pid":42}}"#,
         )

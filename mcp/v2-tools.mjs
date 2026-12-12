@@ -36,6 +36,9 @@ const production = { genreId: enumeration(GENRES), mode: enumeration(['strict', 
 const phrases = { type: 'array', maxItems: 100, items: { ...string, minLength: 1, maxLength: 1000 } };
 const purposes = { type: 'array', items: enumeration(sourceKinds), maxItems: 7 };
 export const V2_TOOLS = [
+  tool('desktop_recording', 'Control ClickVideo Desktop. selector opens the visible picker only; the user chooses scope, steps/video and audio and confirms. Check status for sessionId before pause/resume/result/stop. result queues a step, not a video snapshot. Never retry blindly after a timeout.', {
+    action: enumeration(['selector','status','pause','resume','result','stop']), scope: enumeration(['window','display','region']), sessionId: string,
+  }, ['action']),
   tool('plan_production', 'Read-only: pass request plus explicit requirements for a proposal OR projectPath for material gaps, G3 draft and review. Bind each verified capture to a block and goal via bindings; pass storyboard to review edits. No approval or writes.', {
     bindings: { type: 'array', maxItems: 400, items: { type: 'object', required: ['blockId'], additionalProperties: false,
       properties: { blockId: string, kind: enumeration(sourceKinds), captureId: string, captureGoal: string, purpose: string } } },
@@ -193,6 +196,8 @@ export async function handleV2Tool(name, args, context) {
       return textResult({ ...gateStatus(path), projectPath: path, revision: saved.revision });
     }
     case 'gate_status': return textResult(gateStatus(path, options));
+    case 'desktop_recording': return textResult(await bridgeRequest('/v1/desktop/recording', { configDir, method: 'POST', timeoutMs: 50000,
+      body: { action: args.action, scope: args.scope, sessionId: args.sessionId } }));
     case 'plan_production': {
       if (path && (args.request != null || args.requirements || args.purposes)) throw new Error('Use projectPath or request separately.');
       if (!path && (args.bindings || args.storyboard)) throw new Error('Review requires projectPath.');

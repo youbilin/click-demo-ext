@@ -2116,7 +2116,14 @@ impl RecordingController {
     }
 
     pub fn set_paused(&self, app: &AppHandle, next_paused: bool) -> RecordingSnapshot {
+        self.pause_session(app, next_paused, None).unwrap_or_default()
+    }
+
+    pub fn pause_session(&self, app: &AppHandle, next_paused: bool, expected: Option<&str>) -> Result<RecordingSnapshot, String> {
         if let Ok(guard) = self.active.lock() {
+            if expected.is_some() && guard.as_ref().map(|a| a.session_id.as_str()) != expected {
+                return Err("Recording session changed".into());
+            }
             if let Some(act) = guard.as_ref() {
                 if !next_paused && self.has_pending_save() {
                     if let ActiveWorkerKind::Steps { worker_tx, .. } = &act.worker {
@@ -2129,14 +2136,21 @@ impl RecordingController {
         }
         let snap = self.snapshot();
         let _ = app.emit("clickdemo://recording-status", &snap);
-        snap
+        Ok(snap)
     }
 
     pub fn capture_manual_result(&self) -> Result<(), String> {
+        self.capture_session_result(None)
+    }
+
+    pub fn capture_session_result(&self, expected: Option<&str>) -> Result<(), String> {
         let guard = self.active.lock().map_err(|e| e.to_string())?;
         let Some(act) = guard.as_ref() else {
             return Err("No active recording".to_string());
         };
+        if expected.is_some_and(|id| id != act.session_id || act.paused.load(Ordering::Relaxed)) {
+            return Err("Recording session changed or paused".into());
+        }
         match &act.worker {
             ActiveWorkerKind::Steps { worker_tx, .. } => worker_tx
                 .try_send(WorkerMsg::CaptureResult)
@@ -2168,12 +2182,21 @@ impl RecordingController {
     }
 
     pub fn stop_recording(&self, app: &AppHandle) -> RecordingSnapshot {
-        let taken = self
-            .active
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take());
+        self.stop_session(app, None).unwrap_or_default()
+    }
 
+    pub fn stop_session(&self, app: &AppHandle, expected: Option<&str>) -> Result<RecordingSnapshot, String> {
+        let taken = {
+            let mut guard = self.active.lock().map_err(|e| e.to_string())?;
+            if expected.is_some() && guard.as_ref().map(|a| a.session_id.as_str()) != expected {
+                return Err("Recording session changed".into());
+            }
+            guard.take()
+        };
+        Ok(self.finish_recording(app, taken))
+    }
+
+    fn finish_recording(&self, app: &AppHandle, taken: Option<ActiveRecording>) -> RecordingSnapshot {
         let Some(mut active) = taken else {
             close_hud_window(app);
             return RecordingSnapshot::default();
