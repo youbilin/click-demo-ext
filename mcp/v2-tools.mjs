@@ -10,7 +10,7 @@ import { listAllStyleSkills, listBgmTracks, resolveStyleSkill } from '../package
 import { applyStylePresetToProject } from '../packages/engine/style-resolver.mjs';
 import { initProduction, gateStatus, submitGateArtifact, approveGate, planningInputs, renderRoughCut, GATES } from '../packages/engine/production.mjs';
 import { planStoryboard } from '../packages/engine/storyboard-planner.mjs';
-import { inventory, documentAsset } from '../packages/engine/project-assets.mjs';
+import { inventory, documentAsset, searchAssets, reuseAsset } from '../packages/engine/project-assets.mjs';
 import { desktopFlow } from '../packages/engine/desktop-flow.mjs';
 import { GENRES } from '../packages/engine/genre-resolver.mjs';
 import { planStoryBrief } from '../packages/engine/story-brief.mjs';
@@ -41,6 +41,13 @@ const workflow = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'ob
   required: ['action','kind','result'], properties: { action: phrases.items, kind: enumeration(captureKinds), result: phrases.items,
     access: enumeration(['available','unknown','blocked']) } } };
 export const V2_TOOLS = [
+  tool('search_project_assets', 'Search documented media in selected projects by name, attribution or license. Group exact copies by SHA-256. Excludes missing, modified and raw event files.', {
+    projectPaths: { type: 'array', minItems: 1, maxItems: 32, items: phrases.items }, query: string, kind: enumeration(['image','video','audio','model']),
+    offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
+  }, ['projectPaths'], true),
+  tool('reuse_project_asset', 'Copy one documented asset to another project after privacy and rights confirmation. Preserve attribution without adding a timeline clip or recording evidence.', {
+    sourceProjectPath: phrases.items, sourceRevision: common.expectedRevision, src: string, digest: string, rightsConfirmed: boolean,
+  }, ['projectPath','expectedRevision','sourceProjectPath','sourceRevision','src','digest','rightsConfirmed']),
   tool('rework_production_shot', 'After review, supply the three frame hashes, issue and complete revised scene source with all its assets. Recheck before committing and return a checkpoint and replacement frames. Recorded evidence requests a retake. No approval.', {
     shotId: string, issue: phrases.items, hashes: { type: 'array', minItems: 3, maxItems: 3, items: string },
     source: { ...string, maxLength: 2097152 }, props: object,
@@ -227,6 +234,8 @@ export async function handleV2Tool(name, args, context) {
       return mediaResult(await reworkShot(path, options), textResult);
     }
     case 'list_project_assets': return textResult(inventory(path, options));
+    case 'search_project_assets': return textResult(searchAssets({ ...options, projectPaths: args.projectPaths.map(p => resolvePath(p)) }));
+    case 'reuse_project_asset': return textResult(reuseAsset(path, { ...options, sourceProjectPath: resolvePath(args.sourceProjectPath) }));
     case 'document_project_asset': return textResult(documentAsset(path, options));
     case 'render_rough_cut': return textResult(await renderRoughCut(path, options));
     case 'review_production_shot': {

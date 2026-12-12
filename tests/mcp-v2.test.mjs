@@ -32,6 +32,28 @@ function captured(root) {
   project.tracks.visual[0].frame = { ...project.tracks.visual[0].frame, before, after: before };
   writeProject(projectPath, project); return projectPath;
 }
+test('cross-project reuse groups identical files and verifies credits, permissions, revisions and bytes', async t => {
+  const { call, workspaceDir } = setup(t);
+  const origin = captured(workspaceDir), target = join(workspaceDir, 'destination');
+  const initial = writeProject(target, createProject());
+  const list = () => call('search_project_assets', { projectPaths: [origin,target], kind: 'image', query: 'Example' });
+  assert.equal((await list()).total, 0);
+  const { items: [item], revision } = await call('list_project_assets',{ projectPath: origin });
+  const { src, digest } = item;
+  const credit = await call('document_project_asset', { projectPath: origin, expectedRevision: revision, source: 'Example', license: 'own', src, digest });
+  const reuse = opts => call('reuse_project_asset', { projectPath: target, expectedRevision: initial.revision, sourceProjectPath: origin,
+    sourceRevision: credit.revision, src, digest, rightsConfirmed: true, ...opts });
+  await assert.rejects(reuse({ rightsConfirmed: false }), /permission/);
+  await assert.rejects(reuse({ sourceRevision: revision }), /changed/);
+  const result = await reuse();
+  assert.ok(result.copied);
+  assert.equal((await reuse({expectedRevision: result.revision})).copied, false);
+  assert.equal((await list()).items[0].copies.length, 2);
+  assert.equal(readProject(target).project.tracks.visual.length, 0);
+  writeFileSync(join(origin,src),'changed');
+  await assert.rejects(reuse({expectedRevision: result.revision}), /changed/);
+  assert.equal((await list()).items[0].copies.length,1);
+});
 test('asset inventory tracks references, rights and replaced content across revisions', async t => {
   const { call, workspaceDir } = setup(t), projectPath = captured(workspaceDir);
   const project = readProject(projectPath).project;
