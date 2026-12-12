@@ -30,6 +30,8 @@ export function sceneDocument(source, baseUrl, options = {}) {
       shiki: `${runtime}dist/shiki.js`,
       'cv/kit': `${runtime}kit/index.js`,
       'cv/carto': `${runtime}kit/carto.js`,
+      'cv/camera2d': `${runtime}kit/camera2d.js`,
+      'cv/labels': `${runtime}kit/labels.js`,
       'cv/stage-3d': `${runtime}kit/stage-3d.js`,
       'cv/prefabs-3d': `${runtime}kit/prefabs-3d.js`,
       'cv/stage-25d': `${runtime}kit/stage-25d.js`,

@@ -73,3 +73,26 @@ G3 要覆盖全部 cue，至少包含三种景别，节拍间距不超过 3000 m
 场景模块从 `cv/carto` 导入 `loadGeoPack` 和 `createCartoStage`。在 `init` 使用 `const pack = await loadGeoPack('southwest-china')`，再用 `stage = createCartoStage(canvas, { pack, gazetteer: props.gazetteer })` 创建地图。`stage.rivers({ emphasize: ['Wu'] })` 按数据源名称强调河流。`stage.addRoute({ id: 'tour', waypoints: ['a','b'], durationMs: 3000 })` 使用地名库中的 ID。每帧调用 `stage.render(view, timeMs)`；`stage.resolveTarget('tour.head', timeMs)` 返回当前位置。
 
 内置包只包含 13 个现代概化水系要素，没有单独标注的赤水河，不能用作历史河道精度证明。重建方法见 [数据来源](../../packages/visual-skills/geo/southwest-china/ATTRIBUTION.md)。
+
+## 镜头与标签
+
+```js
+import { createCamera2D } from 'cv/camera2d';
+import { createLabels } from 'cv/labels';
+
+// init: register routes before resolving their heads.
+const camera = createCamera2D({ viewport: [canvas.width, canvas.height], world: stage.worldSize,
+  resolve: stage.resolveTarget, keyframes: props.shot.camera, cues: props.cueTimesMs });
+const labels = createLabels(canvas.getContext('2d'));
+labels.add({ id: 'a', text: 'A', anchor: stage.resolveTarget('a'), prefer: ['NE'] });
+labels.obstacle({ x: 0, y: 0, w: 160, h: 44 });
+
+function seek(timeMs) {
+  const view = camera.at(timeMs);
+  stage.render(view, timeMs);
+  labels.layout(view);
+  labels.draw();
+}
+```
+
+时间取镜头内 `at`、`atMs` 或 `cues` 映射的毫秒数。关键帧须按时间排列。`zoom` 为世界单位对应的画布像素数，默认限制在世界范围内。支持 `hold`、`flyTo`、`pan`（提供 `to`）、`frame`、`pushIn`、`pullOut` 和 `follow`。跟随目标可为 `tour.head`，`lagMs` 和 `lookahead` 单位均为毫秒。`flyTo` 用平滑插值和指数缩放。标签按优先级避让已放置文字、矩形障碍和底部 18% 字幕区，隐藏原因见 `labels.report()`。暂未支持自动路线避让、景深、震动与视差。

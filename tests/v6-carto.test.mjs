@@ -45,14 +45,20 @@ test('sandbox imports offline map and reverse-seeks a moving route', { skip: !br
   writeProject(dir,createProject({ title:'Carto' }));
   const source = `<canvas width=960 height=540></canvas><script type=module>
     import { loadGeoPack, createCartoStage } from 'cv/carto';
-    let stage;
+    import { createCamera2D } from 'cv/camera2d';
+    import { createLabels } from 'cv/labels';
+    let stage, camera, labels;
     window.__CLICKVIDEO_SCENE__ = {
       async init(){
         const pack = await loadGeoPack('southwest-china');
         stage = createCartoStage(document.querySelector('canvas'), {pack});
         stage.addRoute({id:'demo',durationMs:2000,width:24,waypoints:[{via:[103,26]},{via:[108,29]}]});
+        camera = createCamera2D({viewport:[960,540],world:stage.worldSize,resolve:stage.resolveTarget,
+          keyframes:[{op:'follow',target:'demo.head',zoom:0.48,lagMs:140}]});
+        labels = createLabels(document.querySelector('canvas').getContext('2d'));
+        labels.add({id:'start',text:'Start',anchor:stage.resolveTarget('demo.head',0)});
       },
-      seek(t){ stage.render({},t); },destroy(){}
+      seek(t){ const view = camera.at(t); stage.render(view,t); labels.layout(view); labels.draw(); },destroy(){}
     };</script>`;
   const result = await addCodeSceneChecked(dir,{ source, durationMs:2000 });
   assert.ok(!result.images[0].bytes.equals(result.images[2].bytes));
