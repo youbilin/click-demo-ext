@@ -178,6 +178,26 @@ test('brief preview is read-only; direct submissions enforce the same visual con
   assert.match((await submit(dir,'G0',{ ...brief, visualMode: 'mixed' })).issues.join(';'), /captureGoals/);
 });
 
+test('early capture preview checks privacy, recording types and G0 without granting approvals', { skip: !binaries.ffmpeg.available || !binaries.ffprobe.available }, async t => {
+  const dir = workspace(t);
+  const { createCanvas } = createRequire(new URL('../packages/engine/package.json', import.meta.url))('@napi-rs/canvas');
+  initProduction(dir, { project: { tracks: { visual: [{ id:'step', frameId:'step', type:'capture-step', captureStatus:'ready', durationMs:400, holdMs:600, frame:{before:'frames/a.png'} }] } } });
+  atomicWrite(join(dir,'frames/a.png'),createCanvas(80,60).toBuffer('image/png'));
+  const preview = (privacyReviewed = true) => handleToolCall('render_capture_preview', { projectPath:dir, configDir:dir, privacyReviewed, expectedRevision:readProject(dir).project.revision });
+  await assert.rejects(preview(), /G0/);
+  assert.ok((await submit(dir,'G0',{ ...brief, visualMode:'capture', captureGoals:['open'] })).ok);
+  await assert.rejects(preview(false), /privacy/);
+  const before = gateStatus(dir);
+  const result = JSON.parse((await preview()).content[0].text);
+  assert.equal(result.production.watermark,'DRAFT');
+  assert.ok(existsSync(result.outputPath));
+  assert.deepEqual(gateStatus(dir), before);
+  assert.equal(existsSync(join(dir,'production/qa/render.json')),false);
+  const project = readProject(dir).project;
+  project.tracks.visual.push({type:'code-scene',entry:'scenes/no.html',durationMs:400});
+  writeProject(dir, project);
+  await assert.rejects(preview(), /only recorded/);
+});
 test('capture goals require distinct recorded shots; frame replacement invalidates approved storyboard', async t => {
   const dir = workspace(t);
   const { createCanvas } = createRequire(new URL('../packages/engine/package.json', import.meta.url))('@napi-rs/canvas');

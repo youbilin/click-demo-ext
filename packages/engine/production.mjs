@@ -444,6 +444,39 @@ export function approveGate(path, options = {}) {
 
 // Only the fixed preview path below may request an early, watermarked render.
 const roughCut = Symbol('rough-cut');
+const capturePreview = Symbol('capture-preview');
+function previewBoard(info, state) {
+  if (!['machine-passed','approved'].includes(state.gates.G0.status)) blocked('G0');
+  const captures = captureInventory(info.project);
+  if (!captures.length || captures.length !== info.project.tracks.visual.length || info.project.tracks.webcam.length) {
+    throw new Error('Capture preview requires only recorded scenes and no webcam.');
+  }
+  return { shots: captures.map(c => ({ id: c.sceneId, captureId: c.sceneId, durationMs: c.durationMs })) };
+}
+
+export async function renderCapturePreview(path, { expectedRevision, privacyReviewed, signal, configDir, onProgress }) {
+  if (privacyReviewed !== true) throw new Error('Review capture and audio privacy before previewing.');
+  const info = readProject(path);
+  checkRevision(info.project, { expectedRevision });
+  const state = inspect(info);
+  if (state.mode === 'legacy') throw new Error('Initialize production first.');
+  const board = previewBoard(info, state);
+  const mediaHash = input => hash([fingerprint(input, 'G6'), input.project.tracks.visual.map(s =>
+    captureKind(s) === 'continuous' ? trackMedia(input.projectDir, [s, { src: s.eventsSrc }]) : trackMedia(input.projectDir, frameInputs(s)))]);
+  const initial = mediaHash(info);
+  const issues = await checkBuild(info, board, resolveGenre(state.genreId));
+  if (issues.length) throw new Error(issues.join('; '));
+  const [w,h] = animaticSize(info.project);
+  const { renderVideo } = await import('./render/stage-composer.mjs');
+  const outputPath = resolveProjectAsset(info.projectDir, `exports/previews/capture_${randomUUID()}.mp4`);
+  const result = await renderVideo(info, { [capturePreview]: true, signal, configDir, onProgress, outputPath,
+    width: w * 2, height: h * 2, fps: 30, preset: 'draft', titleCards: false, audio: true, encoder: 'libx264' });
+  const current = readProject(path);
+  checkRevision(current.project, { expectedRevision });
+  previewBoard(current, inspect(current));
+  if (mediaHash(current) !== initial) throw new Error('Media changed during preview.');
+  return { ...result, revision: info.project.revision, captureCount: board.shots.length, reviewed: false };
+}
 export async function renderRoughCut(path, { expectedRevision, signal, configDir, onProgress } = {}) {
   const info = readProject(path);
   checkRevision(info.project, { expectedRevision });
@@ -476,6 +509,10 @@ export function checkRender(info, kind, options = {}) {
     return { mode: state.mode, watermark: 'UNREVIEWED' };
   }
   if (state.mode === 'legacy') return state;
+  if (kind === 'video' && options[capturePreview]) {
+    previewBoard(info, state);
+    return { mode: state.mode, watermark: 'DRAFT' };
+  }
   if (kind === 'video' && options[roughCut]) {
     const missing = firstMissing(state, 'G3');
     if (missing) blocked(missing);

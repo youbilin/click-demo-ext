@@ -8,7 +8,7 @@ import { setScriptBlocks, setTeleprompterScript, planCameraClusters, updateInput
 import { listVisualSkills, addCodeSceneChecked, addPresetSceneChecked } from '../packages/engine/scenes.mjs';
 import { listAllStyleSkills, listBgmTracks, resolveStyleSkill } from '../packages/engine/assets-library.mjs';
 import { applyStylePresetToProject } from '../packages/engine/style-resolver.mjs';
-import { initProduction, gateStatus, submitGateArtifact, approveGate, planningInputs, renderRoughCut, GATES } from '../packages/engine/production.mjs';
+import { initProduction, gateStatus, submitGateArtifact, approveGate, planningInputs, renderRoughCut, renderCapturePreview, GATES } from '../packages/engine/production.mjs';
 import { planStoryboard } from '../packages/engine/storyboard-planner.mjs';
 import { inventory, documentAsset, searchAssets, reuseAsset } from '../packages/engine/project-assets.mjs';
 import { desktopFlow } from '../packages/engine/desktop-flow.mjs';
@@ -41,6 +41,8 @@ const workflow = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'ob
   required: ['action','kind','result'], properties: { action: phrases.items, kind: enumeration(captureKinds), result: phrases.items,
     access: enumeration(['available','unknown','blocked']) } } };
 export const V2_TOOLS = [
+  tool('render_capture_preview', 'Review recorded footage with audio after G0 machine checks. Capture-only, no webcam, DRAFT mark, no approvals. Confirm local privacy review first.',
+    { privacyReviewed: boolean }, ['projectPath','expectedRevision','privacyReviewed']),
   tool('search_project_assets', 'Search documented media in selected projects by name, attribution or license. Group exact copies by SHA-256. Excludes missing, modified and raw event files.', {
     projectPaths: { type: 'array', minItems: 1, maxItems: 32, items: phrases.items }, query: string, kind: enumeration(['image','video','audio','model']),
     offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
@@ -238,6 +240,7 @@ export async function handleV2Tool(name, args, context) {
     case 'reuse_project_asset': return textResult(reuseAsset(path, { ...options, sourceProjectPath: resolvePath(args.sourceProjectPath) }));
     case 'document_project_asset': return textResult(documentAsset(path, options));
     case 'render_rough_cut': return textResult(await renderRoughCut(path, options));
+    case 'render_capture_preview': return textResult(await renderCapturePreview(path, options));
     case 'review_production_shot': {
       const { reviewShot } = await import('../packages/engine/render/director-review.mjs');
       return mediaResult(await reviewShot(path, options), textResult);
