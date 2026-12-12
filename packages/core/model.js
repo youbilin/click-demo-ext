@@ -485,6 +485,10 @@ export function createSession(input = {}) {
   session.tracks = normalizeTracks(steps, input.tracks);
   session.coverRef = safeAssetSource(input.coverRef);
   const brief = normalizeBrief(input.brief);
+  if (Array.isArray(input.assetCredits)) {
+    session.assetCredits = input.assetCredits.filter(row => row && typeof row.src === 'string' && /^sha256:[a-f0-9]{64}$/.test(row.digest)
+      && typeof row.source === 'string' && typeof row.license === 'string').map(({ src, digest, source, license }) => ({ src, digest, source, license }));
+  }
   if (brief) session.brief = brief;
   session.compat = { v3StepsAvailable: true };
   return session;

@@ -10,6 +10,7 @@ import { listAllStyleSkills, listBgmTracks, resolveStyleSkill } from '../package
 import { applyStylePresetToProject } from '../packages/engine/style-resolver.mjs';
 import { initProduction, gateStatus, submitGateArtifact, approveGate, planningInputs, renderRoughCut, GATES } from '../packages/engine/production.mjs';
 import { planStoryboard } from '../packages/engine/storyboard-planner.mjs';
+import { inventory, documentAsset } from '../packages/engine/project-assets.mjs';
 import { GENRES } from '../packages/engine/genre-resolver.mjs';
 import { planStoryBrief } from '../packages/engine/story-brief.mjs';
 import { planRequest, sourceKinds } from '../packages/engine/production-planner.mjs';
@@ -39,6 +40,12 @@ const workflow = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'ob
   required: ['action','kind','result'], properties: { action: phrases.items, kind: enumeration(captureKinds), result: phrases.items,
     access: enumeration(['available','unknown','blocked']) } } };
 export const V2_TOOLS = [
+  tool('list_project_assets', 'List local project assets, references, SHA-256, missing files and credit status. Follow nextOffset. No image bytes or recorded events included.', {
+    kind: enumeration(['image','video','audio','model','events']), offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 },
+  }, ['projectPath'], true),
+  tool('document_project_asset', 'Record a supplied source and license note for one exact project asset. Use the digest and revision from list_project_assets. Never infer permission.', {
+    src: string, digest: string, source: phrases.items, license: phrases.items,
+  }, ['projectPath','expectedRevision','src','digest','source','license']),
   tool('render_rough_cut', 'After G3 and scene construction, render a separate 540p30 DRAFT MP4 with audio for user review. Never overwrites the animatic or supplies a release receipt.'),
   tool('review_production_shot', 'After G3, return three real frames, narration, cue offsets and intended result for visual review. For raw recording frames confirm local privacy review first. No automatic QA pass.',
     { shotId: string, privacyReviewed: boolean }, ['projectPath','shotId']),
@@ -204,6 +211,8 @@ export async function handleV2Tool(name, args, context) {
       return textResult({ ...gateStatus(path), projectPath: path, revision: saved.revision });
     }
     case 'gate_status': return textResult(gateStatus(path, options));
+    case 'list_project_assets': return textResult(inventory(path, options));
+    case 'document_project_asset': return textResult(documentAsset(path, options));
     case 'render_rough_cut': return textResult(await renderRoughCut(path, options));
     case 'review_production_shot': {
       const { reviewShot } = await import('../packages/engine/render/director-review.mjs');

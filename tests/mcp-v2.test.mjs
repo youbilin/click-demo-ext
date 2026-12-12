@@ -32,6 +32,34 @@ function captured(root) {
   project.tracks.visual[0].frame = { ...project.tracks.visual[0].frame, before, after: before };
   writeProject(projectPath, project); return projectPath;
 }
+test('asset inventory tracks references, rights and replaced content across revisions', async t => {
+  const { call, workspaceDir } = setup(t), projectPath = captured(workspaceDir);
+  const project = readProject(projectPath).project;
+  project.tracks.visual.push({ type: 'video-clip', id: 'missing', src: 'clips/missing.mp4', durationMs: 800 });
+  writeProject(projectPath, project);
+  const model = writeAsset(projectPath,'assets/models',Buffer.from('model'),'glb','demo');
+  const list = opts => call('list_project_assets',{ projectPath, ...opts });
+  const first = await list({ limit: 1 });
+  assert.equal(first.nextOffset,1);
+  assert.equal(first.items[0].kind,'model');
+  assert.equal((await list({ kind: 'video' })).items[0].status,'missing');
+  const item = (await list({ kind: 'image' })).items[0];
+  assert.equal(item.references.length,2);
+  assert.equal(item.status,'unreviewed');
+  const credit = { projectPath, expectedRevision: first.revision, src: item.src, digest: item.digest, source: 'Test', license: 'Internal demo' };
+  const saved = await call('document_project_asset',credit);
+  await assert.rejects(call('document_project_asset',credit), /changed/);
+  assert.equal((await list({ kind: 'image' })).items[0].license,credit.license);
+  writeFileSync(join(projectPath,item.src),'replaced');
+  const changed = (await list({ kind: 'image' })).items[0];
+  assert.equal(changed.status,'changed');
+  assert.equal(changed.license,undefined);
+  await assert.rejects(call('document_project_asset',{ ...credit, expectedRevision: saved.revision }), /changed/);
+  const unused = (await list({ kind: 'model' })).items[0];
+  const documented = await call('document_project_asset', { ...credit, expectedRevision: saved.revision, src: model, digest: unused.digest });
+  rmSync(resolveProjectAsset(projectPath,model));
+  assert.equal((await list({ kind: 'model', expectedRevision: documented.revision })).items[0].status, 'missing');
+});
 test('v2 catalog keeps 18 legacy tools, validates parameters, hides private settings and negotiates both MCP generations', async (t) => {
   const { call } = setup(t);
   assert.ok(TOOLS.some(t => t.name === 'desktop_recording')); assert.equal(new Set(TOOLS.map((tool) => tool.name)).size, TOOLS.length);

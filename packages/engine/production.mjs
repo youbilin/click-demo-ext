@@ -24,7 +24,7 @@ const now = () => new Date().toISOString();
 const audit = (dir, event) => appendFileSync(file(dir, 'audit.log'), JSON.stringify({ at: now(), ...event }) + '\n', { mode: 0o600 });
 const active = mode => mode === 'draft' ? GATES.filter(g => !['G4','G5'].includes(g)) : GATES;
 
-function digest(path) {
+export function digest(path) {
   if (!existsSync(path) || !statSync(path).isFile()) return null;
   const fd = openSync(path, 'r');
   try {
